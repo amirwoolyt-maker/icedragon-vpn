@@ -582,7 +582,13 @@ class CoreService : VpnService() {
         fun connectionMode(context: Context): String =
             prefs(context).getString(CONNECTION, MODE_VPN) ?: MODE_VPN
 
-        fun usesVpn(context: Context) = connectionMode(context) != MODE_PROXY
+        fun usesVpn(context: Context): Boolean {
+            if (connectionMode(context) == MODE_PROXY) return false
+            val isTgProxyOnly = runCatching {
+                mobile.Mobile.running() && mobile.Mobile.engineMode() == "tg_proxy"
+            }.getOrDefault(false)
+            return !isTgProxyOnly
+        }
 
         /** Keeps the mode; a running service switches to it at once. */
         fun setConnectionMode(context: Context, mode: String) {

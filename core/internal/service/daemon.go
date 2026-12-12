@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -397,6 +398,9 @@ func (d *Daemon) superviseEngine() {
 		case errors.Is(err, errNoAccounts):
 			d.setStateCode(engineState{Phase: PhaseWaiting, Message: "Add an account in the dashboard to start the proxy", Code: CodeNoAccounts})
 			wait = 24 * time.Hour
+		case errors.Is(err, errNoActiveProfile):
+			d.setStateCode(engineState{Phase: PhaseWaiting, Message: "Import or select a VPN profile in Profiles or Settings", Code: "no_profile"})
+			wait = 24 * time.Hour
 		case errors.As(err, &noAccount):
 			wait = proxy.RenewalRetryDelay(err, time.Now())
 			d.setStateCode(engineState{Phase: PhaseWaiting, Message: "No usable account: " + noAccount.Summary, Code: CodeNoUsableAccount, RetryAt: time.Now().Add(wait)})
@@ -507,7 +511,7 @@ func (d *Daemon) RequireLocalToken() { d.tokenOnly.Store(true) }
 func (d *Daemon) ProxyEndpoint() (addr, user, password string) {
 	cfg := d.config()
 	engine := d.currentEngine()
-	if engine == nil {
+	if engine == nil || engine.listener == nil {
 		return "", cfg.Proxy.Username, cfg.Proxy.Password
 	}
 	addr = engine.listener.Addr().String()
@@ -1019,8 +1023,18 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		prevLimit.SpeedLimitKbps = next.Proxy.SpeedLimitKbps
 		proxyChanged = next.Proxy != prevLimit
 	}
+	prevMode := config.EffectiveEngineMode(prev.EngineMode)
+	nextMode := config.EffectiveEngineMode(next.EngineMode)
+	prevActive, prevHasActive := prev.ActiveProfile()
+	nextActive, nextHasActive := next.ActiveProfile()
+	activeProfileChanged := prevMode == config.EngineModeProfiles || nextMode == config.EngineModeProfiles
+	if activeProfileChanged {
+		activeProfileChanged = prevHasActive != nextHasActive || next.ActiveProfileID != prev.ActiveProfileID || !reflect.DeepEqual(prevActive, nextActive)
+	}
+	tgChanged := !reflect.DeepEqual(prev.TelegramProxy, next.TelegramProxy)
+
 	change := settingsChange{
-		restartEngine:    proxyChanged || next.Network != prev.Network,
+		restartEngine:    proxyChanged || next.Network != prev.Network || prevMode != nextMode || activeProfileChanged || tgChanged,
 		restartDashboard: next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)

@@ -492,7 +492,19 @@ class CoreStatus {
       noNetwork = _bool(j['no_network']),
       upstreamProxy = _str(j['upstream_proxy']),
       networkChangedAt = _time(j['network_changed_at']),
-      dataDir = _str(j['data_dir']);
+      dataDir = _str(j['data_dir']),
+      engineMode = _str(j['engine_mode']).isEmpty
+          ? 'mozilla'
+          : _str(j['engine_mode']),
+      activeProfile = switch (_mapOrNull(j['active_profile'])) {
+        final m? => VpnProfile.fromJson(m),
+        null => null,
+      },
+      telegramProxy = switch (_mapOrNull(j['telegram_proxy'])) {
+        final m? => TgProxyStats.fromJson(m),
+        null => null,
+      },
+      smartDnsPreset = _str(j['smart_dns_preset']);
 
   final EngineState state;
   final ProxyInfo? proxy;
@@ -571,6 +583,13 @@ class CoreStatus {
   /// proxy started, and no connection to Mozilla failed after it. The phone
   /// shows "Connecting" until then.
   bool confirmedBy(ConnectionTest? test) {
+    if (engineMode == 'tg_proxy') {
+      return !connectPending &&
+          proxyOn &&
+          state.phase == Phase.running &&
+          (telegramProxy?.running ?? false) &&
+          !noNetwork;
+    }
     final p = proxy;
     final at = test?.at;
     if (connectPending ||
@@ -603,6 +622,12 @@ class CoreStatus {
   final String selection;
   final String selectionName;
   final String dataDir;
+
+  /// Active core engine: 'mozilla', 'profiles', or 'tg_proxy'.
+  final String engineMode;
+  final VpnProfile? activeProfile;
+  final TgProxyStats? telegramProxy;
+  final String smartDnsPreset;
 
   int get totalAccounts => accountCounts['total'] ?? 0;
   int get readyAccounts => accountCounts[AccountStatus.ready] ?? 0;

@@ -1,0 +1,750 @@
+package tgproxy
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
+)
+
+// Config controls the standalone Telegram MTProto FakeTLS & SOCKS5 proxy.
+type Config struct {
+	ListenAddr          string
+	SocksListenAddr     string
+	Secret              string
+	MediaRescue         bool
+	AllowPort80Fallback bool
+	UseTLSSplit         bool
+	TLSSplitMode        string
+	CFWorkerURL         string
+	CFWorkerToken       string
+	CustomGatewayHosts  []string
+	PoolSize            int
+	WarmupOnStart       bool
+
+	// Optional test hooks (nil in production).
+	BaseDial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	TestWSBaseURL string // e.g. "ws://127.0.0.1:9999" or "wss://127.0.0.1:9999" for offline tests
+	InsecureTLS   bool
+}
+
+// Stats reports live Telegram proxy telemetry and deep links.
+type Stats struct {
+	Running         bool   `json:"running"`
+	ListenAddr      string `json:"listen_addr"`
+	SocksListenAddr string `json:"socks_listen_addr,omitempty"`
+	ActiveConns     int64  `json:"active_conns"`
+	TotalConns      int64  `json:"total_conns"`
+	BytesUp         int64  `json:"bytes_up"`
+	BytesDown       int64  `json:"bytes_down"`
+	PoolHits        int64  `json:"pool_hits"`
+	PoolMisses      int64  `json:"pool_misses"`
+	MediaRescueHits int64  `json:"media_rescue_hits"`
+	BadConns        int64  `json:"bad_conns"`
+	MediaRescue     bool   `json:"media_rescue"`
+	FakeTLSActive   bool   `json:"faketls_active"`
+	MTProtoLink     string `json:"mtproto_link,omitempty"`
+	SocksLink       string `json:"socks_link,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+}
+
+// Server serves local Telegram MTProto (FakeTLS/dd) and optional SOCKS5 relay.
+type Server struct {
+	cfg        Config
+	secret     ParsedSecret
+	pool       *WsPool
+	mtListener net.Listener
+	sxListener net.Listener
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	activeConns     atomic.Int64
+	totalConns      atomic.Int64
+	bytesUp         atomic.Int64
+	bytesDown       atomic.Int64
+	mediaRescueHits atomic.Int64
+	badConns        atomic.Int64
+
+	lastErrMu sync.RWMutex
+	lastErr   string
+}
+
+// Start launches the MTProto listener (and optional SOCKS5 listener) and returns
+// the bound Server. Call Stop() to terminate all listeners and active bridges.
+func Start(parent context.Context, cfg Config) (*Server, error) {
+	if cfg.ListenAddr == "" {
+		cfg.ListenAddr = "127.0.0.1:1443"
+	}
+	if cfg.Secret == "" {
+		cfg.Secret = DefaultSecretHex
+	}
+	parsedSecret, err := ParseSecret(cfg.Secret)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.PoolSize <= 0 {
+		if cfg.MediaRescue {
+			cfg.PoolSize = 4
+		} else {
+			cfg.PoolSize = 2
+		}
+	}
+	if cfg.TLSSplitMode == "" {
+		cfg.TLSSplitMode = hellosplit.SNI
+	}
+
+	mtLn, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return nil, fmt.Errorf("tgproxy: listen %s: %w", cfg.ListenAddr, err)
+	}
+
+	var sxLn net.Listener
+	if strings.TrimSpace(cfg.SocksListenAddr) != "" {
+		sxLn, err = net.Listen("tcp", cfg.SocksListenAddr)
+		if err != nil {
+			_ = mtLn.Close()
+			return nil, fmt.Errorf("tgproxy: listen socks5 %s: %w", cfg.SocksListenAddr, err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(parent)
+	s := &Server{
+		cfg:        cfg,
+		secret:     parsedSecret,
+		mtListener: mtLn,
+		sxListener: sxLn,
+		ctx:        ctx,
+		cancel:     cancel,
+	}
+	s.pool = NewWsPool(ctx, cfg.PoolSize, s.dialGatewayWS)
+	if cfg.WarmupOnStart {
+		s.pool.Warmup(cfg.MediaRescue)
+	}
+
+	s.wg.Add(1)
+	go s.acceptLoop(mtLn, s.handleMTProtoConn)
+
+	if sxLn != nil {
+		s.wg.Add(1)
+		go s.acceptLoop(sxLn, s.handleSocksConn)
+	}
+
+	logx.Info("tgproxy started mtproto=%s socks=%s media_rescue=%v port80=%v",
+		mtLn.Addr().String(), s.SocksAddr(), cfg.MediaRescue, cfg.AllowPort80Fallback)
+	return s, nil
+}
+
+// MTProtoAddr returns the actual bound MTProto address (useful for ":0" tests).
+func (s *Server) MTProtoAddr() string {
+	if s == nil || s.mtListener == nil {
+		return ""
+	}
+	return s.mtListener.Addr().String()
+}
+
+// SocksAddr returns the bound SOCKS5 address, or "" when disabled.
+func (s *Server) SocksAddr() string {
+	if s == nil || s.sxListener == nil {
+		return ""
+	}
+	return s.sxListener.Addr().String()
+}
+
+// Stop closes listeners, pre-warmed sockets, and active connections cleanly.
+func (s *Server) Stop() {
+	if s == nil {
+		return
+	}
+	s.cancel()
+	if s.mtListener != nil {
+		_ = s.mtListener.Close()
+	}
+	if s.sxListener != nil {
+		_ = s.sxListener.Close()
+	}
+	if s.pool != nil {
+		s.pool.Close()
+	}
+	s.wg.Wait()
+}
+
+// Stats returns a snapshot of current counters and one-tap connect deep links.
+func (s *Server) Stats() Stats {
+	if s == nil {
+		return Stats{}
+	}
+	st := Stats{
+		Running:         s.ctx.Err() == nil,
+		ListenAddr:      s.MTProtoAddr(),
+		SocksListenAddr: s.SocksAddr(),
+		ActiveConns:     s.activeConns.Load(),
+		TotalConns:      s.totalConns.Load(),
+		BytesUp:         s.bytesUp.Load(),
+		BytesDown:       s.bytesDown.Load(),
+		PoolHits:        s.pool.hits.Load(),
+		PoolMisses:      s.pool.misses.Load(),
+		MediaRescueHits: s.mediaRescueHits.Load(),
+		BadConns:        s.badConns.Load(),
+		MediaRescue:     s.cfg.MediaRescue,
+		FakeTLSActive:   s.secret.Type == SecretFakeTLS,
+		LastError:       s.lastError(),
+	}
+	if h, pStr, err := net.SplitHostPort(st.ListenAddr); err == nil {
+		if p, err := strconv.Atoi(pStr); err == nil {
+			st.MTProtoLink = BuildTGProxyLink(h, p, s.secret.Hex)
+		}
+	}
+	if st.SocksListenAddr != "" {
+		if h, pStr, err := net.SplitHostPort(st.SocksListenAddr); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil {
+				st.SocksLink = BuildTGSocksLink(h, p, "", "")
+			}
+		}
+	}
+	return st
+}
+
+func (s *Server) setLastError(err error) {
+	if err == nil {
+		return
+	}
+	s.lastErrMu.Lock()
+	s.lastErr = err.Error()
+	s.lastErrMu.Unlock()
+}
+
+func (s *Server) lastError() string {
+	s.lastErrMu.RLock()
+	defer s.lastErrMu.RUnlock()
+	return s.lastErr
+}
+
+func (s *Server) acceptLoop(ln net.Listener, handler func(net.Conn)) {
+	defer s.wg.Done()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetNoDelay(true)
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(30 * time.Second)
+		}
+		s.wg.Add(1)
+		go func(conn net.Conn) {
+			defer s.wg.Done()
+			defer conn.Close()
+			s.totalConns.Add(1)
+			s.activeConns.Add(1)
+			defer s.activeConns.Add(-1)
+			handler(conn)
+		}(c)
+	}
+}
+
+func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSConn, string, error) {
+	if s.cfg.TestWSBaseURL != "" {
+		base := strings.TrimRight(s.cfg.TestWSBaseURL, "/")
+		rawURL := fmt.Sprintf("%s/apiws?dc=%d&media=%t", base, dc, isMedia)
+		ws, err := DialWS(ctx, WSDialOptions{
+			RawURL:       rawURL,
+			Subprotocols: []string{"binary"},
+			InsecureTLS:  s.cfg.InsecureTLS,
+			BaseDial:     s.cfg.BaseDial,
+			Timeout:      8 * time.Second,
+		})
+		return ws, rawURL, err
+	}
+
+	domains := s.candidateHosts(dc, isMedia)
+	schemes := []struct {
+		scheme string
+		port   string
+	}{
+		{scheme: "wss", port: "443"},
+	}
+	if s.cfg.AllowPort80Fallback {
+		schemes = append(schemes, struct {
+			scheme string
+			port   string
+		}{scheme: "ws", port: "80"})
+	}
+
+	targetIP := DefaultDCTargetIP(dc, isMedia)
+	var lastErr error
+	for _, host := range domains {
+		if s.pool != nil && s.pool.IsInCooldown(host) {
+			continue
+		}
+		for _, sc := range schemes {
+			rawURL := fmt.Sprintf("%s://%s/apiws", sc.scheme, host)
+			// Only override IP with Telegram's direct DC IP when connecting directly to
+			// web.telegram.org is unwanted or custom gateway hosts are omitted. Using
+			// host resolution by default allows CDN / Cloudflare Edge routing cleanly,
+			// while Media Rescue also tries direct DC IP as a second attempt.
+			connectOverride := ""
+			if strings.HasSuffix(host, ".web.telegram.org") && isMedia && s.cfg.MediaRescue {
+				connectOverride = ""
+			}
+			opts := WSDialOptions{
+				RawURL:       rawURL,
+				ConnectAddr:  connectOverride,
+				Subprotocols: []string{"binary"},
+				UseTLSSplit:  sc.scheme == "wss" && s.cfg.UseTLSSplit,
+				TLSSplitMode: s.cfg.TLSSplitMode,
+				Timeout:      7 * time.Second,
+				InsecureTLS:  s.cfg.InsecureTLS,
+				BaseDial:     s.cfg.BaseDial,
+			}
+			ws, err := DialWS(ctx, opts)
+			if err == nil {
+				if isMedia && s.cfg.MediaRescue {
+					s.mediaRescueHits.Add(1)
+				}
+				return ws, host, nil
+			}
+			lastErr = err
+			if IsCooldownError(err) && s.pool != nil {
+				s.pool.MarkCooldown(host, 45*time.Second)
+			}
+			// Media Rescue fallback: try the canonical DC IP directly under TLS SNI.
+			if s.cfg.MediaRescue && sc.scheme == "wss" && targetIP != "" {
+				opts.ConnectAddr = net.JoinHostPort(targetIP, sc.port)
+				if ws2, err2 := DialWS(ctx, opts); err2 == nil {
+					s.mediaRescueHits.Add(1)
+					return ws2, host, nil
+				}
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("tgproxy: no healthy gateway endpoints")
+	}
+	s.setLastError(lastErr)
+	return nil, "", lastErr
+}
+
+func (s *Server) candidateHosts(dc int, isMedia bool) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return
+		}
+		if _, ok := seen[h]; ok {
+			return
+		}
+		seen[h] = struct{}{}
+		out = append(out, h)
+	}
+	if isMedia && s.cfg.MediaRescue {
+		// Standard Anycast domains first when Media Rescue prioritizes -1 shards.
+		for _, d := range DefaultDCDomains(dc, true) {
+			add(d)
+		}
+	}
+	for _, base := range s.cfg.CustomGatewayHosts {
+		base = strings.TrimPrefix(strings.TrimSpace(base), "https://")
+		base = strings.TrimPrefix(base, "http://")
+		base = strings.TrimSuffix(base, "/")
+		if base == "" {
+			continue
+		}
+		if strings.HasPrefix(base, "kws") {
+			add(base)
+		} else {
+			add(fmt.Sprintf("kws%d.%s", dc, base))
+		}
+	}
+	for _, d := range DefaultDCDomains(dc, false) {
+		add(d)
+	}
+	return out
+}
+
+func (s *Server) handleMTProtoConn(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var initial5 [5]byte
+	if _, err := io.ReadFull(conn, initial5[:]); err != nil {
+		return
+	}
+
+	var handshake [64]byte
+	var extraInitial []byte
+	isFakeTLS := false
+
+	if IsTLSHandshake(initial5[:]) {
+		isFakeTLS = true
+		var hmacSecret []byte
+		if s.secret.Type == SecretFakeTLS {
+			hmacSecret = s.secret.Raw
+		}
+		if err := HandleFakeTLSHandshake(conn, initial5[:], hmacSecret); err != nil {
+			s.badConns.Add(1)
+			s.setLastError(err)
+			return
+		}
+		var appBuf []byte
+		for len(appBuf) < 64 {
+			rec, err := ReadTLSAppData(conn)
+			if err != nil {
+				s.badConns.Add(1)
+				s.setLastError(err)
+				return
+			}
+			appBuf = append(appBuf, rec...)
+		}
+		copy(handshake[:], appBuf[:64])
+		if len(appBuf) > 64 {
+			extraInitial = appBuf[64:]
+		}
+	} else {
+		copy(handshake[:5], initial5[:])
+		if _, err := io.ReadFull(conn, handshake[5:]); err != nil {
+			s.badConns.Add(1)
+			return
+		}
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	if IsHTTPTransport(handshake[:]) {
+		_, _ = io.WriteString(conn, "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+		return
+	}
+
+	cltDec, cltEnc, proto, dc, isMedia, err := ParseClientHandshake(handshake, s.secret.Raw)
+	if err != nil {
+		s.badConns.Add(1)
+		s.setLastError(err)
+		return
+	}
+
+	relayInit, tgEnc, tgDec, err := BuildRelayHandshake(proto, dc)
+	if err != nil {
+		s.setLastError(err)
+		return
+	}
+
+	dialCtx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+	ws, _, _, err := s.pool.Acquire(dialCtx, dc, isMedia)
+	cancel()
+	if err != nil {
+		s.setLastError(err)
+		return
+	}
+	defer ws.Close()
+
+	if err := ws.SendBinary(relayInit[:]); err != nil {
+		s.setLastError(err)
+		return
+	}
+
+	s.bridgeWS(conn, ws, NewMsgSplitter(proto), cltDec, cltEnc, tgEnc, tgDec, isFakeTLS, isMedia, extraInitial)
+}
+
+func (s *Server) bridgeWS(
+	conn net.Conn,
+	ws *WSConn,
+	splitter *MsgSplitter,
+	cltDec, cltEnc, tgEnc, tgDec *TrackedStream,
+	isFakeTLS, isMedia bool,
+	extraInitial []byte,
+) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+
+	bufSize := 64 * 1024
+	if isMedia && s.cfg.MediaRescue {
+		bufSize = 256 * 1024
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	// Client -> WebSocket
+	go func() {
+		defer wg.Done()
+		defer cancel()
+
+		if len(extraInitial) > 0 {
+			s.bytesUp.Add(int64(len(extraInitial)))
+			if frames := splitter.Process(extraInitial, cltDec, tgEnc); len(frames) > 0 {
+				if err := ws.SendBatch(frames); err != nil {
+					return
+				}
+			}
+		}
+
+		buf := make([]byte, bufSize)
+		for ctx.Err() == nil {
+			var chunk []byte
+			if isFakeTLS {
+				_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+				rec, err := ReadTLSAppData(conn)
+				if err != nil || len(rec) == 0 {
+					break
+				}
+				chunk = rec
+			} else {
+				_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+				n, err := conn.Read(buf)
+				if n > 0 {
+					chunk = buf[:n]
+				}
+				if err != nil {
+					break
+				}
+			}
+			s.bytesUp.Add(int64(len(chunk)))
+			if frames := splitter.Process(chunk, cltDec, tgEnc); len(frames) > 0 {
+				if err := ws.SendBatch(frames); err != nil {
+					return
+				}
+			}
+		}
+		if tail := splitter.Flush(tgEnc); len(tail) > 0 {
+			_ = ws.SendBatch(tail)
+		}
+	}()
+
+	// WebSocket -> Client
+	go func() {
+		defer wg.Done()
+		defer cancel()
+
+		for ctx.Err() == nil {
+			data, err := ws.ReadBinary(120 * time.Second)
+			if err != nil || len(data) == 0 {
+				break
+			}
+			s.bytesDown.Add(int64(len(data)))
+			tgDec.XORKeyStream(data, data)
+			cltEnc.XORKeyStream(data, data)
+
+			_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
+			if isFakeTLS {
+				if err := WriteTLSAppData(conn, data); err != nil {
+					break
+				}
+			} else {
+				if _, err := conn.Write(data); err != nil {
+					break
+				}
+			}
+		}
+	}()
+
+	<-ctx.Done()
+	_ = conn.Close()
+	_ = ws.Close()
+	wg.Wait()
+}
+
+func (s *Server) handleSocksConn(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var greet [2]byte
+	if _, err := io.ReadFull(conn, greet[:]); err != nil || greet[0] != 0x05 {
+		return
+	}
+	methods := make([]byte, int(greet[1]))
+	if _, err := io.ReadFull(conn, methods); err != nil {
+		return
+	}
+	// Accept NO_AUTH (0x00).
+	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
+		return
+	}
+
+	var req [4]byte
+	if _, err := io.ReadFull(conn, req[:]); err != nil || req[0] != 0x05 {
+		return
+	}
+	if req[1] != 0x01 { // Only CONNECT
+		_, _ = conn.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+
+	var host string
+	switch req[3] {
+	case 0x01:
+		var ip [4]byte
+		if _, err := io.ReadFull(conn, ip[:]); err != nil {
+			return
+		}
+		host = net.IP(ip[:]).String()
+	case 0x03:
+		var dlen [1]byte
+		if _, err := io.ReadFull(conn, dlen[:]); err != nil {
+			return
+		}
+		dom := make([]byte, int(dlen[0]))
+		if _, err := io.ReadFull(conn, dom); err != nil {
+			return
+		}
+		host = string(dom)
+	case 0x04:
+		var ip [16]byte
+		if _, err := io.ReadFull(conn, ip[:]); err != nil {
+			return
+		}
+		host = net.IP(ip[:]).String()
+	default:
+		_, _ = conn.Write([]byte{0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+
+	var pbuf [2]byte
+	if _, err := io.ReadFull(conn, pbuf[:]); err != nil {
+		return
+	}
+	port := int(binary.BigEndian.Uint16(pbuf[:]))
+	_ = conn.SetReadDeadline(time.Time{})
+
+	workerURL := strings.TrimSpace(s.cfg.CFWorkerURL)
+	if s.cfg.TestWSBaseURL != "" && workerURL == "" {
+		workerURL = s.cfg.TestWSBaseURL
+	}
+	if workerURL != "" {
+		ws, err := s.dialWorkerRelay(workerURL, host, port)
+		if err != nil {
+			s.setLastError(err)
+			_, _ = conn.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		defer ws.Close()
+		if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+			return
+		}
+		s.bridgeRawWS(conn, ws)
+		return
+	}
+
+	// Direct TCP fallback when no Cloudflare Worker URL is configured.
+	dialTarget := net.JoinHostPort(host, strconv.Itoa(port))
+	var out net.Conn
+	var err error
+	if s.cfg.BaseDial != nil {
+		out, err = s.cfg.BaseDial(s.ctx, "tcp", dialTarget)
+	} else {
+		out, err = (&net.Dialer{Timeout: 8 * time.Second}).DialContext(s.ctx, "tcp", dialTarget)
+	}
+	if err != nil {
+		_, _ = conn.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer out.Close()
+	if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+		return
+	}
+
+	done := make(chan struct{}, 2)
+	go func() {
+		n, _ := io.Copy(out, conn)
+		s.bytesUp.Add(n)
+		done <- struct{}{}
+	}()
+	go func() {
+		n, _ := io.Copy(conn, out)
+		s.bytesDown.Add(n)
+		done <- struct{}{}
+	}()
+	<-done
+}
+
+func (s *Server) dialWorkerRelay(workerBase, host string, port int) (*WSConn, error) {
+	u, err := url.Parse(workerBase)
+	if err != nil {
+		return nil, err
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https", "":
+		if u.Scheme == "" {
+			u.Scheme = "wss"
+		} else {
+			u.Scheme = "wss"
+		}
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/apiws"
+	}
+	q := u.Query()
+	q.Set("dst", host)
+	q.Set("port", strconv.Itoa(port))
+	u.RawQuery = q.Encode()
+
+	headers := map[string]string{}
+	if tok := strings.TrimSpace(s.cfg.CFWorkerToken); tok != "" {
+		headers["X-Mirrly-Token"] = tok
+		headers["Authorization"] = "Bearer " + tok
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	return DialWS(ctx, WSDialOptions{
+		RawURL:       u.String(),
+		Headers:      headers,
+		UseTLSSplit:  s.cfg.UseTLSSplit && u.Scheme == "wss",
+		TLSSplitMode: s.cfg.TLSSplitMode,
+		InsecureTLS:  s.cfg.InsecureTLS,
+		BaseDial:     s.cfg.BaseDial,
+		Timeout:      10 * time.Second,
+	})
+}
+
+func (s *Server) bridgeRawWS(conn net.Conn, ws *WSConn) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		buf := make([]byte, 32*1024)
+		for ctx.Err() == nil {
+			n, err := conn.Read(buf)
+			if n > 0 {
+				s.bytesUp.Add(int64(n))
+				if err := ws.SendBinary(buf[:n]); err != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		for ctx.Err() == nil {
+			data, err := ws.ReadBinary(120 * time.Second)
+			if err != nil || len(data) == 0 {
+				return
+			}
+			s.bytesDown.Add(int64(len(data)))
+			if _, err := conn.Write(data); err != nil {
+				return
+			}
+		}
+	}()
+	<-ctx.Done()
+	_ = conn.Close()
+	_ = ws.Close()
+	wg.Wait()
+}

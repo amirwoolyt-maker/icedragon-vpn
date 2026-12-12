@@ -16,8 +16,10 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/netstate"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/proxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/serverlist"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/update"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version"
 )
@@ -182,7 +184,11 @@ type StatusView struct {
 	Traffic *proxy.Traffic `json:"traffic,omitempty"`
 	// Notices are requests refused in the last noticeWindow because of a
 	// limit (a port, UDP), for the dashboard to explain.
-	Notices []proxy.Notice `json:"notices,omitempty"`
+	Notices        []proxy.Notice    `json:"notices,omitempty"`
+	EngineMode     string            `json:"engine_mode,omitempty"`
+	ActiveProfile  *profiles.Profile `json:"active_profile,omitempty"`
+	TelegramProxy  *tgproxy.Stats    `json:"telegram_proxy,omitempty"`
+	SmartDNSPreset string            `json:"smart_dns_preset,omitempty"`
 }
 
 // noticeWindow is how long the dashboard shows a refused request.
@@ -205,6 +211,11 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view := StatusView{State: d.state, LastTest: d.lastTest, DataDir: d.paths.Dir, Threshold: cfg.Accounts.SwitchThresholdPercent}
 	view.DNS = dnsDescription(cfg.DNS)
 	view.Version = version.Current
+	view.EngineMode = config.EffectiveEngineMode(cfg.EngineMode)
+	view.SmartDNSPreset = cfg.SmartDNSPreset
+	if p, ok := cfg.ActiveProfile(); ok {
+		view.ActiveProfile = &p
+	}
 	view.CanExit = d.ExitApp != nil
 	view.OpenFolderRequest = d.folderRequests.Load()
 	view.SystemProxy = cfg.SystemProxy.Mode
@@ -230,7 +241,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	}
 	view.Notices = d.notices.Since(time.Now().Add(-noticeWindow))
 	engine := d.engine
-	if engine != nil {
+	if engine != nil && engine.routed != nil {
 		traffic := engine.routed.Traffic()
 		view.Traffic = &traffic
 	}
@@ -240,29 +251,35 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	d.mu.Unlock()
 
 	if engine != nil {
-		if controller := engine.currentController(); controller != nil {
-			status := controller.CurrentStatus("")
-			view.Pass = &status
+		if engine.tgSrv != nil {
+			st := engine.tgSrv.Stats()
+			view.TelegramProxy = &st
 		}
-		selected, source := engine.selection()
-		view.Proxy = &proxyView{
-			SleepingSince:   engine.asleepSince(),
-			Listen:          engine.listener.Addr().String(),
-			Upstream:        selected.Addr,
-			CountryCode:     selected.CountryCode,
-			CountryName:     selected.CountryName,
-			CityName:        selected.CityName,
-			SelectionSource: source,
-			Transport:       engine.currentTransport(),
-			StartedAt:       engine.startedAt,
-			LoginRequired:   cfg.Proxy.Username != "",
-		}
-		view.ExitMismatch = exitMismatch(engine.cfg.Proxy, selected, view.Exit)
-		if at, code, err := engine.wakeFailure(); err != nil {
-			view.Proxy.WakeError, view.Proxy.WakeFailedAt = err.Error(), at
-			view.Proxy.WakeErrorCode = code
-			if hint := proxy.GuardianFailureHint(err); hint != "" {
-				view.Proxy.WakeError += ". " + hint
+		if engine.listener != nil {
+			if controller := engine.currentController(); controller != nil {
+				status := controller.CurrentStatus("")
+				view.Pass = &status
+			}
+			selected, source := engine.selection()
+			view.Proxy = &proxyView{
+				SleepingSince:   engine.asleepSince(),
+				Listen:          engine.listener.Addr().String(),
+				Upstream:        selected.Addr,
+				CountryCode:     selected.CountryCode,
+				CountryName:     selected.CountryName,
+				CityName:        selected.CityName,
+				SelectionSource: source,
+				Transport:       engine.currentTransport(),
+				StartedAt:       engine.startedAt,
+				LoginRequired:   cfg.Proxy.Username != "",
+			}
+			view.ExitMismatch = exitMismatch(engine.cfg.Proxy, selected, view.Exit)
+			if at, code, err := engine.wakeFailure(); err != nil {
+				view.Proxy.WakeError, view.Proxy.WakeFailedAt = err.Error(), at
+				view.Proxy.WakeErrorCode = code
+				if hint := proxy.GuardianFailureHint(err); hint != "" {
+					view.Proxy.WakeError += ". " + hint
+				}
 			}
 		}
 	}
@@ -615,6 +632,26 @@ func (d *Daemon) ConnectionTest() (proxy.ConnectionTestResult, error) {
 	engine := d.currentEngine()
 	if engine == nil {
 		return proxy.ConnectionTestResult{}, errProxyNotRunning
+	}
+	if engine.profileEng != nil {
+		res := runProfileConnectionTest(engine.profileEng)
+		d.mu.Lock()
+		if d.engine == engine && !d.off {
+			d.lastTest = &res
+		}
+		d.mu.Unlock()
+		return res, nil
+	}
+	if engine.listener == nil && engine.tgSrv != nil {
+		st := engine.tgSrv.Stats()
+		res := proxy.ConnectionTestResult{
+			At:       time.Now(),
+			OK:       st.Running,
+			ExitIPv4: st.ListenAddr,
+			TunnelMS: 1,
+			TotalMS:  1,
+		}
+		return res, nil
 	}
 	controller, release, err := d.useController(engine, wakeForTest)
 	if err != nil {

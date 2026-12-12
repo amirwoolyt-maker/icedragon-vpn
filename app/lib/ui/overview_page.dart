@@ -25,6 +25,7 @@ import 'browser_signin.dart';
 import 'connection_mode.dart';
 import 'dns_servers_page.dart';
 import 'format.dart';
+import 'multi_engine_sections.dart';
 import 'port_dialog.dart';
 import 'widgets.dart';
 
@@ -704,7 +705,8 @@ class _DesktopHome extends StatelessWidget {
               onPressed: () {
                 if (dnsMode) {
                   runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
-                } else if (status.totalAccounts == 0) {
+                } else if (status.engineMode == 'mozilla' &&
+                    status.totalAccounts == 0) {
                   _openAccounts(context, core, settings, onOpenAccounts);
                 } else {
                   runShowingErrors(context, () => _power(!on));
@@ -996,6 +998,18 @@ class _DesktopHome extends StatelessWidget {
           connected: connected,
           palette: p,
         ),
+        if (!dnsMode) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: _EngineSwitchStrip(
+              palette: p,
+              accent: accent,
+              core: core,
+              status: status,
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
         if (dnsMode) ...[
           _HomeDnsCard(
             palette: p,
@@ -1006,36 +1020,41 @@ class _DesktopHome extends StatelessWidget {
             showStatus: dnsOn,
           ),
           const SizedBox(height: 10),
-        ],
-        if (!dnsMode && status.totalAccounts > 0) ...[
-          _QuickLocationChips(
-            core: core,
-            settings: settings,
-            selection: status.selection,
-            palette: p,
-            accent: accent,
-            onOpenServers: onOpenServers,
-          ),
-          const SizedBox(height: 12),
-        ],
-        // Side by side when there is room.
-        LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= 560
-              ? IntrinsicHeight(
-                  child: Row(
+        ] else if (status.engineMode == 'tg_proxy') ...[
+          _TgProxyHomeCard(palette: p, accent: accent, core: core, status: status),
+        ] else if (status.engineMode == 'profiles') ...[
+          _ProfilesHomeCard(palette: p, accent: accent, core: core, status: status),
+        ] else ...[
+          if (status.totalAccounts > 0) ...[
+            _QuickLocationChips(
+              core: core,
+              settings: settings,
+              selection: status.selection,
+              palette: p,
+              accent: accent,
+              onOpenServers: onOpenServers,
+            ),
+            const SizedBox(height: 12),
+          ],
+          // Side by side when there is room.
+          LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= 560
+                ? IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: cards[0]),
+                        const SizedBox(width: 12),
+                        Expanded(child: cards[1]),
+                      ],
+                    ),
+                  )
+                : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: cards[0]),
-                      const SizedBox(width: 12),
-                      Expanded(child: cards[1]),
-                    ],
+                    children: [cards[0], const SizedBox(height: 12), cards[1]],
                   ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [cards[0], const SizedBox(height: 12), cards[1]],
-                ),
-        ),
+          ),
+        ],
       ],
     );
   }
@@ -1763,7 +1782,9 @@ class _PhoneHome extends StatelessWidget {
         : status.exit?.ipv4.isNotEmpty == true
         ? status.exit!.ipv4
         : status.exit?.ipv6 ?? '';
-    final proxyOnly = Platform.isAndroid && AndroidCore.mode.value == 'proxy';
+    final proxyOnly =
+        Platform.isAndroid &&
+        (AndroidCore.mode.value == 'proxy' || status.engineMode == 'tg_proxy');
     final accent = dnsMode
         ? p.second
         : !on
@@ -1913,11 +1934,12 @@ class _PhoneHome extends StatelessWidget {
                   // them and links to Mozilla's sign-up.
                   onPressed: () => dnsMode
                       ? settings.homeDnsServers.isEmpty
-                          ? _chooseDns(context)
-                          : runShowingErrors(context, () => _toggle(on))
-                      : status.totalAccounts == 0
-                      ? _openAccounts(context, core, settings, onOpenAccounts)
-                      : runShowingErrors(context, () => _toggle(on)),
+                            ? _chooseDns(context)
+                            : runShowingErrors(context, () => _toggle(on))
+                      : status.engineMode == 'mozilla' &&
+                              status.totalAccounts == 0
+                          ? _openAccounts(context, core, settings, onOpenAccounts)
+                          : runShowingErrors(context, () => _toggle(on)),
                 ),
               ),
               SizedBox(height: short ? 8 : 12),
@@ -2183,6 +2205,17 @@ class _PhoneHome extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!dnsMode) ...[
+                const SizedBox(height: 8),
+                Center(
+                  child: _EngineSwitchStrip(
+                    palette: p,
+                    accent: accent,
+                    core: core,
+                    status: status,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               if (dnsMode) ...[
                 SizedBox(
@@ -2238,6 +2271,22 @@ class _PhoneHome extends StatelessWidget {
                   showStatus: dnsOn,
                 ),
               ]
+              else if (status.engineMode == 'tg_proxy')
+                _TgProxyHomeCard(
+                  palette: p,
+                  accent: accent,
+                  core: core,
+                  status: status,
+                  compact: short,
+                )
+              else if (status.engineMode == 'profiles')
+                _ProfilesHomeCard(
+                  palette: p,
+                  accent: accent,
+                  core: core,
+                  status: status,
+                  compact: short,
+                )
               else if (short)
                 IntrinsicHeight(
                   child: Row(
@@ -3696,6 +3745,339 @@ class _QuickLocationChipsState extends State<_QuickLocationChips> {
 
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Compact scrollable capsule switcher separating Engine Selection (Mozilla VPN,
+/// V2Ray/Multi-Protocol, Telegram Proxy) from transport/mode capsules so narrow
+/// phones never crowd or clip buttons.
+class _EngineSwitchStrip extends StatelessWidget {
+  const _EngineSwitchStrip({
+    required this.palette,
+    required this.accent,
+    required this.core,
+    required this.status,
+  });
+
+  final _HomePalette palette;
+  final Color accent;
+  final CoreController core;
+  final CoreStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = MobileStrings.of(context);
+    final mode = status.engineMode;
+    final theme = Theme.of(context);
+
+    Widget pill({
+      required String id,
+      required IconData icon,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) => Expanded(
+      child: Material(
+        key: Key('engine_pill_$id'),
+        color: selected ? accent.withValues(alpha: 0.22) : Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 14, color: selected ? accent : palette.muted),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: selected ? palette.text : palette.muted,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Container(
+        key: const Key('engine_capsule_strip'),
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: palette.card.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          children: [
+            pill(
+              id: 'mozilla',
+              icon: Icons.shield_rounded,
+              label: ms.engineMozillaShort,
+              selected: mode == 'mozilla',
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                runShowingErrors(
+                  context,
+                  () => core.activateProfile('', engineMode: 'mozilla'),
+                );
+              },
+            ),
+            const SizedBox(width: 2),
+            pill(
+              id: 'profiles',
+              icon: Icons.hub_rounded,
+              label: ms.engineProfilesShort,
+              selected: mode == 'profiles',
+              onTap: () async {
+                unawaited(HapticFeedback.selectionClick());
+                if (status.activeProfile != null) {
+                  await runShowingErrors(
+                    context,
+                    () => core.activateProfile(
+                      status.activeProfile!.id,
+                      engineMode: 'profiles',
+                    ),
+                  );
+                } else {
+                  await showProfileImportDialog(
+                    context,
+                    core,
+                    activateOnImport: true,
+                  );
+                }
+              },
+            ),
+            const SizedBox(width: 2),
+            pill(
+              id: 'tg_proxy',
+              icon: Icons.send_rounded,
+              label: ms.engineTgProxyShort,
+              selected: mode == 'tg_proxy',
+              onTap: () {
+                unawaited(HapticFeedback.selectionClick());
+                runShowingErrors(
+                  context,
+                  () => core.activateProfile('', engineMode: 'tg_proxy'),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TgProxyHomeCard extends StatelessWidget {
+  const _TgProxyHomeCard({
+    required this.palette,
+    required this.accent,
+    required this.core,
+    required this.status,
+    this.compact = false,
+  });
+
+  final _HomePalette palette;
+  final Color accent;
+  final CoreController core;
+  final CoreStatus status;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = MobileStrings.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final tg = status.telegramProxy;
+    final listen = (tg?.listenAddr.isNotEmpty ?? false)
+        ? tg!.listenAddr
+        : '127.0.0.1:1443';
+    final mtLink = (tg?.mtprotoLink.isNotEmpty ?? false)
+        ? tg!.mtprotoLink
+        : 'tg://proxy?server=127.0.0.1&port=1443&secret=dd00000000000000000000000000000000';
+    final socksLink = (tg?.socksLink.isNotEmpty ?? false)
+        ? tg!.socksLink
+        : 'tg://socks?server=127.0.0.1&port=10808';
+
+    return _HomeCard(
+      palette: palette,
+      compact: compact,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.send_rounded, color: accent, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ms.sectionTelegramProxy,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: palette.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${ltr(listen)} · ${(tg?.fakeTlsActive ?? false) ? "FakeTLS ee" : "Obfs dd"}'
+                      '${(tg?.mediaRescue ?? true) ? " · Media Rescue" : ""}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => openTelegramDeepLink(context, mtLink),
+                icon: const Icon(Icons.telegram, size: 18),
+                label: Text(ms.connectTelegramTap),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => openTelegramDeepLink(context, socksLink),
+                icon: const Icon(Icons.call_rounded, size: 16),
+                label: Text(ms.connectTelegramSocksTap),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.runAutoPilot(apply: true),
+                ),
+                icon: const Icon(Icons.auto_mode_rounded, size: 16),
+                label: Text(isFa ? 'اتوپایلت' : 'Auto-Pilot'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfilesHomeCard extends StatelessWidget {
+  const _ProfilesHomeCard({
+    required this.palette,
+    required this.accent,
+    required this.core,
+    required this.status,
+    this.compact = false,
+  });
+
+  final _HomePalette palette;
+  final Color accent;
+  final CoreController core;
+  final CoreStatus status;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = MobileStrings.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final prof = status.activeProfile;
+
+    return _HomeCard(
+      palette: palette,
+      compact: compact,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.hub_rounded, color: accent, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      prof?.name ?? (isFa ? 'بدون سرور فعال' : 'No active server'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: palette.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      prof != null
+                          ? '${prof.protocol.toUpperCase()} · ${ltr('${prof.server}:${prof.port}')}'
+                              '${prof.latencyMs > 0 ? " · ${prof.latencyMs}ms" : ""}'
+                          : (isFa
+                                ? 'لینک VLESS / VMess / Trojan / WG / OpenVPN / WARP اضافه کنید'
+                                : 'Import VLESS, Trojan, Hysteria2, WG, OpenVPN or WARP'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => showProfileImportDialog(
+                  context,
+                  core,
+                  activateOnImport: true,
+                ),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(ms.importConfigTap),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.registerWarp(activate: true),
+                ),
+                icon: const Icon(Icons.cloud_done_rounded, size: 16),
+                label: Text(ms.registerWarpTap),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.pingProfiles(autoSelect: true),
+                ),
+                icon: const Icon(Icons.bolt_rounded, size: 16),
+                label: Text(ms.pingAllTap),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

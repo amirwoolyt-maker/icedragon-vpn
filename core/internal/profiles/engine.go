@@ -1,0 +1,725 @@
+package profiles
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	box "github.com/sagernet/sing-box"
+	boxCertificate "github.com/sagernet/sing-box/adapter/certificate"
+	"github.com/sagernet/sing-box/adapter/endpoint"
+	"github.com/sagernet/sing-box/adapter/inbound"
+	"github.com/sagernet/sing-box/adapter/outbound"
+	boxService "github.com/sagernet/sing-box/adapter/service"
+	"github.com/sagernet/sing-box/dns"
+	"github.com/sagernet/sing-box/dns/transport"
+	"github.com/sagernet/sing-box/dns/transport/local"
+	"github.com/sagernet/sing-box/dns/transport/quic"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/anytls"
+	"github.com/sagernet/sing-box/protocol/block"
+	"github.com/sagernet/sing-box/protocol/direct"
+	"github.com/sagernet/sing-box/protocol/group"
+	boxhttp "github.com/sagernet/sing-box/protocol/http"
+	"github.com/sagernet/sing-box/protocol/hysteria"
+	"github.com/sagernet/sing-box/protocol/hysteria2"
+	"github.com/sagernet/sing-box/protocol/openvpn"
+	"github.com/sagernet/sing-box/protocol/shadowsocks"
+	"github.com/sagernet/sing-box/protocol/shadowtls"
+	"github.com/sagernet/sing-box/protocol/socks"
+	"github.com/sagernet/sing-box/protocol/ssh"
+	"github.com/sagernet/sing-box/protocol/trojan"
+	"github.com/sagernet/sing-box/protocol/tuic"
+	"github.com/sagernet/sing-box/protocol/vless"
+	"github.com/sagernet/sing-box/protocol/vmess"
+	"github.com/sagernet/sing-box/protocol/wireguard"
+	_ "github.com/sagernet/sing-box/transport/v2rayquic"
+	"github.com/sagernet/sing/common/json/badoption"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+)
+
+// PacketTunnel adapts a connected sing-box PacketConn to a single target destination.
+type PacketTunnel struct {
+	pc     net.PacketConn
+	target M.Socksaddr
+	closed atomic.Bool
+}
+
+// ReadPacket reads a single UDP payload sent back from the destination.
+func (pt *PacketTunnel) ReadPacket(p []byte) (int, error) {
+	if pt.closed.Load() {
+		return 0, net.ErrClosed
+	}
+	n, _, err := pt.pc.ReadFrom(p)
+	return n, err
+}
+
+// WritePacket writes one UDP datagram to the target destination.
+func (pt *PacketTunnel) WritePacket(p []byte) error {
+	if pt.closed.Load() {
+		return net.ErrClosed
+	}
+	_, err := pt.pc.WriteTo(p, pt.target)
+	return err
+}
+
+// Close closes the underlying packet connection.
+func (pt *PacketTunnel) Close() error {
+	pt.closed.Store(true)
+	return pt.pc.Close()
+}
+
+// EngineOptions controls sing-box multi-protocol execution.
+type EngineOptions struct {
+	TLSFragment   bool
+	DialTimeout   time.Duration
+}
+
+// Engine hosts a single active Profile inside an embedded sing-box instance,
+// providing TCP OpenTunnel and UDP OpenUDP directly to IceDragon's RoutedOpener.
+type Engine struct {
+	profile Profile
+	boxInst *box.Box
+	dialer  N.Dialer
+	timeout time.Duration
+	mu      sync.RWMutex
+	closed  bool
+}
+
+func newBoxContext(base context.Context) context.Context {
+	inReg := inbound.NewRegistry()
+
+	outReg := outbound.NewRegistry()
+	direct.RegisterOutbound(outReg)
+	block.RegisterOutbound(outReg)
+	group.RegisterSelector(outReg)
+	group.RegisterURLTest(outReg)
+	socks.RegisterOutbound(outReg)
+	boxhttp.RegisterOutbound(outReg)
+	shadowsocks.RegisterOutbound(outReg)
+	shadowtls.RegisterOutbound(outReg)
+	vmess.RegisterOutbound(outReg)
+	trojan.RegisterOutbound(outReg)
+	vless.RegisterOutbound(outReg)
+	ssh.RegisterOutbound(outReg)
+	anytls.RegisterOutbound(outReg)
+	hysteria.RegisterOutbound(outReg)
+	hysteria2.RegisterOutbound(outReg)
+	tuic.RegisterOutbound(outReg)
+
+	epReg := endpoint.NewRegistry()
+	wireguard.RegisterEndpoint(epReg)
+	openvpn.RegisterEndpoint(epReg)
+
+	dnsReg := dns.NewTransportRegistry()
+	local.RegisterTransport(dnsReg)
+	transport.RegisterTCP(dnsReg)
+	transport.RegisterUDP(dnsReg)
+	transport.RegisterTLS(dnsReg)
+	transport.RegisterHTTPS(dnsReg)
+	quic.RegisterTransport(dnsReg)
+	quic.RegisterHTTP3Transport(dnsReg)
+	openvpn.RegisterDNSTransport(dnsReg)
+
+	svcReg := boxService.NewRegistry()
+	certReg := boxCertificate.NewRegistry()
+
+	return box.Context(base, inReg, outReg, epReg, dnsReg, svcReg, certReg)
+}
+
+// StartEngine launches a sing-box Core for p and resolves its "proxy" outbound/endpoint.
+func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
+	boxCtx := newBoxContext(ctx)
+	sbOpts, err := BuildSingBoxOptions(boxCtx, p, opts)
+	if err != nil {
+		return nil, err
+	}
+	b, err := box.New(box.Options{
+		Options: sbOpts,
+		Context: boxCtx,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("profiles: init sing-box engine: %w", err)
+	}
+	if err := b.Start(); err != nil {
+		_ = b.Close()
+		return nil, fmt.Errorf("profiles: start sing-box engine: %w", err)
+	}
+
+	var d N.Dialer
+	if ob, ok := b.Outbound().Outbound("proxy"); ok {
+		d = ob
+	} else if ep, ok := b.Endpoint().Get("proxy"); ok {
+		d = ep
+	}
+	if d == nil {
+		_ = b.Close()
+		return nil, errors.New("profiles: proxy dialer not registered in sing-box")
+	}
+
+	timeout := opts.DialTimeout
+	if timeout <= 0 {
+		timeout = 12 * time.Second
+	}
+	return &Engine{
+		profile: p,
+		boxInst: b,
+		dialer:  d,
+		timeout: timeout,
+	}, nil
+}
+
+// Profile returns the active profile configuration.
+func (e *Engine) Profile() Profile {
+	return e.profile
+}
+
+// Close shuts down the underlying sing-box instance cleanly.
+func (e *Engine) Close() error {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.closed = true
+	b := e.boxInst
+	e.mu.Unlock()
+	if b != nil {
+		return b.Close()
+	}
+	return nil
+}
+
+// OpenTunnel opens a TCP connection through the active profile to authority ("host:port").
+func (e *Engine) OpenTunnel(authority string) (net.Conn, error) {
+	e.mu.RLock()
+	closed := e.closed
+	dialer := e.dialer
+	timeout := e.timeout
+	e.mu.RUnlock()
+	if closed || dialer == nil {
+		return nil, net.ErrClosed
+	}
+	dst := M.ParseSocksaddr(authority)
+	if !dst.IsValid() {
+		return nil, fmt.Errorf("profiles: invalid authority %q", authority)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return dialer.DialContext(ctx, N.NetworkTCP, dst)
+}
+
+// OpenUDP opens a connected UDP packet tunnel through the active profile.
+func (e *Engine) OpenUDP(authority, _ string) (*PacketTunnel, error) {
+	e.mu.RLock()
+	closed := e.closed
+	dialer := e.dialer
+	timeout := e.timeout
+	e.mu.RUnlock()
+	if closed || dialer == nil {
+		return nil, net.ErrClosed
+	}
+	dst := M.ParseSocksaddr(authority)
+	if !dst.IsValid() {
+		return nil, fmt.Errorf("profiles: invalid UDP authority %q", authority)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	pc, err := dialer.ListenPacket(ctx, dst)
+	if err != nil {
+		return nil, err
+	}
+	return &PacketTunnel{
+		pc:     pc,
+		target: dst,
+	}, nil
+}
+
+// BuildSingBoxOptions translates a Profile into typed sing-box option.Options.
+func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOptions) (option.Options, error) {
+	opts := option.Options{
+		Log: &option.LogOptions{Disabled: true},
+		DNS: &option.DNSOptions{
+			RawDNSOptions: option.RawDNSOptions{
+				Servers: []option.DNSServerOptions{
+					{
+						Type:    "local",
+						Tag:     "local",
+						Options: &option.LocalDNSServerOptions{},
+					},
+				},
+				Final: "local",
+			},
+		},
+		Outbounds: []option.Outbound{
+			{
+				Type:    "direct",
+				Tag:     "direct",
+				Options: &option.DirectOutboundOptions{},
+			},
+		},
+		Route: &option.RouteOptions{
+			Final: "proxy",
+			DefaultDomainResolver: &option.DomainResolveOptions{
+				Server: "local",
+			},
+		},
+	}
+
+	// Raw sing-box outbound JSON imported directly
+	if p.Protocol == ProtoSingBoxJSON && len(p.RawOutbound) > 0 {
+		var ob option.Outbound
+		if err := ob.UnmarshalJSONContext(ctx, p.RawOutbound); err != nil {
+			return option.Options{}, fmt.Errorf("profiles: decode sing-box outbound: %w", err)
+		}
+		ob.Tag = "proxy"
+		opts.Outbounds = append([]option.Outbound{ob}, opts.Outbounds...)
+		return opts, nil
+	}
+
+	switch p.Protocol {
+	case ProtoWireGuard, ProtoWARP:
+		ep, err := buildWireGuardEndpoint(p)
+		if err != nil {
+			return option.Options{}, err
+		}
+		opts.Endpoints = []option.Endpoint{ep}
+		return opts, nil
+
+	case ProtoOpenVPN:
+		ep, err := buildOpenVPNEndpoint(p)
+		if err != nil {
+			return option.Options{}, err
+		}
+		opts.Endpoints = []option.Endpoint{ep}
+		return opts, nil
+	}
+
+	ob, err := buildOutbound(p, engineOpts)
+	if err != nil {
+		return option.Options{}, err
+	}
+	opts.Outbounds = append([]option.Outbound{ob}, opts.Outbounds...)
+	return opts, nil
+}
+
+func buildTLSOptions(p Profile, engineOpts EngineOptions) *option.OutboundTLSOptions {
+	if !p.TLS && !p.Reality {
+		return nil
+	}
+	sni := p.SNI
+	if sni == "" {
+		sni = p.Server
+	}
+	tlsOpts := &option.OutboundTLSOptions{
+		Enabled:    true,
+		ServerName: sni,
+		Insecure:   p.Insecure,
+		Fragment:   p.TLSFragment || engineOpts.TLSFragment,
+	}
+	if len(p.ALPN) > 0 {
+		tlsOpts.ALPN = badoption.Listable[string](p.ALPN)
+	}
+	if p.Fingerprint != "" {
+		tlsOpts.UTLS = &option.OutboundUTLSOptions{
+			Enabled:     true,
+			Fingerprint: p.Fingerprint,
+		}
+	}
+	if p.Reality {
+		tlsOpts.Reality = &option.OutboundRealityOptions{
+			Enabled:   true,
+			PublicKey: p.PublicKey,
+			ShortID:   p.ShortID,
+		}
+		if tlsOpts.UTLS == nil {
+			tlsOpts.UTLS = &option.OutboundUTLSOptions{
+				Enabled:     true,
+				Fingerprint: "chrome",
+			}
+		}
+	}
+	return tlsOpts
+}
+
+func buildV2RayTransport(p Profile) *option.V2RayTransportOptions {
+	switch p.Transport {
+	case "", "tcp", "none":
+		return nil
+	case "ws":
+		wsOpts := option.V2RayWebsocketOptions{Path: p.Path}
+		if p.Host != "" {
+			wsOpts.Headers = badoption.HTTPHeader{"Host": {p.Host}}
+		}
+		return &option.V2RayTransportOptions{Type: "ws", WebsocketOptions: wsOpts}
+	case "httpupgrade":
+		return &option.V2RayTransportOptions{
+			Type:               "httpupgrade",
+			HTTPUpgradeOptions: option.V2RayHTTPUpgradeOptions{Host: p.Host, Path: p.Path},
+		}
+	case "grpc":
+		svc := p.ServiceName
+		if svc == "" {
+			svc = p.Path
+		}
+		return &option.V2RayTransportOptions{
+			Type:        "grpc",
+			GRPCOptions: option.V2RayGRPCOptions{ServiceName: svc},
+		}
+	case "http", "h2":
+		var hosts badoption.Listable[string]
+		if p.Host != "" {
+			hosts = badoption.Listable[string]{p.Host}
+		}
+		return &option.V2RayTransportOptions{
+			Type:        "http",
+			HTTPOptions: option.V2RayHTTPOptions{Host: hosts, Path: p.Path},
+		}
+	default:
+		return nil
+	}
+}
+
+func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error) {
+	srv := option.ServerOptions{Server: p.Server, ServerPort: uint16(p.Port)}
+	tlsCfg := buildTLSOptions(p, engineOpts)
+	tr := buildV2RayTransport(p)
+
+	switch p.Protocol {
+	case ProtoVLESS:
+		return option.Outbound{
+			Type: "vless",
+			Tag:  "proxy",
+			Options: &option.VLESSOutboundOptions{
+				ServerOptions:               srv,
+				UUID:                        p.UUID,
+				Flow:                        p.Flow,
+				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
+				Transport:                   tr,
+			},
+		}, nil
+
+	case ProtoVMess:
+		sec := p.Method
+		if sec == "" {
+			sec = "auto"
+		}
+		return option.Outbound{
+			Type: "vmess",
+			Tag:  "proxy",
+			Options: &option.VMessOutboundOptions{
+				ServerOptions:               srv,
+				UUID:                        p.UUID,
+				Security:                    sec,
+				AlterId:                     p.AlterID,
+				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
+				Transport:                   tr,
+			},
+		}, nil
+
+	case ProtoTrojan:
+		return option.Outbound{
+			Type: "trojan",
+			Tag:  "proxy",
+			Options: &option.TrojanOutboundOptions{
+				ServerOptions:               srv,
+				Password:                    p.Password,
+				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
+				Transport:                   tr,
+			},
+		}, nil
+
+	case ProtoShadowsocks:
+		return option.Outbound{
+			Type: "shadowsocks",
+			Tag:  "proxy",
+			Options: &option.ShadowsocksOutboundOptions{
+				ServerOptions: srv,
+				Method:        p.Method,
+				Password:      p.Password,
+			},
+		}, nil
+
+	case ProtoHysteria2:
+		var obfs *option.Hysteria2Obfs
+		if p.ObfsType != "" {
+			obfs = &option.Hysteria2Obfs{Type: p.ObfsType, Password: p.ObfsPass}
+		}
+		return option.Outbound{
+			Type: "hysteria2",
+			Tag:  "proxy",
+			Options: &option.Hysteria2OutboundOptions{
+				ServerOptions:               srv,
+				UpMbps:                      p.UpMbps,
+				DownMbps:                    p.DownMbps,
+				Password:                    p.Password,
+				Obfs:                        obfs,
+				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
+			},
+		}, nil
+
+	case ProtoTUIC:
+		return option.Outbound{
+			Type: "tuic",
+			Tag:  "proxy",
+			Options: &option.TUICOutboundOptions{
+				ServerOptions:               srv,
+				UUID:                        p.UUID,
+				Password:                    p.Password,
+				CongestionControl:           p.Congestion,
+				UDPRelayMode:                p.UDPRelay,
+				ZeroRTTHandshake:            p.ZeroRTT,
+				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
+			},
+		}, nil
+
+	case ProtoSSH:
+		sshOpts := &option.SSHOutboundOptions{
+			ServerOptions:        srv,
+			User:                 p.Username,
+			Password:             p.Password,
+			PrivateKeyPassphrase: p.Passphrase,
+		}
+		if p.PrivateKey != "" {
+			sshOpts.PrivateKey = badoption.Listable[string]{p.PrivateKey}
+		}
+		return option.Outbound{
+			Type:    "ssh",
+			Tag:     "proxy",
+			Options: sshOpts,
+		}, nil
+
+	default:
+		return option.Outbound{}, fmt.Errorf("profiles: unsupported protocol %q", p.Protocol)
+	}
+}
+
+func buildWireGuardEndpoint(p Profile) (option.Endpoint, error) {
+	if p.WireGuard == nil {
+		return option.Endpoint{}, errors.New("profiles: missing wireguard configuration")
+	}
+	wg := p.WireGuard
+	var prefixes []netip.Prefix
+	for _, raw := range wg.LocalAddresses {
+		s := strings.TrimSpace(raw)
+		if !strings.Contains(s, "/") {
+			if strings.Contains(s, ":") {
+				s += "/128"
+			} else {
+				s += "/32"
+			}
+		}
+		if pref, err := netip.ParsePrefix(s); err == nil {
+			prefixes = append(prefixes, pref)
+		}
+	}
+	if len(prefixes) == 0 {
+		prefixes = []netip.Prefix{netip.MustParsePrefix("172.16.0.2/32")}
+	}
+	mtu := wg.MTU
+	if mtu == 0 {
+		mtu = 1280
+	}
+	return option.Endpoint{
+		Type: "wireguard",
+		Tag:  "proxy",
+		Options: &option.WireGuardEndpointOptions{
+			Address:    badoption.Listable[netip.Prefix](prefixes),
+			PrivateKey: wg.PrivateKey,
+			MTU:        mtu,
+			Peers: []option.WireGuardPeer{
+				{
+					Address:                     p.Server,
+					Port:                        uint16(p.Port),
+					PublicKey:                   wg.PeerPublicKey,
+					PreSharedKey:                wg.PreSharedKey,
+					AllowedIPs:                  badoption.Listable[netip.Prefix]{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
+					PersistentKeepaliveInterval: wg.Keepalive,
+					Reserved:                    wg.Reserved,
+				},
+			},
+		},
+	}, nil
+}
+
+func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
+	if p.OpenVPN == nil {
+		return option.Endpoint{}, errors.New("profiles: missing openvpn configuration")
+	}
+	ov := p.OpenVPN
+	var remotes []option.OpenVPNRemoteOptions
+	for _, hp := range ov.Servers {
+		h, pStr, err := net.SplitHostPort(hp)
+		if err != nil {
+			continue
+		}
+		pn, _ := strconv.Atoi(pStr)
+		if pn <= 0 {
+			pn = 1194
+		}
+		remotes = append(remotes, option.OpenVPNRemoteOptions{
+			ServerOptions: option.ServerOptions{Server: h, ServerPort: uint16(pn)},
+			Network:       ov.Network,
+		})
+	}
+	if len(remotes) == 0 && p.Server != "" {
+		remotes = append(remotes, option.OpenVPNRemoteOptions{
+			ServerOptions: option.ServerOptions{Server: p.Server, ServerPort: uint16(p.Port)},
+			Network:       ov.Network,
+		})
+	}
+	tlsOpts := &option.OpenVPNOutboundTLSOptions{}
+	if ov.CA != "" {
+		tlsOpts.Certificate = badoption.Listable[string]{ov.CA}
+	}
+	if ov.Cert != "" {
+		tlsOpts.ClientCertificate = badoption.Listable[string]{ov.Cert}
+	}
+	if ov.Key != "" {
+		tlsOpts.ClientKey = badoption.Listable[string]{ov.Key}
+	}
+	if ov.TLSAuth != "" && ov.TLSAuthType != "" {
+		tlsOpts.ControlWrap = &option.OpenVPNControlWrapOptions{
+			Type:      ov.TLSAuthType,
+			Key:       badoption.Listable[string]{ov.TLSAuth},
+			Direction: ov.KeyDir,
+		}
+	}
+	mode := ov.Mode
+	if mode == "" {
+		mode = "tls"
+	}
+	return option.Endpoint{
+		Type: "openvpn",
+		Tag:  "proxy",
+		Options: &option.OpenVPNClientEndpointOptions{
+			Mode:        mode,
+			Network:     ov.Network,
+			Servers:     remotes,
+			Username:    ov.Username,
+			Password:    ov.Password,
+			Cipher:      ov.Cipher,
+			DataCiphers: badoption.Listable[string](ov.DataCiphers),
+			Auth:        ov.Auth,
+			TLS:         tlsOpts,
+		},
+	}, nil
+}
+
+// PingProfile tests RTT through an ephemeral sing-box Engine against probeURL
+// (defaulting to TCP handshake latency to Server:Port when probeURL is empty, or
+// full end-to-end HTTP GET RTT through the proxy when probeURL is supplied).
+func PingProfile(ctx context.Context, p Profile, probeURL string) int {
+	pingCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	if probeURL == "" {
+		// Real TCP handshake to the proxy server endpoint validates reachability quickly.
+		addr := net.JoinHostPort(p.Server, strconv.Itoa(p.Port))
+		start := time.Now()
+		d := net.Dialer{Timeout: 4 * time.Second}
+		conn, err := d.DialContext(pingCtx, "tcp", addr)
+		if err != nil {
+			return -1
+		}
+		_ = conn.Close()
+		rtt := int(time.Since(start).Milliseconds())
+		if rtt <= 0 {
+			rtt = 1
+		}
+		return rtt
+	}
+
+	eng, err := StartEngine(pingCtx, p, EngineOptions{DialTimeout: 5 * time.Second})
+	if err != nil {
+		return -1
+	}
+	defer eng.Close()
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+				return eng.OpenTunnel(addr)
+			},
+		},
+	}
+	start := time.Now()
+	req, err := http.NewRequestWithContext(pingCtx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return -1
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return -1
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	rtt := int(time.Since(start).Milliseconds())
+	if rtt <= 0 {
+		rtt = 1
+	}
+	return rtt
+}
+
+// BatchPing measures latency concurrently across all provided profiles and updates them in place.
+func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency int) []Profile {
+	if concurrency <= 0 {
+		concurrency = 6
+	}
+	out := append([]Profile(nil), list...)
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	now := time.Now().Unix()
+
+	for i := range out {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			rtt := PingProfile(ctx, out[idx], probeURL)
+			out[idx].LatencyMs = rtt
+			out[idx].LastTestedAt = now
+		}(i)
+	}
+	wg.Wait()
+	return out
+}
+
+// SelectFastest returns the healthy profile with the lowest positive LatencyMs.
+func SelectFastest(list []Profile) (Profile, bool) {
+	var best Profile
+	found := false
+	sorted := append([]Profile(nil), list...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		li, lj := sorted[i].LatencyMs, sorted[j].LatencyMs
+		if li <= 0 {
+			return false
+		}
+		if lj <= 0 {
+			return true
+		}
+		return li < lj
+	})
+	if len(sorted) > 0 && sorted[0].LatencyMs > 0 {
+		best = sorted[0]
+		found = true
+	}
+	return best, found
+}

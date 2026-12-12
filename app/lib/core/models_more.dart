@@ -231,3 +231,205 @@ class ProxyConnection {
 
   bool get open => end == null;
 }
+
+class TgProxyStats {
+  TgProxyStats.fromJson(Map<String, Object?> j)
+    : running = _bool(j['running']),
+      listenAddr = _str(j['listen_addr']),
+      socksListenAddr = _str(j['socks_listen_addr']),
+      activeConns = _int(j['active_conns']),
+      totalConns = _int(j['total_conns']),
+      bytesUp = _int(j['bytes_up']),
+      bytesDown = _int(j['bytes_down']),
+      poolHits = _int(j['pool_hits']),
+      poolMisses = _int(j['pool_misses']),
+      mediaRescueHits = _int(j['media_rescue_hits']),
+      mediaRescue = _bool(j['media_rescue']),
+      fakeTlsActive = _bool(j['faketls_active']),
+      mtprotoLink = _str(j['mtproto_link']),
+      socksLink = _str(j['socks_link']),
+      lastError = _str(j['last_error']);
+
+  final bool running;
+  final String listenAddr;
+  final String socksListenAddr;
+  final int activeConns;
+  final int totalConns;
+  final int bytesUp;
+  final int bytesDown;
+  final int poolHits;
+  final int poolMisses;
+  final int mediaRescueHits;
+  final bool mediaRescue;
+  final bool fakeTlsActive;
+  final String mtprotoLink;
+  final String socksLink;
+  final String lastError;
+}
+
+class PortConflictInfo {
+  PortConflictInfo.fromJson(Map<String, Object?> j)
+    : label = _str(j['label']),
+      host = _str(j['host']),
+      port = _int(j['port']),
+      occupied = _bool(j['occupied']),
+      protocol = _str(j['protocol']),
+      detail = _str(j['detail']);
+
+  final String label;
+  final String host;
+  final int port;
+  final bool occupied;
+  final String protocol;
+  final String detail;
+}
+
+class TgProxyStatusView {
+  TgProxyStatusView.fromJson(Map<String, Object?> j)
+    : config = _map(j['config']),
+      stats = TgProxyStats.fromJson(_map(j['stats'])),
+      portConflicts = [
+        for (final c in (j['port_conflicts'] as List<Object?>? ?? const []))
+          PortConflictInfo.fromJson(_map(c)),
+      ];
+
+  final Map<String, Object?> config;
+  final TgProxyStats stats;
+  final List<PortConflictInfo> portConflicts;
+}
+
+class VpnProfile {
+  VpnProfile.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      name = _str(j['name']),
+      protocol = _str(j['protocol']),
+      server = _str(j['server']),
+      port = _int(j['port']),
+      latencyMs = _int(j['latency_ms']),
+      source = _str(j['source']),
+      rawUri = _str(j['raw_uri']),
+      capabilityNote = _str(j['capability_note']),
+      transport = _str(j['transport']),
+      tls = _bool(j['tls']),
+      reality = _bool(j['reality']),
+      sni = _str(j['sni']);
+
+  final String id;
+  final String name;
+  final String protocol;
+  final String server;
+  final int port;
+  final int latencyMs;
+  final String source;
+  final String rawUri;
+  final String capabilityNote;
+  final String transport;
+  final bool tls;
+  final bool reality;
+  final String sni;
+}
+
+class ProfileSubscription {
+  ProfileSubscription.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      name = _str(j['name']),
+      url = _str(j['url']),
+      profileCount = _int(j['profile_count']),
+      userInfo = _str(j['user_info']);
+
+  final String id;
+  final String name;
+  final String url;
+  final int profileCount;
+  final String userInfo;
+}
+
+class ProfileList {
+  ProfileList.fromJson(Map<String, Object?> j)
+    : engineMode = _str(j['engine_mode']),
+      activeProfileId = _str(j['active_profile_id']),
+      profiles = [
+        for (final p in (j['profiles'] as List<Object?>? ?? const []))
+          VpnProfile.fromJson(_map(p)),
+      ],
+      subscriptions = [
+        for (final s in (j['subscriptions'] as List<Object?>? ?? const []))
+          ProfileSubscription.fromJson(_map(s)),
+      ];
+
+  final String engineMode;
+  final String activeProfileId;
+  final List<VpnProfile> profiles;
+  final List<ProfileSubscription> subscriptions;
+}
+
+class AutoPilotCheck {
+  AutoPilotCheck.fromJson(Map<String, Object?> j)
+    : name = _str(j['name']),
+      category = _str(j['category']),
+      ok = _bool(j['ok']),
+      latencyMs = _int(j['latency_ms']),
+      detail = _str(j['detail']);
+
+  final String name;
+  final String category;
+  final bool ok;
+  final int latencyMs;
+  final String detail;
+}
+
+class AutoPilotReport {
+  AutoPilotReport.fromJson(Map<String, Object?> j)
+    : recommendedHelloSplit = _str(j['recommended_hello_split']),
+      recommendedPort = _int(j['recommended_port']),
+      port80Fallback = _bool(j['port80_fallback']),
+      telegramCdnReachable = _bool(j['telegram_cdn_reachable']),
+      fastestDoh = _str(j['fastest_doh']),
+      summary = _str(j['summary']),
+      checks = [
+        for (final c in (j['checks'] as List<Object?>? ?? const []))
+          AutoPilotCheck.fromJson(_map(c)),
+      ];
+
+  final String recommendedHelloSplit;
+  final int recommendedPort;
+  final bool port80Fallback;
+  final bool telegramCdnReachable;
+  final String fastestDoh;
+  final String summary;
+  final List<AutoPilotCheck> checks;
+}
+
+class SmartDnsPreset {
+  SmartDnsPreset.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      name = _str(j['name']),
+      description = _str(j['description']),
+      category = _str(j['category']),
+      dohUrls = [
+        for (final u in (j['doh_urls'] as List<Object?>? ?? const [])) _str(u),
+      ];
+
+  final String id;
+  final String name;
+  final String description;
+  final String category;
+  final List<String> dohUrls;
+}
+
+class SmartDnsState {
+  SmartDnsState.fromJson(Map<String, Object?> j)
+    : activePreset = _str(j['active_preset']),
+      dnsServers = [
+        for (final s in (j['dns_servers'] as List<Object?>? ?? const []))
+          _str(s),
+      ],
+      presets = [
+        for (final p in (j['presets'] as List<Object?>? ?? const []))
+          SmartDnsPreset.fromJson(_map(p)),
+      ];
+
+  final String activePreset;
+  final List<String> dnsServers;
+  final List<SmartDnsPreset> presets;
+}

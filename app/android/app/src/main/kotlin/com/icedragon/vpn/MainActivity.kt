@@ -375,6 +375,11 @@ class MainActivity : FlutterActivity() {
                     val url = call.argument<String>("url") ?: ""
                     val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     try {
+                        if (url.startsWith("tg://", ignoreCase = true)) {
+                            startActivity(view)
+                            result.success(true)
+                            return@setMethodCallHandler
+                        }
                         // A TV without a browser does not throw: its stub
                         // "browser" only shows Android's "no app" message.
                         val handlers = packageManager.queryIntentActivities(view, 0)

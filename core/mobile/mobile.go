@@ -254,7 +254,32 @@ func ProxyAddress() string {
 		return ""
 	}
 	addr, _, _ := d.ProxyEndpoint()
-	return addr
+	if addr != "" {
+		return addr
+	}
+	return d.TGProxyEndpoint()
+}
+
+// TGProxyAddress returns the local MTProto proxy address when active, or "".
+func TGProxyAddress() string {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d == nil {
+		return ""
+	}
+	return d.TGProxyEndpoint()
+}
+
+// EngineMode reports "mozilla", "profiles", or "tg_proxy".
+func EngineMode() string {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d == nil {
+		return "mozilla"
+	}
+	return d.EngineModeValue()
 }
 
 // neverSleep sets proxy.idle_sleep to 0 in the config at path: the phone

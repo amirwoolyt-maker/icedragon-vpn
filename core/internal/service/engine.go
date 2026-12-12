@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/proxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/serverlist"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 )
 
 // errNoAccounts reports that the service has no enabled account to use.
@@ -31,6 +34,11 @@ type proxyEngine struct {
 	// controller is the upstream: nil while the proxy sleeps.
 	// Use currentController or reserve, not the field.
 	controller *proxy.Controller
+	// profileEng hosts an active V2Ray / WireGuard / WARP / OpenVPN / SSH
+	// sing-box engine when engine_mode == "profiles".
+	profileEng *profiles.Engine
+	// tgSrv hosts the MTProto FakeTLS & TG SOCKS5 proxy when enabled.
+	tgSrv *tgproxy.Server
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -72,6 +80,86 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 // a quota reset or a new sign-in (read from the local account state).
 func (d *Daemon) startEngine() (*proxyEngine, error) {
 	cfg := d.config()
+	mode := config.EffectiveEngineMode(cfg.EngineMode)
+
+	if mode == config.EngineModeTGProxy {
+		tgSrv, err := startTGProxyServer(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &proxyEngine{
+			cfg:             cfg,
+			statusFile:      d.paths.Status,
+			tgSrv:           tgSrv,
+			transport:       "tg_proxy",
+			connected:       true,
+			startedAt:       time.Now(),
+			selected:        proxy.Candidate{Addr: tgSrv.MTProtoAddr(), CountryName: "Telegram Proxy"},
+			selectionSource: "tg_proxy",
+		}, nil
+	}
+
+	if mode == config.EngineModeProfiles {
+		prof, ok := cfg.ActiveProfile()
+		if !ok {
+			return nil, errNoActiveProfile
+		}
+		ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
+		if err != nil {
+			return nil, err
+		}
+		useFrag := cfg.Network.HelloSplit != "" && cfg.Network.HelloSplit != hellosplit.Off
+		profEng, err := profiles.StartEngine(context.Background(), prof, profiles.EngineOptions{
+			TLSFragment: useFrag,
+		})
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		var tgSrv *tgproxy.Server
+		if cfg.TelegramProxy.Enabled {
+			tgSrv, err = startTGProxyServer(cfg)
+			if err != nil {
+				_ = profEng.Close()
+				_ = ln.Close()
+				return nil, err
+			}
+		}
+		engine := &proxyEngine{
+			cfg:             cfg,
+			profileEng:      profEng,
+			tgSrv:           tgSrv,
+			statusFile:      d.paths.Status,
+			listener:        ln,
+			transport:       string(prof.Protocol),
+			connected:       true,
+			startedAt:       time.Now(),
+			selected:        proxy.Candidate{Addr: fmt.Sprintf("%s:%d", prof.Server, prof.Port), CountryName: prof.DisplayName()},
+			selectionSource: "profile_" + string(prof.Protocol),
+		}
+		routed := proxy.NewRoutedOpener(&profileUpstream{eng: profEng})
+		routed.SetRouter(d.currentRouter())
+		engine.routed = routed
+		if cfg.Proxy.SpeedLimitKbps > 0 {
+			routed.SetSpeedLimit(cfg.Proxy.SpeedLimitKbps)
+		}
+		socks := proxy.NewSOCKSServer(routed, config.HandshakeTimeout, config.IdleTimeout, cfg.Proxy.MaxConnections)
+		socks.Auth = proxy.SOCKSCredentials(cfg.Proxy.Username, cfg.Proxy.Password)
+		socks.Notices = d.notices
+		socks.Conns, socks.Transport = d.conns, engine.currentTransport
+		go proxy.ServeSOCKS(ln, socks)
+
+		tunUser, tunPassword := d.tunCredentials()
+		tunSOCKS := proxy.NewSOCKSServer(routed, config.HandshakeTimeout, config.IdleTimeout, tunMaxConnections)
+		tunSOCKS.Auth = proxy.SOCKSCredentials(tunUser, tunPassword)
+		tunSOCKS.Notices = d.notices
+		tunSOCKS.Conns, tunSOCKS.Inbound, tunSOCKS.Transport = d.conns, "tun", engine.currentTransport
+		tunSOCKS.Allow, tunSOCKS.AllowUDP = d.TunnelAllows, d.TunnelAllowsUDP
+		engine.tunSOCKS = tunSOCKS
+		logx.Info("profile proxy started listen=%s protocol=%s name=%q", ln.Addr().String(), prof.Protocol, prof.DisplayName())
+		return engine, nil
+	}
+
 	// A taken listen address is reported first, whatever the accounts.
 	ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
 	if err != nil {
@@ -86,8 +174,18 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		return nil, err
 	}
 
+	var tgSrv *tgproxy.Server
+	if cfg.TelegramProxy.Enabled {
+		tgSrv, err = startTGProxyServer(cfg)
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+	}
+
 	engine := &proxyEngine{
 		cfg: cfg,
+		tgSrv: tgSrv,
 		upstream: proxy.ControllerConfig{
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
@@ -435,7 +533,15 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 // stop closes the listener and the upstream sessions; open tunnels end.
 // A wake that finishes afterwards closes its controller (runController).
 func (e *proxyEngine) stop() {
-	_ = e.listener.Close()
+	if e.listener != nil {
+		_ = e.listener.Close()
+	}
+	if e.tgSrv != nil {
+		e.tgSrv.Stop()
+	}
+	if e.profileEng != nil {
+		_ = e.profileEng.Close()
+	}
 	e.idle.mu.Lock()
 	e.idle.stopped = true
 	c := e.controller
@@ -443,10 +549,14 @@ func (e *proxyEngine) stop() {
 	e.idle.mu.Unlock()
 	if c != nil {
 		_ = c.Close()
-	} else if err := proxy.WriteIdleStatus(e.statusFile, proxy.StatusClosed); err != nil {
-		logx.Warn("writing status file failed path=%s err=%s", e.statusFile, logx.Err(err))
+	} else if e.statusFile != "" {
+		if err := proxy.WriteIdleStatus(e.statusFile, proxy.StatusClosed); err != nil {
+			logx.Warn("writing status file failed path=%s err=%s", e.statusFile, logx.Err(err))
+		}
 	}
-	e.routed.Close()
+	if e.routed != nil {
+		e.routed.Close()
+	}
 }
 
 // refreshLocations fetches and filters the server list (unless an exact

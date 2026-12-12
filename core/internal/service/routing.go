@@ -127,6 +127,9 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil && tunnelDeadEnd(ip) {
 		return false
 	}
+	if config.EffectiveEngineMode(d.config().EngineMode) == config.EngineModeProfiles {
+		return true
+	}
 	if proxy.Carried(host, port) || proxy.LocalAddress(host) {
 		return true
 	}
@@ -153,6 +156,11 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		ip = ip.Unmap()
 		if tunnelDeadEnd(ip) || !ip.IsGlobalUnicast() || ip.IsPrivate() {
 			return false
+		}
+	}
+	if config.EffectiveEngineMode(d.config().EngineMode) == config.EngineModeProfiles {
+		if n, err := strconv.ParseUint(port, 10, 16); err == nil && n > 0 {
+			return true
 		}
 	}
 	if n, err := strconv.ParseUint(port, 10, 16); err == nil {

@@ -73,6 +73,11 @@ class PhaseLook {
       // proxy wakes on the first connection.
       Phase.running => PhaseLook(l.stateConnected, StatusColors.good, ''),
       Phase.starting => PhaseLook(l.stateConnecting, StatusColors.busy, ''),
+      Phase.waiting when s.state.code == 'no_profile' => PhaseLook(
+        l.stateWaiting,
+        StatusColors.busy,
+        message.isNotEmpty ? message : 'Add a V2Ray or VPN profile in Settings',
+      ),
       // The core's own words name its web dashboard; the app has a page.
       Phase.waiting when s.totalAccounts == 0 => PhaseLook(
         l.stateWaiting,

@@ -17,6 +17,35 @@
 
 ---
 
+## ✨ What Is IceDragon VPN & How Does It Work?
+
+**IceDragon VPN** is a free, open-source cross-platform proxy & VPN suite for **Android, Windows, Linux, and macOS** built on a unified **Go Core** + **Flutter Dark-Glass UI** that unifies three independent engines without requiring accounts when you use standalone modes:
+
+1. **🦊 Mozilla VPN Engine (HTTP/2 & HTTP/3 + ECH + HelloSplit):** Full-tunnel encrypted VPN with multi-account quota failover (50 GB/month per account), live location ping, relay support, and Connection Doctor.
+2. **✈️ Standalone Telegram Proxy Engine (MTProto `ee`/`dd` + SOCKS5 Worker — Zero VPN Permission):**
+   - On filtered or restrictive networks, instead of enabling a full system `VpnService`, IceDragon binds a local Telegram gateway (`127.0.0.1:1443` for MTProto, `127.0.0.1:10808` for SOCKS5 calls/relay).
+   - Traffic from Telegram is wrapped in **FakeTLS (`ee` HMAC-SHA256 ServerRandom)** or **padded obfuscated (`dd`)** framing, optionally split via **TLS HelloSplit**, and bridged over **Telegram Anycast WebSocket CDNs (`kws1..5.web.telegram.org`)** with **Media Rescue** (dedicated media DC pool slots + `256 KiB` buffers + `kws-1` shard fallback) and **Port 80 HTTP fallback** — or bridged through a user's **Cloudflare Worker `/apiws`** endpoint.
+3. **🌐 Multi-Protocol V2Ray & VPN Engine (`sing-box`):** Import URIs, text configs, files, or subscription URLs across **VLESS** (Reality, Vision, WebSocket, gRPC, HTTPUpgrade, HTTP, TLS/uTLS, Fragment), **VMess**, **Trojan**, **Shadowsocks**, **Hysteria2**, **TUIC**, **SSH Tunnel**, **WireGuard**, **OpenVPN (`.ovpn`)**, and **1-Tap Free Cloudflare WARP / WARP+** registration — plus **Batch Ping & Fastest Auto-Select**, **Network Auto-Pilot**, and **SmartDNS** presets (Cloudflare, Quad9, AdGuard, Comss AI Unlock, Shecan, 403, Google, Custom).
+
+---
+
+### Feature Status Matrix (PC & Android)
+
+| Capability | Status (Desktop & Android) | Notes |
+| --- | --- | --- |
+| **Telegram Proxy (`ee`/`dd`) + Proxy-Only Mode** | ✅ **Ready & Stable** | Runs without `VpnService` on Android and without Mozilla accounts on PC & Android (`127.0.0.1:1443` / `10808`) |
+| **Media Rescue + Port 80 + TLS HelloSplit** | ✅ **Ready & Stable** | Separate media DC slots, `kws-1` fallback, HTTP Port 80 fallback, `sni`/`firstbyte`/`record` TLS splitting |
+| **V2Ray Suite (`VLESS`, `VMess`, `Trojan`, `SS`, `Hysteria2`, `TUIC`, `SSH`)** | ✅ **Ready & Stable** | URI/subscription/file import, concurrent `BatchPing`, fastest auto-select & Settings panel |
+| **WireGuard & 1-Tap Cloudflare WARP / WARP+** | ✅ **Ready & Stable** | Automatic X25519 keypair + Cloudflare WARP registration (`api.cloudflareclient.com`) + WARP+ license support |
+| **OpenVPN (`.ovpn`)** | ✅ **Ready in Go Core** | Parses inline `<ca>`, `<cert>`, `<key>`, `<tls-auth>`, `<tls-crypt>` & remotes via `sing-box` |
+| **Network Auto-Pilot & SmartDNS Presets** | ✅ **Ready & Stable** | Multi-probe calibration (`HelloSplit`, ports 80/443, Telegram CDN, DoH latency) & Comss AI / Shecan / 403 presets |
+| **NPV Tunnel (`.npvt`)** | ❌ **Not Supported** | `.npvt` uses closed proprietary encryption that cannot be decoded safely; standard V2Ray/SSH links work directly |
+| **AmneziaWG (`Jc/S1/S2/H1..H4`)** | ⚠️ **Partial (Standard WG)** | Extra AWG parameters are parsed and surfaced with a capability note; `sing-box` dials standard WireGuard framing |
+| **Cloudflare WARP MASQUE (HTTP/3)** | ⚠️ **Not Included** | Core uses WireGuard-based WARP rather than a separate native C++ BoringSSL MASQUE engine |
+| **Live Camera QR Scanner** | ℹ️ **Omitted by Design** | Clipboard paste, text URI, file picker (`.conf`/`.ovpn`/`.json`/`.txt`) & subscription URL import keep builds dependency-light |
+
+---
+
 ## ✨ Why IceDragon VPN?
 
 **IceDragon VPN** is a fast, free, and open-source Android VPN built for speed, stability, and everyday privacy. Powered by high-throughput **HTTP/2 & HTTP/3** encrypted tunnels, smart multi-account failover, and a sleek **Dark-Glass** interface, it delivers reliable, low-latency connectivity in a single tap.

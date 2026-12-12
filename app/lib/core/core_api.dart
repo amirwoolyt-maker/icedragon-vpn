@@ -587,6 +587,91 @@ class CoreApi {
         }, _slow),
       );
 
+  Future<TgProxyStatusView> tgProxyStatus() async =>
+      TgProxyStatusView.fromJson(await _json('GET', '/api/tgproxy/status'));
+
+  Future<String> generateTgSecret(
+    String type, {
+    String tlsDomain = 'web.telegram.org',
+  }) async {
+    final res = await _json('POST', '/api/tgproxy/secret', {
+      'type': type,
+      'tls_domain': tlsDomain,
+    });
+    return res['secret'] as String? ?? '';
+  }
+
+  Future<ProfileList> listProfiles() async =>
+      ProfileList.fromJson(await _json('GET', '/api/profiles'));
+
+  Future<int> importProfiles(String raw, {bool activate = false}) async {
+    final res = await _json('POST', '/api/profiles/import', {
+      'raw': raw,
+      'activate': activate,
+    });
+    return (res['added'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<int> fetchSubscription(String url, {bool activate = false}) async {
+    final res = await _json('POST', '/api/profiles/subscription', {
+      'url': url,
+      'activate': activate,
+    }, _slow);
+    return (res['added'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<VpnProfile> registerWarp({
+    String licenseKey = '',
+    bool activate = false,
+  }) async {
+    final res = await _json('POST', '/api/profiles/warp', {
+      'license_key': licenseKey,
+      'activate': activate,
+    }, _slow);
+    return VpnProfile.fromJson(
+      (res['profile'] as Map<Object?, Object?>?)?.map(
+            (k, v) => MapEntry('$k', v),
+          ) ??
+          const {},
+    );
+  }
+
+  Future<String> pingProfiles({
+    String probeUrl = '',
+    bool autoSelect = false,
+  }) async {
+    final res = await _json('POST', '/api/profiles/ping', {
+      'probe_url': probeUrl,
+      'auto_select': autoSelect,
+    }, _slow);
+    return res['fastest_id'] as String? ?? '';
+  }
+
+  Future<void> activateProfile(String id, {String engineMode = 'profiles'}) =>
+      _json('POST', '/api/profiles/activate', {
+        'id': id,
+        'engine_mode': engineMode,
+      });
+
+  Future<void> deleteProfile(String id) =>
+      _json('DELETE', '/api/profiles/${_seg(id)}');
+
+  Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
+      AutoPilotReport.fromJson(
+        await _json('POST', '/api/autopilot', {'apply': apply}, _slow),
+      );
+
+  Future<SmartDnsState> getSmartDns() async =>
+      SmartDnsState.fromJson(await _json('GET', '/api/smartdns'));
+
+  Future<void> applySmartDns(
+    String presetId, {
+    List<String> customServers = const [],
+  }) => _json('POST', '/api/smartdns', {
+    'preset_id': presetId,
+    'custom_servers': customServers,
+  });
+
   /// A country's flag (SVG) by its two-letter code, from the core: built
   /// in there, or downloaded once and kept. Null when it has none.
   Future<Uint8List?> flag(String code) async {

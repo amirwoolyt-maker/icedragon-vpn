@@ -62,11 +62,16 @@ func current() string {
 // ClientHello in the way chosen. Anything that is not a ClientHello passes
 // untouched.
 func Wrap(conn net.Conn) net.Conn {
-	way := current()
-	if way == Off {
+	return WrapWithMode(conn, current())
+}
+
+// WrapWithMode splits ClientHellos using the supplied mode (e.g. SNI, FirstByte,
+// Record) instead of the global network.hello_split setting.
+func WrapWithMode(conn net.Conn, mode string) net.Conn {
+	if mode == "" || mode == Off || !Valid(mode) {
 		return conn
 	}
-	return &splitConn{Conn: conn, way: way}
+	return &splitConn{Conn: conn, way: mode}
 }
 
 // splitConn splits the ClientHellos written to it.

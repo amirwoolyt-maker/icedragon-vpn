@@ -503,6 +503,90 @@ class CoreController extends ChangeNotifier {
     return api;
   }
 
+  Future<TgProxyStatusView> tgProxyStatus() => _require().tgProxyStatus();
+
+  Future<String> generateTgSecret(
+    String type, {
+    String tlsDomain = 'web.telegram.org',
+  }) async {
+    late String out;
+    await _act(() async {
+      out = await _require().generateTgSecret(type, tlsDomain: tlsDomain);
+    });
+    return out;
+  }
+
+  Future<ProfileList> listProfiles() => _require().listProfiles();
+
+  Future<int> importProfiles(String raw, {bool activate = false}) async {
+    var added = 0;
+    await _act(() async {
+      added = await _require().importProfiles(raw, activate: activate);
+    });
+    return added;
+  }
+
+  Future<int> fetchSubscription(String url, {bool activate = false}) async {
+    var added = 0;
+    await _act(() async {
+      added = await _require().fetchSubscription(url, activate: activate);
+    });
+    return added;
+  }
+
+  Future<VpnProfile> registerWarp({
+    String licenseKey = '',
+    bool activate = false,
+  }) async {
+    late VpnProfile prof;
+    await _act(() async {
+      prof = await _require().registerWarp(
+        licenseKey: licenseKey,
+        activate: activate,
+      );
+    });
+    return prof;
+  }
+
+  Future<String> pingProfiles({
+    String probeUrl = '',
+    bool autoSelect = false,
+  }) async {
+    var fastest = '';
+    await _act(() async {
+      fastest = await _require().pingProfiles(
+        probeUrl: probeUrl,
+        autoSelect: autoSelect,
+      );
+    });
+    return fastest;
+  }
+
+  Future<void> activateProfile(
+    String id, {
+    String engineMode = 'profiles',
+  }) => _act(() => _require().activateProfile(id, engineMode: engineMode));
+
+  Future<void> deleteProfile(String id) =>
+      _act(() => _require().deleteProfile(id));
+
+  Future<AutoPilotReport> runAutoPilot({bool apply = false}) async {
+    late AutoPilotReport report;
+    await _act(() async {
+      report = await _require().runAutoPilot(apply: apply);
+    });
+    return report;
+  }
+
+  Future<SmartDnsState> getSmartDns() => _require().getSmartDns();
+
+  Future<void> applySmartDns(
+    String presetId, {
+    List<String> customServers = const [],
+  }) => _act(
+    () => _require().applySmartDns(presetId, customServers: customServers),
+  );
+
   @override
   void dispose() {
     _disposed = true;

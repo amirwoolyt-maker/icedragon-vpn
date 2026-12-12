@@ -7,6 +7,7 @@ import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_controller.dart';
 import '../l10n/app_localizations.dart';
+import 'feature_guide_page.dart';
 import 'widgets.dart';
 
 /// The first run: the user picks a language and a country, and the
@@ -102,6 +103,43 @@ class _WelcomePageState extends State<WelcomePage> {
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          Localizations.localeOf(context).languageCode == 'fa'
+                              ? 'پشتیبانی کامل از موزیلا VPN، پروکسی تلگرام (بدون نیاز به VPN)، VLESS / Trojan / Hysteria2 / WARP / WireGuard / OpenVPN / Auto-Pilot'
+                              : 'Includes Mozilla VPN, Proxy-Only Telegram MTProto, V2Ray (VLESS/VMess/Trojan/SS/Hysteria2/TUIC), WireGuard/WARP, OpenVPN & Auto-Pilot.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 6),
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => Scaffold(
+                                appBar: AppBar(),
+                                body: const FeatureGuidePage(),
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.menu_book_rounded, size: 16),
+                          label: Text(
+                            Localizations.localeOf(context).languageCode == 'fa'
+                                ? 'راهنمای کامل قابلیت‌ها'
+                                : 'View Full Feature Guide',
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 28),

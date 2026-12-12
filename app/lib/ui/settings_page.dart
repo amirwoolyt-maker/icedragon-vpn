@@ -19,7 +19,9 @@ import '../mobile/mobile_strings.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
 import 'connection_mode.dart';
+import 'feature_guide_page.dart';
 import 'format.dart';
+import 'multi_engine_sections.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'widgets.dart';
@@ -131,15 +133,19 @@ class SettingsPage extends StatefulWidget {
 /// The groups of settings, each on its own page.
 enum SettingsSection {
   general,
+  protocols,
+  telegramProxy,
   connection,
   relay,
   upstreamProxy,
   fragment,
+  autoPilot,
   dns,
   routing,
   tun,
   extension,
   advanced,
+  guide,
 }
 
 /// A section's icon and name.
@@ -152,39 +158,41 @@ typedef SettingsEntry = (SettingsSection, IconData, String);
 List<(String, List<SettingsEntry>)> settingsGroups(
   AppLocalizations l, {
   bool tun = false,
-}) => [
-  (
-    l.sectionGeneral,
-    [
-      (SettingsSection.general, Icons.tune_rounded, l.sectionGeneral),
-      (SettingsSection.connection, Icons.computer_rounded, l.sectionConnection),
-      (SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
-      (SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
-      if (tun) (SettingsSection.tun, Icons.vpn_lock_rounded, l.sectionTun),
-    ],
-  ),
-  (
-    l.sectionBypass,
-    [
-      (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
-      (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
-      (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
-    ],
-  ),
-  // The app's port, the browser extension, and the web dashboard: computers only.
-  if (!Platform.isAndroid)
+}) {
+  return [
     (
-      l.groupApp,
+      l.sectionGeneral,
       [
-        (
-          SettingsSection.extension,
-          Icons.extension_rounded,
-          _ExtensionL10n.ofLang(l.localeName).title,
-        ),
-        (SettingsSection.advanced, Icons.build_outlined, l.sectionAdvanced),
+        (SettingsSection.general, Icons.tune_rounded, l.sectionGeneral),
+        (SettingsSection.connection, Icons.computer_rounded, l.sectionConnection),
+        (SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
+        (SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
+        if (tun) (SettingsSection.tun, Icons.vpn_lock_rounded, l.sectionTun),
       ],
     ),
-];
+    (
+      l.sectionBypass,
+      [
+        (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
+        (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
+        (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
+      ],
+    ),
+    // The app's port, the browser extension, and the web dashboard: computers only.
+    if (!Platform.isAndroid)
+      (
+        l.groupApp,
+        [
+          (
+            SettingsSection.extension,
+            Icons.extension_rounded,
+            _ExtensionL10n.ofLang(l.localeName).title,
+          ),
+          (SettingsSection.advanced, Icons.build_outlined, l.sectionAdvanced),
+        ],
+      ),
+  ];
+}
 
 /// A group in a list of settings: its title over a card of its rows.
 class SettingsGroup extends StatelessWidget {
@@ -405,7 +413,33 @@ class _SettingsPageState extends State<SettingsPage> {
     final theme = Theme.of(context);
     final s = widget.settings;
     final groups = settingsGroups(l, tun: _hasTunSection);
-    final sections = [for (final group in groups) ...group.$2];
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final extraEntries = <SettingsEntry>[
+      (
+        SettingsSection.protocols,
+        Icons.hub_rounded,
+        isFa ? 'پروتکل‌های V2Ray و VPN' : 'V2Ray & Multi-VPN',
+      ),
+      (
+        SettingsSection.telegramProxy,
+        Icons.send_rounded,
+        isFa ? 'پروکسی تلگرام (MTProto)' : 'Telegram Proxy',
+      ),
+      (
+        SettingsSection.autoPilot,
+        Icons.auto_mode_rounded,
+        isFa ? 'اتوپایلت و SmartDNS' : 'Auto-Pilot & SmartDNS',
+      ),
+      (
+        SettingsSection.guide,
+        Icons.menu_book_rounded,
+        isFa ? 'راهنمای قابلیت‌ها' : 'Features & Guide',
+      ),
+    ];
+    final sections = [
+      for (final group in groups) ...group.$2,
+      ...extraEntries,
+    ];
     // A page of its own shows its section. The TUN mode went away (another
     // core): back to the list.
     final open =
@@ -426,7 +460,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(name),
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     if (isNew) ...[
                       const SizedBox(width: 8),
                       const _NewBadge(),
@@ -457,6 +497,33 @@ class _SettingsPageState extends State<SettingsPage> {
                       row(Icons.receipt_long_outlined, l.navLogs, onOpenLogs),
                   ],
                 ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(8, 20, 8, 8),
+                child: Text(
+                  isFa
+                      ? 'ابزارهای چندپروتکلی و تلگرام'
+                      : 'Multi-Protocol & Telegram Tools',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
+              Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < extraEntries.length; i++) ...[
+                      if (i > 0) const Divider(height: 1, indent: 56),
+                      row(
+                        extraEntries[i].$2,
+                        extraEntries[i].$3,
+                        () => setState(() => _open = extraEntries[i].$1),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
               if (Platform.isAndroid)
                 SettingsGroup(
                   title: Localizations.localeOf(context).languageCode == 'fa'
@@ -507,10 +574,27 @@ class _SettingsPageState extends State<SettingsPage> {
             if (!fixed) const SizedBox(height: 16),
             if (open == SettingsSection.general)
               _general(l, s)
+            else if (open == SettingsSection.guide)
+              const FeatureGuidePage()
             else if (_config == null)
               const LinearProgressIndicator()
             else
               switch (open) {
+                SettingsSection.protocols => ProtocolsSettingsPanel(
+                  core: _core,
+                  config: _config!,
+                  onSaveConfig: _save,
+                ),
+                SettingsSection.telegramProxy => TelegramProxySettingsPanel(
+                  core: _core,
+                  config: _config!,
+                  onSaveConfig: _save,
+                ),
+                SettingsSection.autoPilot => AutoPilotSmartDnsPanel(
+                  core: _core,
+                  config: _config!,
+                  onSaveConfig: _save,
+                ),
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),

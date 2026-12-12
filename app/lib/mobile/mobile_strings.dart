@@ -608,4 +608,81 @@ class MobileStrings {
     _ => 'Inconclusive',
   };
 
+  String get engineMozillaShort => switch (lang) {
+    'fa' => 'موزیلا VPN',
+    'ar' => 'موزيلا VPN',
+    _ => 'Mozilla VPN',
+  };
+
+  String get engineProfilesShort => switch (lang) {
+    'fa' => 'V2Ray / سرورها',
+    'ar' => 'V2Ray / خوادم',
+    _ => 'V2Ray · Multi',
+  };
+
+  String get engineTgProxyShort => switch (lang) {
+    'fa' => 'پروکسی تلگرام',
+    'ar' => 'وكيل تيليجرام',
+    _ => 'TG Proxy',
+  };
+
+  String get sectionTelegramProxy => switch (lang) {
+    'fa' => 'پروکسی تلگرام (MTProto / SOCKS5)',
+    'ar' => 'وكيل تيليجرام',
+    _ => 'Telegram Proxy',
+  };
+
+  String get sectionProtocols => switch (lang) {
+    'fa' => 'پروتکل‌های V2Ray و VPN دیگر',
+    'ar' => 'بروتوكولات VPN و V2Ray',
+    _ => 'V2Ray & VPN Profiles',
+  };
+
+  String get sectionAutoPilot => switch (lang) {
+    'fa' => 'اتوپایلت و SmartDNS',
+    'ar' => 'الوضع التلقائي و SmartDNS',
+    _ => 'Auto-Pilot & SmartDNS',
+  };
+
+  String get sectionFeatureGuide => switch (lang) {
+    'fa' => 'راهنمای کامل قابلیت‌ها و وضعیت',
+    'ar' => 'دليل الميزات والحالة',
+    _ => 'Features & Guide',
+  };
+
+  String get connectTelegramTap => switch (lang) {
+    'fa' => 'اتصال یک‌کلیکی به تلگرام',
+    'ar' => 'اتصال بنقرة واحدة بتيليجرام',
+    _ => 'Connect in Telegram',
+  };
+
+  String get connectTelegramSocksTap => switch (lang) {
+    'fa' => 'اتصال SOCKS5 (تماس و دیتا)',
+    'ar' => 'اتصال SOCKS5',
+    _ => 'Connect SOCKS5',
+  };
+
+  String get registerWarpTap => switch (lang) {
+    'fa' => 'ساخت خودکار Cloudflare WARP رایگان',
+    'ar' => 'إنشاء WARP مجاني تلقائياً',
+    _ => 'Create Free Cloudflare WARP',
+  };
+
+  String get importConfigTap => switch (lang) {
+    'fa' => 'افزودن کانفیگ / لینک / اشتراک',
+    'ar' => 'استيراد رابط أو اشتراك',
+    _ => 'Import Config / Link / Sub',
+  };
+
+  String get pingAllTap => switch (lang) {
+    'fa' => 'تست پینگ و انتخاب سریع‌ترین',
+    'ar' => 'اختبار البنق واختيار الأسرع',
+    _ => 'Ping All & Select Fastest',
+  };
+
+  String get runAutoPilotTap => switch (lang) {
+    'fa' => 'اجرای کالیبراسیون اتوپایلت',
+    'ar' => 'تشغيل المعايرة التلقائية',
+    _ => 'Run Auto-Pilot Calibration',
+  };
 }

@@ -8,6 +8,7 @@ import '../core/core_controller.dart';
 import '../core/updates.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
+import 'feature_guide_page.dart';
 import 'widgets.dart';
 
 /// The versions, the update check, the source link, and the data folder.
@@ -182,6 +183,47 @@ class _AboutPageState extends State<AboutPage> {
                     onPressed: () => openLink(context, telegramChannelUrl),
                     icon: const Icon(Icons.send_rounded, size: 18),
                     label: const Text('Telegram'),
+                  ),
+                ],
+              ),
+              const Divider(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          Localizations.localeOf(context).languageCode == 'fa'
+                              ? 'راهنمای قابلیت‌ها و وضعیت فنی'
+                              : 'Features & Support Guide',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          Localizations.localeOf(context).languageCode == 'fa'
+                              ? 'جدول پروتکل‌ها، پروکسی تلگرام و توضیحات کامل'
+                              : 'Protocol matrix, Telegram Proxy & capabilities overview',
+                          style: muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(),
+                          body: const FeatureGuidePage(),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.menu_book_rounded, size: 18),
+                    label: Text(
+                      Localizations.localeOf(context).languageCode == 'fa'
+                          ? 'مشاهده'
+                          : 'Open',
+                    ),
                   ),
                 ],
               ),

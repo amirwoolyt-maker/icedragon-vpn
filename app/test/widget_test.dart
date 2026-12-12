@@ -159,6 +159,30 @@ class FakeApi implements CoreApi {
           },
     if (recommended)
       'exit': {'ipv4': '192.0.2.7', 'country_code': 'BE', 'city': 'Brussels'},
+    if (engineMode != 'mozilla') 'engine_mode': engineMode,
+    if (smartDnsPreset.isNotEmpty) 'smart_dns_preset': smartDnsPreset,
+    if (engineMode == 'tg_proxy')
+      'telegram_proxy': {
+        'running': on,
+        'listen_addr': '127.0.0.1:1443',
+        'socks_listen_addr': '127.0.0.1:10808',
+        'media_rescue': true,
+        'mtproto_link':
+            'tg://proxy?server=127.0.0.1&port=1443&secret=dd00000000000000000000000000000000',
+        'socks_link': 'tg://socks?server=127.0.0.1&port=10808',
+      },
+    if (engineMode == 'profiles' && activeProfileId.isNotEmpty)
+      'active_profile': storedProfiles.firstWhere(
+        (p) => p['id'] == activeProfileId,
+        orElse: () => {
+          'id': activeProfileId,
+          'name': 'VLESS · Test Server',
+          'protocol': 'vless',
+          'server': '1.2.3.4',
+          'port': 443,
+          'latency_ms': 42,
+        },
+      ),
     'active_account': accountsJson.first,
     'last_test': _lastTest,
     if (!systemProxySupported)
@@ -381,6 +405,175 @@ class FakeApi implements CoreApi {
 
   @override
   Future<void> cancelSignIn(String id) async {}
+
+  String engineMode = 'mozilla';
+  String activeProfileId = '';
+  String smartDnsPreset = 'cloudflare';
+  List<Map<String, Object?>> storedProfiles = [];
+
+  @override
+  Future<TgProxyStatusView> tgProxyStatus() async =>
+      TgProxyStatusView.fromJson({
+        'config': {
+          'enabled': engineMode == 'tg_proxy',
+          'listen': '127.0.0.1:1443',
+          'socks_listen': '127.0.0.1:10808',
+          'secret': 'dd00000000000000000000000000000000',
+          'media_rescue': true,
+          'allow_port80_fallback': true,
+          'use_tls_split': true,
+        },
+        'stats': {
+          'running': engineMode == 'tg_proxy' && on,
+          'listen_addr': '127.0.0.1:1443',
+          'socks_listen_addr': '127.0.0.1:10808',
+          'media_rescue': true,
+          'mtproto_link':
+              'tg://proxy?server=127.0.0.1&port=1443&secret=dd00000000000000000000000000000000',
+          'socks_link': 'tg://socks?server=127.0.0.1&port=10808',
+        },
+        'port_conflicts': const [],
+      });
+
+  @override
+  Future<String> generateTgSecret(
+    String type, {
+    String tlsDomain = 'web.telegram.org',
+  }) async => type == 'ee'
+      ? 'ee111111111111111111111111111111117765622e74656c656772616d2e6f7267'
+      : 'dd22222222222222222222222222222222';
+
+  @override
+  Future<ProfileList> listProfiles() async => ProfileList.fromJson({
+    'engine_mode': engineMode,
+    'active_profile_id': activeProfileId,
+    'profiles': storedProfiles,
+    'subscriptions': const [],
+  });
+
+  @override
+  Future<int> importProfiles(String raw, {bool activate = false}) async {
+    final p = {
+      'id': 'p-${storedProfiles.length + 1}',
+      'name': 'VLESS · Test Server',
+      'protocol': raw.startsWith('trojan://') ? 'trojan' : 'vless',
+      'server': '1.2.3.4',
+      'port': 443,
+      'latency_ms': 42,
+      'transport': 'ws',
+      'tls': true,
+    };
+    storedProfiles.add(p);
+    if (activate || activeProfileId.isEmpty) {
+      activeProfileId = p['id'] as String;
+      if (activate) engineMode = 'profiles';
+    }
+    return 1;
+  }
+
+  @override
+  Future<int> fetchSubscription(String url, {bool activate = false}) async =>
+      importProfiles('vless://sub@example.com:443#Sub', activate: activate);
+
+  @override
+  Future<VpnProfile> registerWarp({
+    String licenseKey = '',
+    bool activate = false,
+  }) async {
+    final p = {
+      'id': 'warp-1',
+      'name': licenseKey.isNotEmpty ? 'Cloudflare WARP+' : 'Cloudflare WARP',
+      'protocol': 'warp',
+      'server': '162.159.192.1',
+      'port': 2408,
+      'latency_ms': 35,
+    };
+    storedProfiles.add(p);
+    if (activate || activeProfileId.isEmpty) {
+      activeProfileId = 'warp-1';
+      if (activate) engineMode = 'profiles';
+    }
+    return VpnProfile.fromJson(p);
+  }
+
+  @override
+  Future<String> pingProfiles({
+    String probeUrl = '',
+    bool autoSelect = false,
+  }) async {
+    for (var i = 0; i < storedProfiles.length; i++) {
+      storedProfiles[i]['latency_ms'] = 30 + i * 10;
+    }
+    if (storedProfiles.isEmpty) return '';
+    if (autoSelect) activeProfileId = storedProfiles.first['id'] as String;
+    return storedProfiles.first['id'] as String;
+  }
+
+  @override
+  Future<void> activateProfile(String id, {String engineMode = 'profiles'}) async {
+    this.engineMode = engineMode;
+    if (id.isNotEmpty) activeProfileId = id;
+  }
+
+  @override
+  Future<void> deleteProfile(String id) async {
+    storedProfiles.removeWhere((p) => p['id'] == id);
+  }
+
+  @override
+  Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
+      AutoPilotReport.fromJson({
+        'recommended_hello_split': 'sni',
+        'recommended_port': 443,
+        'port80_fallback': true,
+        'telegram_cdn_reachable': true,
+        'fastest_doh': 'https://cloudflare-dns.com/dns-query',
+        'summary': 'SNI censorship detected — HelloSplit recommended',
+        'checks': [
+          {
+            'name': 'TLS 443 HelloSplit SNI',
+            'category': 'tls_split',
+            'ok': true,
+            'latency_ms': 34,
+          },
+          {
+            'name': 'Telegram CDN (kws2)',
+            'category': 'telegram_cdn',
+            'ok': true,
+            'latency_ms': 48,
+          },
+        ],
+      });
+
+  @override
+  Future<SmartDnsState> getSmartDns() async => SmartDnsState.fromJson({
+    'active_preset': smartDnsPreset,
+    'dns_servers': ['https://cloudflare-dns.com/dns-query'],
+    'presets': [
+      {
+        'id': 'cloudflare',
+        'name': 'Cloudflare Privacy',
+        'description': 'Standard 1.1.1.1 DoH',
+        'category': 'privacy',
+        'doh_urls': ['https://cloudflare-dns.com/dns-query'],
+      },
+      {
+        'id': 'comss_ai',
+        'name': 'SmartDNS AI Unlock',
+        'description': 'ChatGPT / Gemini / Claude unlock',
+        'category': 'ai',
+        'doh_urls': ['https://dns.comss.one/dns-query'],
+      },
+    ],
+  });
+
+  @override
+  Future<void> applySmartDns(
+    String presetId, {
+    List<String> customServers = const [],
+  }) async {
+    smartDnsPreset = presetId;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

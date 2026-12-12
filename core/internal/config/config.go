@@ -21,9 +21,11 @@ import (
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/guardian"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/resolver"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/routing"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/securefile"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 )
 
 // CurrentVersion is the config schema version written by this build.
@@ -36,8 +38,29 @@ const FileName = "config.json"
 const (
 	DefaultProxyListen            = "127.0.0.1:10810"
 	DefaultDashboardListen        = "127.0.0.1:10820"
+	DefaultTGProxyListen          = "127.0.0.1:1443"
+	DefaultTGSocksListen          = "127.0.0.1:10808"
 	DefaultSwitchThresholdPercent = 95
 )
+
+// EngineMode selects which VPN/proxy transport the core runs.
+const (
+	EngineModeMozilla  = "mozilla"
+	EngineModeProfiles = "profiles"
+	EngineModeTGProxy  = "tg_proxy"
+)
+
+// EffectiveEngineMode normalizes empty EngineMode to EngineModeMozilla.
+func EffectiveEngineMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case EngineModeProfiles:
+		return EngineModeProfiles
+	case EngineModeTGProxy:
+		return EngineModeTGProxy
+	default:
+		return EngineModeMozilla
+	}
+}
 
 // Fixed settings: values the program uses that are not in config.json.
 // They were settings once, and are kept here, in one place, to read and to
@@ -62,20 +85,59 @@ const (
 	// (service.Daemon.mustWaitForNetwork); that was a setting too.
 )
 
+// TelegramProxy configures the built-in MTProto FakeTLS & Anycast WebSocket
+// proxy plus optional Telegram SOCKS5 Cloudflare Worker relay.
+type TelegramProxy struct {
+	Enabled             bool     `json:"enabled,omitempty"`
+	ProxyOnly           bool     `json:"proxy_only,omitempty"`
+	Listen              string   `json:"listen,omitempty"`
+	SocksListen         string   `json:"socks_listen,omitempty"`
+	Secret              string   `json:"secret,omitempty"`
+	MediaRescue         bool     `json:"media_rescue,omitempty"`
+	AllowPort80Fallback bool     `json:"allow_port80_fallback,omitempty"`
+	UseTLSSplit         bool     `json:"use_tls_split,omitempty"`
+	CFWorkerURL         string   `json:"cf_worker_url,omitempty"`
+	CFWorkerToken       string   `json:"cf_worker_token,omitempty"`
+	CustomGatewayHosts  []string `json:"custom_gateway_hosts,omitempty"`
+}
+
 // Config is the complete daemon configuration.
 type Config struct {
-	Version   int       `json:"version"`
-	Proxy     Proxy     `json:"proxy"`
-	Accounts  Accounts  `json:"accounts"`
-	Dashboard Dashboard `json:"dashboard"`
-	Network   Network   `json:"network"`
-	DNS       DNS       `json:"dns"`
-	Routing   Routing   `json:"routing"`
+	Version          int                     `json:"version"`
+	EngineMode       string                  `json:"engine_mode,omitempty"`
+	ActiveProfileID  string                  `json:"active_profile_id,omitempty"`
+	Profiles         []profiles.Profile      `json:"profiles,omitempty"`
+	Subscriptions    []profiles.Subscription `json:"subscriptions,omitempty"`
+	TelegramProxy    TelegramProxy           `json:"telegram_proxy,omitzero"`
+	AutoPilotEnabled bool                    `json:"autopilot_enabled,omitempty"`
+	SmartDNSPreset   string                  `json:"smart_dns_preset,omitempty"`
+	Proxy            Proxy                   `json:"proxy"`
+	Accounts         Accounts                `json:"accounts"`
+	Dashboard        Dashboard               `json:"dashboard"`
+	Network          Network                 `json:"network"`
+	DNS              DNS                     `json:"dns"`
+	Routing          Routing                 `json:"routing"`
 	// SystemProxy is separate from Proxy so that switching it does not
 	// restart the proxy.
 	SystemProxy SystemProxy `json:"system_proxy"`
 	Tun         Tun         `json:"tun"`
 	Logging     Logging     `json:"logging"`
+}
+
+// ActiveProfile returns the configured active profile, or the sole profile when
+// none is explicitly selected.
+func (c Config) ActiveProfile() (profiles.Profile, bool) {
+	if len(c.Profiles) == 0 {
+		return profiles.Profile{}, false
+	}
+	if id := strings.TrimSpace(c.ActiveProfileID); id != "" {
+		for _, p := range c.Profiles {
+			if p.ID == id {
+				return p, true
+			}
+		}
+	}
+	return c.Profiles[0], true
 }
 
 // Tun is the TUN mode's own settings (system_proxy.mode "tun").
@@ -330,7 +392,16 @@ var DefaultDNSServers = []string{
 // Default returns the configuration written for a new data directory.
 func Default() Config {
 	return Config{
-		Version: CurrentVersion,
+		Version:    CurrentVersion,
+		EngineMode: EngineModeMozilla,
+		TelegramProxy: TelegramProxy{
+			Listen:              DefaultTGProxyListen,
+			SocksListen:         DefaultTGSocksListen,
+			Secret:              tgproxy.DefaultSecretHex,
+			MediaRescue:         true,
+			AllowPort80Fallback: true,
+			UseTLSSplit:         true,
+		},
 		Proxy: Proxy{
 			Listen:              DefaultProxyListen,
 			Transport:           "h2",
@@ -751,6 +822,26 @@ func (c Config) Validate() error {
 		}
 		if len(p.Path) > 4096 || strings.ContainsRune(p.Path, 0) {
 			return fmt.Errorf("tun.programs: the path of %q is not a path", p.Name)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.EngineMode)) {
+	case "", EngineModeMozilla, EngineModeProfiles, EngineModeTGProxy:
+	default:
+		return fmt.Errorf("engine_mode %q is not mozilla, profiles, or tg_proxy", c.EngineMode)
+	}
+	if strings.TrimSpace(c.TelegramProxy.Listen) != "" {
+		if err := validateListen("telegram_proxy.listen", c.TelegramProxy.Listen); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.TelegramProxy.SocksListen) != "" {
+		if err := validateListen("telegram_proxy.socks_listen", c.TelegramProxy.SocksListen); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.TelegramProxy.Secret) != "" {
+		if _, err := tgproxy.ParseSecret(c.TelegramProxy.Secret); err != nil {
+			return fmt.Errorf("telegram_proxy.secret: %w", err)
 		}
 	}
 	return nil

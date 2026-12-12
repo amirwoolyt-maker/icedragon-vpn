@@ -284,6 +284,16 @@ class _SettingsList extends StatelessWidget {
               Icons.tune_rounded,
               l.sectionGeneral,
             ),
+            section(
+              SettingsSection.protocols,
+              Icons.hub_rounded,
+              MobileStrings.of(context).sectionProtocols,
+            ),
+            section(
+              SettingsSection.telegramProxy,
+              Icons.send_rounded,
+              MobileStrings.of(context).sectionTelegramProxy,
+            ),
             tile(Icons.public_rounded, l.navServers, onOpenServers),
             tile(Icons.people_outline_rounded, l.navAccounts, onOpenAccounts),
           ]),
@@ -292,6 +302,11 @@ class _SettingsList extends StatelessWidget {
               Icons.auto_fix_high_rounded,
               MobileStrings.of(context).smartDoctor,
               () => showConnectionDoctorSheet(context, core),
+            ),
+            section(
+              SettingsSection.autoPilot,
+              Icons.auto_mode_rounded,
+              MobileStrings.of(context).sectionAutoPilot,
             ),
             section(
               SettingsSection.connection,
@@ -319,6 +334,11 @@ class _SettingsList extends StatelessWidget {
             ),
           ]),
           group(l.groupApp, [
+            section(
+              SettingsSection.guide,
+              Icons.menu_book_rounded,
+              MobileStrings.of(context).sectionFeatureGuide,
+            ),
             // The app's port and the web dashboard: computers only (a narrow
             // window shows this layout too).
             if (!Platform.isAndroid)
