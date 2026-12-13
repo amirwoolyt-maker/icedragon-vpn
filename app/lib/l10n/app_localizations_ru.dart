@@ -1553,7 +1553,8 @@ class AppLocalizationsRu extends AppLocalizations {
       'IceDragon VPN хочет установить службу для режима TUN.';
 
   @override
-  String get tunRemovePrompt => 'IceDragon VPN хочет удалить службу режима TUN.';
+  String get tunRemovePrompt =>
+      'IceDragon VPN хочет удалить службу режима TUN.';
 
   @override
   String tunRemoveFailed(String error) {

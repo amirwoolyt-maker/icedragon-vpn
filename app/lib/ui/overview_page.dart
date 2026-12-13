@@ -27,6 +27,7 @@ import 'dns_servers_page.dart';
 import 'format.dart';
 import 'multi_engine_sections.dart';
 import 'port_dialog.dart';
+import 'qr_code.dart';
 import 'widgets.dart';
 
 const _homeDnsPresets = <String, List<String>>{
@@ -4343,6 +4344,16 @@ class _TgProxyHomeCard extends StatelessWidget {
                 onPressed: () => openTelegramDeepLink(context, socksLink),
                 icon: const Icon(Icons.call_rounded, size: 16),
                 label: Text(ms.connectTelegramSocksTap),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => showQrShareDialog(
+                  context,
+                  title: isFa ? 'بارکد QR پروکسی تلگرام' : 'Telegram Proxy QR',
+                  payload: mtLink,
+                  subtitle: listen,
+                ),
+                icon: const Icon(Icons.qr_code_2_rounded, size: 16),
+                label: Text(isFa ? 'بارکد QR' : 'QR'),
               ),
               OutlinedButton.icon(
                 onPressed: () => runShowingErrors(

@@ -1503,7 +1503,8 @@ class AppLocalizationsFa extends AppLocalizations {
       'سرویس TUN از این برنامه جدیدتر است. برای استفاده از حالت TUN برنامه را به‌روز کنید.';
 
   @override
-  String get tunBusy => 'حالت TUN را نسخه دیگری از IceDragon VPN استفاده می‌کند.';
+  String get tunBusy =>
+      'حالت TUN را نسخه دیگری از IceDragon VPN استفاده می‌کند.';
 
   @override
   String get tunNoDriver =>
@@ -1529,7 +1530,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get tunServiceRemoved => 'سرویس TUN حذف شد.';
 
   @override
-  String get tunInstallPrompt => 'برای حالت TUN، سرویس IceDragon VPN باید نصب شود.';
+  String get tunInstallPrompt =>
+      'برای حالت TUN، سرویس IceDragon VPN باید نصب شود.';
 
   @override
   String get tunRemovePrompt =>

@@ -623,10 +623,12 @@ class CoreApi {
   Future<VpnProfile> registerWarp({
     String licenseKey = '',
     bool activate = false,
+    String mode = 'wireguard',
   }) async {
     final res = await _json('POST', '/api/profiles/warp', {
       'license_key': licenseKey,
       'activate': activate,
+      'mode': mode,
     }, _slow);
     return VpnProfile.fromJson(
       (res['profile'] as Map<Object?, Object?>?)?.map(
@@ -658,6 +660,13 @@ class CoreApi {
 
   Future<void> deleteSubscription(String id) =>
       _json('DELETE', '/api/profiles/subscription/${_seg(id)}');
+
+  Future<String> decodeQrImage(Uint8List imageBytes) async {
+    final res = await _json('POST', '/api/qr/decode', {
+      'image_base64': base64Encode(imageBytes),
+    }, _slow);
+    return res['text'] as String? ?? '';
+  }
 
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
       AutoPilotReport.fromJson(

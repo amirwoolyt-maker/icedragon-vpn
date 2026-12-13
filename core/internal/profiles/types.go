@@ -21,9 +21,21 @@ const (
 	ProtoSSH         Protocol = "ssh"
 	ProtoWireGuard   Protocol = "wireguard"
 	ProtoWARP        Protocol = "warp"
+	ProtoMASQUE      Protocol = "masque"
 	ProtoOpenVPN     Protocol = "openvpn"
 	ProtoSingBoxJSON Protocol = "singbox"
 )
+
+// MASQUEConfig holds Cloudflare WARP MASQUE (HTTP/3 QUIC CONNECT-IP) enrollment material.
+type MASQUEConfig struct {
+	DeviceID        string   `json:"device_id,omitempty"`
+	AccessToken     string   `json:"access_token,omitempty"`
+	PrivateKeyPKCS8 string   `json:"private_key_pkcs8,omitempty"`
+	EndpointPinSPKI string   `json:"endpoint_pin_spki,omitempty"`
+	LocalAddresses  []string `json:"local_addresses,omitempty"`
+	SNI             string   `json:"sni,omitempty"`
+	MTU             uint32   `json:"mtu,omitempty"`
+}
 
 // OpenVPNConfig stores parsed inline `.ovpn` options for sing-box's OpenVPN endpoint.
 type OpenVPNConfig struct {
@@ -123,9 +135,10 @@ type Profile struct {
 	UDPRelay    string   `json:"udp_relay,omitempty"`
 	ZeroRTT     bool     `json:"zero_rtt,omitempty"`
 
-	WireGuard *WireGuardConfig `json:"wireguard,omitempty"`
-	OpenVPN   *OpenVPNConfig   `json:"openvpn,omitempty"`
-	RawOutbound json.RawMessage `json:"raw_outbound,omitempty"`
+	WireGuard   *WireGuardConfig `json:"wireguard,omitempty"`
+	MASQUE      *MASQUEConfig    `json:"masque,omitempty"`
+	OpenVPN     *OpenVPNConfig   `json:"openvpn,omitempty"`
+	RawOutbound json.RawMessage  `json:"raw_outbound,omitempty"`
 }
 
 // ComputeID populates a stable deterministic ID if ID is empty, and ensures

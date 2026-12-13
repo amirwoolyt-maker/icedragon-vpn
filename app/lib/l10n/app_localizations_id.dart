@@ -1543,7 +1543,8 @@ class AppLocalizationsId extends AppLocalizations {
       'IceDragon VPN ingin memasang layanan untuk mode TUN.';
 
   @override
-  String get tunRemovePrompt => 'IceDragon VPN ingin menghapus layanan mode TUN.';
+  String get tunRemovePrompt =>
+      'IceDragon VPN ingin menghapus layanan mode TUN.';
 
   @override
   String tunRemoveFailed(String error) {

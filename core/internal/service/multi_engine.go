@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/proxy"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/qr"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 )
 
@@ -295,13 +297,22 @@ func (s *dashboardServer) handleWARPRegister(w http.ResponseWriter, r *http.Requ
 	var in struct {
 		LicenseKey string `json:"license_key"`
 		Activate   bool   `json:"activate"`
+		Mode       string `json:"mode"`
 	}
 	if r.ContentLength > 0 {
 		if !readJSON(w, r, &in) {
 			return
 		}
 	}
-	prof, err := profiles.RegisterWARP(r.Context(), nil, "", in.LicenseKey)
+	var (
+		prof profiles.Profile
+		err  error
+	)
+	if strings.EqualFold(strings.TrimSpace(in.Mode), "masque") {
+		prof, err = profiles.RegisterMASQUE(r.Context(), nil, "", in.LicenseKey)
+	} else {
+		prof, err = profiles.RegisterWARP(r.Context(), nil, "", in.LicenseKey)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -427,6 +438,34 @@ func (s *dashboardServer) handleProfileDelete(w http.ResponseWriter, r *http.Req
 		"deleted":           id,
 		"active_profile_id": cfg.ActiveProfileID,
 	})
+}
+
+func (s *dashboardServer) handleQRDecode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ImageBase64 string `json:"image_base64"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	b64 := strings.TrimSpace(in.ImageBase64)
+	if idx := strings.Index(b64, ","); idx > 0 && strings.HasPrefix(b64, "data:") {
+		b64 = b64[idx+1:]
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		if rawAlt, errAlt := base64.RawStdEncoding.DecodeString(b64); errAlt == nil {
+			raw = rawAlt
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid base64 image")
+			return
+		}
+	}
+	text, err := qr.DecodeImage(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": text})
 }
 
 func (s *dashboardServer) handleSubscriptionDelete(w http.ResponseWriter, r *http.Request) {

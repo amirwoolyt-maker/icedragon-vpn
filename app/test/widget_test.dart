@@ -479,18 +479,25 @@ class FakeApi implements CoreApi {
   Future<VpnProfile> registerWarp({
     String licenseKey = '',
     bool activate = false,
+    String mode = 'wireguard',
   }) async {
+    final isMasque = mode == 'masque';
     final p = {
-      'id': 'warp-1',
-      'name': licenseKey.isNotEmpty ? 'Cloudflare WARP+' : 'Cloudflare WARP',
-      'protocol': 'warp',
-      'server': '162.159.192.1',
-      'port': 2408,
+      'id': isMasque ? 'masque-1' : 'warp-1',
+      'name': isMasque
+          ? 'Cloudflare WARP MASQUE (HTTP/3)'
+          : (licenseKey.isNotEmpty ? 'Cloudflare WARP+' : 'Cloudflare WARP'),
+      'protocol': isMasque ? 'masque' : 'warp',
+      'server': isMasque ? '162.159.198.2' : '162.159.192.1',
+      'port': isMasque ? 443 : 2408,
       'latency_ms': 35,
+      'raw_uri': isMasque
+          ? 'warp-masque://test@162.159.198.2:443#Cloudflare-MASQUE'
+          : 'wg://test@162.159.192.1:2408#Cloudflare-WARP',
     };
     storedProfiles.add(p);
     if (activate || activeProfileId.isEmpty) {
-      activeProfileId = 'warp-1';
+      activeProfileId = p['id'] as String;
       if (activate) engineMode = 'profiles';
     }
     return VpnProfile.fromJson(p);

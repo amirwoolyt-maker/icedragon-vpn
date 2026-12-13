@@ -92,6 +92,7 @@ type Engine struct {
 	profile Profile
 	boxInst *box.Box
 	dialer  N.Dialer
+	closeFn func() error
 	timeout time.Duration
 	mu      sync.RWMutex
 	closed  bool
@@ -117,6 +118,7 @@ func newBoxContext(base context.Context) context.Context {
 	hysteria.RegisterOutbound(outReg)
 	hysteria2.RegisterOutbound(outReg)
 	tuic.RegisterOutbound(outReg)
+	registerAWGOutbound(outReg)
 
 	epReg := endpoint.NewRegistry()
 	wireguard.RegisterEndpoint(epReg)
@@ -138,8 +140,11 @@ func newBoxContext(base context.Context) context.Context {
 	return box.Context(base, inReg, outReg, epReg, dnsReg, svcReg, certReg)
 }
 
-// StartEngine launches a sing-box Core for p and resolves its "proxy" outbound/endpoint.
+// StartEngine launches a sing-box or MASQUE Core for p and resolves its dialer.
 func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
+	if p.Protocol == ProtoMASQUE {
+		return startMASQUEEngine(ctx, p, opts)
+	}
 	boxCtx := newBoxContext(ctx)
 	sbOpts, err := BuildSingBoxOptions(boxCtx, p, opts)
 	if err != nil {
@@ -194,7 +199,11 @@ func (e *Engine) Close() error {
 	}
 	e.closed = true
 	b := e.boxInst
+	cf := e.closeFn
 	e.mu.Unlock()
+	if cf != nil {
+		return cf()
+	}
 	if b != nil {
 		return b.Close()
 	}
@@ -293,6 +302,16 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 		ep, err := buildWireGuardEndpoint(p)
 		if err != nil {
 			return option.Options{}, err
+		}
+		if p.WireGuard != nil && p.WireGuard.AWG != nil && p.WireGuard.AWG.HasCustomObfuscation() {
+			if wgOpts, ok := ep.Options.(*option.WireGuardEndpointOptions); ok {
+				wgOpts.DialerOptions.Detour = "awg-obfs"
+			}
+			opts.Outbounds = append([]option.Outbound{{
+				Type:    typeAmneziaOutbound,
+				Tag:     "awg-obfs",
+				Options: &awgOutboundOptions{AmneziaWGParams: *p.WireGuard.AWG},
+			}}, opts.Outbounds...)
 		}
 		opts.Endpoints = []option.Endpoint{ep}
 		return opts, nil
@@ -626,6 +645,7 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 	defer cancel()
 
 	isUDPOnly := p.Protocol == ProtoWARP ||
+		p.Protocol == ProtoMASQUE ||
 		p.Protocol == ProtoWireGuard ||
 		p.Protocol == ProtoHysteria2 ||
 		p.Protocol == ProtoTUIC ||
@@ -728,6 +748,21 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 					candidate.Port = altPort
 					if altRTT := PingProfile(ctx, candidate, probeURL); altRTT > 0 {
 						out[idx].Port = altPort
+						rtt = altRTT
+						break
+					}
+				}
+			} else if rtt <= 0 && out[idx].Protocol == ProtoMASQUE {
+				for _, ep := range masqueFallbackEndpoints {
+					if ep == out[idx].Server {
+						continue
+					}
+					candidate := out[idx]
+					candidate.Server = ep
+					candidate.Port = defaultMASQUEPort
+					if altRTT := PingProfile(ctx, candidate, probeURL); altRTT > 0 {
+						out[idx].Server = ep
+						out[idx].Port = defaultMASQUEPort
 						rtt = altRTT
 						break
 					}

@@ -537,12 +537,14 @@ class CoreController extends ChangeNotifier {
   Future<VpnProfile> registerWarp({
     String licenseKey = '',
     bool activate = false,
+    String mode = 'wireguard',
   }) async {
     late VpnProfile prof;
     await _act(() async {
       prof = await _require().registerWarp(
         licenseKey: licenseKey,
         activate: activate,
+        mode: mode,
       );
     });
     return prof;
@@ -572,6 +574,9 @@ class CoreController extends ChangeNotifier {
 
   Future<void> deleteSubscription(String id) =>
       _act(() => _require().deleteSubscription(id));
+
+  Future<String> decodeQrImage(Uint8List imageBytes) =>
+      _require().decodeQrImage(imageBytes);
 
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async {
     late AutoPilotReport report;

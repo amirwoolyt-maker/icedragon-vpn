@@ -73,34 +73,28 @@ class FeatureGuidePage extends StatelessWidget {
               _StatusRow(
                 icon: Icons.check_circle_rounded,
                 color: StatusColors.good,
-                title: 'Hysteria2 · TUIC · SSH Tunnel · WireGuard · Cloudflare WARP',
+                title: 'Hysteria2 · TUIC · SSH · WireGuard · AmneziaWG · WARP & MASQUE',
                 subtitle: isFa
-                    ? 'پایدار در دسکتاپ و اندروید · ساخت خودکار کانفیگ رایگان Cloudflare WARP و کلید WARP+'
-                    : 'Stable on Desktop & Android · Includes 1-tap free Cloudflare WARP / WARP+ registration',
+                    ? 'پایدار در هسته Go و اندروید · مبهم‌سازی کامل AmneziaWG (Jc/S1/S2/H1..H4) + موتور HTTP/3 QUIC Cloudflare MASQUE و وارپ رایگان'
+                    : 'Stable in Go core & Android · Full AmneziaWG obfuscation (Jc/S1/S2/H1..H4), free WARP & Cloudflare MASQUE (HTTP/3 CONNECT-IP)',
               ),
               const Divider(height: 20),
               _StatusRow(
                 icon: Icons.check_circle_rounded,
                 color: StatusColors.good,
-                title: 'OpenVPN (.ovpn) · Auto-Pilot · SmartDNS',
+                title: isFa ? 'کد QR اشتراک‌گذاری و اسکن · OpenVPN · Auto-Pilot · SmartDNS' : 'QR Share/Scan · OpenVPN (.ovpn) · Auto-Pilot · SmartDNS',
                 subtitle: isFa
-                    ? 'پایدار در هسته Go · پارس inline گواهی‌ها، کالیبراسیون شبکه Auto-Pilot و پروفایل‌های Comss / Shecan / 403'
-                    : 'Stable in Go core · Inline .ovpn certificates, network Auto-Pilot & SmartDNS presets',
+                    ? 'نمایش بارکد QR برای تلگرام و تمام سرورها، اسکن QR از تصویر/گالری، پارس inline گواهی .ovpn، Auto-Pilot و پروفایل‌های Comss / Shecan / 403'
+                    : 'Scannable QR codes for Telegram & servers, QR image scanner, inline .ovpn certificates, network Auto-Pilot & SmartDNS presets',
               ),
               const Divider(height: 20),
               _StatusRow(
                 icon: Icons.info_rounded,
                 color: StatusColors.busy,
-                title: isFa ? 'محدودیت‌های شفاف (اضافه نشده یا محدود)' : 'Honest Limitations & Omitted Items',
+                title: isFa ? 'محدودیت شفاف (فرمت بسته)' : 'Honest Limitations',
                 subtitle: isFa
-                    ? '• فایل‌های رمزگذاری‌شده NPV Tunnel (.npvt): فرمت بسته و غیرقابل رمزگشایی هستند (لینک‌های استاندارد V2Ray/SSH پشتیبانی می‌شوند).\n'
-                        '• AmneziaWG: پارامترهای Jc/S1/H1 خوانده می‌شوند ولی sing-box فعلاً ساختار WireGuard استاندارد را اجرا می‌کند.\n'
-                        '• WARP MASQUE (HTTP/3): هسته از WARP بر بستر WireGuard استفاده می‌کند؛ موتور C++ BoringSSL MASQUE اضافه نشده.\n'
-                        '• اسکن دوربین QR: برای سبک و پایدار ماندن بیلدها اضافه نشده؛ ایمپورت با متن، کلیپ‌بورد، فایل و لینک اشتراک انجام می‌شود.'
-                    : '• Encrypted NPV Tunnel (.npvt): Proprietary closed encryption cannot be decrypted; import standard URIs instead.\n'
-                        '• AmneziaWG: Jc/S1/H1..H4 fields are parsed and surfaced with a note; sing-box dials standard WireGuard wire framing.\n'
-                        '• WARP MASQUE: Uses Cloudflare WARP WireGuard rather than C++ BoringSSL quiche.\n'
-                        '• Live camera QR scanner: Omitted to avoid native camera dependency bloat; use paste, clipboard, file, or subscription import.',
+                    ? '• فایل‌های رمزگذاری‌شده NPV Tunnel (.npvt): از رمزنگاری بسته و اختصاصی استفاده می‌کنند و غیرقابل رمزگشایی هستند (لینک‌های استاندارد V2Ray/SSH/WG پشتیبانی می‌شوند).'
+                    : '• Encrypted NPV Tunnel (.npvt): Proprietary closed encryption cannot be decrypted; import standard URIs or WireGuard/OpenVPN configs instead.',
               ),
             ],
           ),

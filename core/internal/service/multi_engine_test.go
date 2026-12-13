@@ -29,6 +29,7 @@ import (
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/qr"
 )
 
 func apiJSON(t *testing.T, handler http.Handler, localToken, method, path string, body any) *httptest.ResponseRecorder {
@@ -289,5 +290,22 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	rec = apiJSON(t, handler, d.localToken, http.MethodGet, "/api/tgproxy/status", nil)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "server=0.0.0.0") || !strings.Contains(rec.Body.String(), "server=127.0.0.1") {
 		t.Fatalf("expected 127.0.0.1 in offline tg link, got: %s", rec.Body.String())
+	}
+
+	// Verify POST /api/qr/decode decodes an encoded PNG QR config cleanly
+	qrPayload := "vless://11111111-1111-1111-1111-111111111111@198.51.100.3:443?security=tls#QR-Test"
+	mat, err := qr.Encode(qrPayload, qr.ECCM)
+	if err != nil {
+		t.Fatalf("qr.Encode failed: %v", err)
+	}
+	pngBytes, err := mat.ToPNG(5, 4)
+	if err != nil {
+		t.Fatalf("ToPNG failed: %v", err)
+	}
+	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/qr/decode", map[string]any{
+		"image_base64": base64.StdEncoding.EncodeToString(pngBytes),
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), qrPayload) {
+		t.Fatalf("POST /api/qr/decode failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

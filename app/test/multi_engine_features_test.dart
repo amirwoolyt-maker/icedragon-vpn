@@ -7,6 +7,7 @@ import 'package:icedragon_vpn/l10n/app_localizations.dart';
 import 'package:icedragon_vpn/ui/app.dart';
 import 'package:icedragon_vpn/ui/feature_guide_page.dart';
 import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
+import 'package:icedragon_vpn/ui/qr_code.dart';
 import 'package:icedragon_vpn/ui/servers_page.dart';
 import 'package:icedragon_vpn/ui/welcome_page.dart';
 import 'package:icedragon_vpn/ui/widgets.dart';
@@ -525,6 +526,71 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Features & Status Guide'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'QR Code encoder, share dialog & Cloudflare MASQUE UI work cleanly',
+    (tester) async {
+      _stillMotion(tester);
+      tester.view.physicalSize = const Size(420, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // 1. Pure-Dart QR encoder validates finder pattern & version auto-sizing.
+      final qrShort = QrMatrix.tryEncode(
+        'tg://proxy?server=127.0.0.1&port=1443&secret=ee1234',
+      );
+      expect(qrShort, isNotNull);
+      expect(qrShort!.size, greaterThanOrEqualTo(25));
+      // Top-left 7x7 finder outer border must be dark and inner separator light.
+      for (var i = 0; i < 7; i++) {
+        expect(qrShort.modules[0][i], isTrue);
+        expect(qrShort.modules[6][i], isTrue);
+        expect(qrShort.modules[7][i], isFalse);
+      }
+      final qrLong = QrMatrix.tryEncode(
+        'vless://11111111-1111-1111-1111-111111111111@vless.example.com:443?type=ws&security=reality&sni=google.com&fp=chrome&pbk=abc123&sid=deadbeef&path=%2Fws&flow=xtls-rprx-vision#Iran',
+      );
+      expect(qrLong, isNotNull);
+      expect(qrLong!.size, greaterThan(qrShort.size));
+
+      // 2. ServersPage WARP tab registers Cloudflare MASQUE (HTTP/3) and shows QR share.
+      final api = _TrackingFakeApi();
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      final settings = AppSettings();
+      core.start();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ServersPage(core: core, settings: settings)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('server_tab_warp')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Create WARP MASQUE (HTTP/3)'), findsOneWidget);
+      await tester.tap(find.text('Create WARP MASQUE (HTTP/3)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cloudflare WARP MASQUE (HTTP/3)'), findsOneWidget);
+      expect(find.byIcon(Icons.qr_code_2_rounded), findsWidgets);
+
+      // Tap QR button to render QrCodeView modal cleanly.
+      await tester.tap(find.byIcon(Icons.qr_code_2_rounded).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(QrCodeView), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
     },
   );
 }

@@ -42,6 +42,7 @@ const (
 	sessionLifetime     = 400 * 24 * time.Hour
 	failedLoginDelay    = time.Second
 	maxRequestBodyBytes = 1 << 20
+	maxQRBodyBytes      = 12 << 20
 	minPasswordLength   = 6
 	// A sign-in link from the app works once, within loginLinkLifetime; at
 	// most maxLoginLinks wait at a time.
@@ -255,6 +256,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/profiles/ping", s.handleProfilesPing)
 	mux.HandleFunc("POST /api/profiles/activate", s.handleProfileActivate)
 	mux.HandleFunc("DELETE /api/profiles/{id}", s.handleProfileDelete)
+	mux.HandleFunc("POST /api/qr/decode", s.handleQRDecode)
 	mux.HandleFunc("POST /api/autopilot", s.handleAutoPilot)
 	mux.HandleFunc("GET /api/smartdns", s.handleSmartDNSGet)
 	mux.HandleFunc("POST /api/smartdns", s.handleSmartDNSApply)
@@ -308,7 +310,11 @@ func (s *dashboardServer) guard(next http.Handler) http.Handler {
 				writeError(w, http.StatusForbidden, "cross-origin request refused")
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+			bodyLimit := int64(maxRequestBodyBytes)
+			if r.URL.Path == "/api/qr/decode" {
+				bodyLimit = maxQRBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		}
 		if loginRequired && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/session" && !s.validSession(r) {
 			writeError(w, http.StatusUnauthorized, "login required")

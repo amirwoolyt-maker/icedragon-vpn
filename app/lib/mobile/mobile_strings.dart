@@ -751,4 +751,10 @@ class MobileStrings {
     'ar' => 'جولة تعليمية للتطبيق',
     _ => 'Interactive App Tour',
   };
+
+  String get registerMasqueTap => switch (lang) {
+    'fa' => 'ساخت WARP MASQUE (HTTP/3)',
+    'ar' => 'إنشاء WARP MASQUE (HTTP/3)',
+    _ => 'Create WARP MASQUE (HTTP/3)',
+  };
 }

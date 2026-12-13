@@ -2,7 +2,12 @@ package profiles
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -75,7 +80,7 @@ func TestParseAllSupportedFormatsAndNPVTRefusal(t *testing.T) {
 		t.Fatalf("unexpected WG URI parse: %+v", list[7])
 	}
 
-	// AmneziaWG INI config check (verifies both parsing & honest CapabilityNote)
+	// AmneziaWG INI config check (verifies parsing, RawURI & active CapabilityNote)
 	awgINI := `[Interface]
 PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 Address = 10.66.66.2/32
@@ -86,6 +91,9 @@ Jmax = 70
 S1 = 15
 S2 = 20
 H1 = 123456
+H2 = 234567
+H3 = 345678
+H4 = 456789
 [Peer]
 PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
 Endpoint = 198.51.100.10:51820
@@ -94,8 +102,12 @@ PersistentKeepalive = 25`
 	if err != nil || len(awgList) != 1 {
 		t.Fatalf("parseWireGuardINI failed: %v", err)
 	}
-	if awgList[0].WireGuard.AWG == nil || !awgList[0].WireGuard.AWG.HasCustomObfuscation() || awgList[0].CapabilityNote == "" {
-		t.Fatalf("expected AmneziaWG obfuscation warning note, got %+v", awgList[0])
+	if awgList[0].WireGuard.AWG == nil || !awgList[0].WireGuard.AWG.HasCustomObfuscation() || awgList[0].RawURI == "" {
+		t.Fatalf("expected active AmneziaWG obfuscation and RawURI, got %+v", awgList[0])
+	}
+	reparsedAWG, err := ParseInput(awgList[0].RawURI)
+	if err != nil || len(reparsedAWG) != 1 || !reparsedAWG[0].WireGuard.AWG.HasCustomObfuscation() || reparsedAWG[0].WireGuard.AWG.H4 != 456789 {
+		t.Fatalf("round-trip wg:// AmneziaWG URI parse failed: err=%v got=%+v", err, reparsedAWG)
 	}
 
 	// OpenVPN .ovpn inline blocks check + BuildSingBoxOptions validation
@@ -393,5 +405,173 @@ func TestCountryInferenceModernWARPAndGVisorStart(t *testing.T) {
 		}
 		t.Fatalf("StartEngine WARP failed: %v", err)
 	}
-	_ = eng.Close()
+	if err := eng.Close(); err != nil {
+		t.Fatalf("close WARP engine: %v", err)
+	}
+}
+
+func TestAmneziaWGWireObfuscationAndEngine(t *testing.T) {
+	srvConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	defer srvConn.Close()
+	cliConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen cli udp: %v", err)
+	}
+	defer cliConn.Close()
+
+	params := AmneziaWGParams{
+		Jc:   3,
+		Jmin: 24,
+		Jmax: 48,
+		S1:   15,
+		S2:   20,
+		H1:   123456,
+		H2:   234567,
+		H3:   345678,
+		H4:   456789,
+	}
+	awgCli := newAWGPacketConn(cliConn, params)
+
+	// Send 148-byte WireGuard initiation packet -> must emit 3 junk datagrams + padded H1 packet
+	initPkt := make([]byte, 148)
+	binary.LittleEndian.PutUint32(initPkt[:4], 1)
+	initPkt[10] = 0xAA
+	if _, err := awgCli.WriteTo(initPkt, srvConn.LocalAddr()); err != nil {
+		t.Fatalf("awg WriteTo initiation failed: %v", err)
+	}
+
+	_ = srvConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 2048)
+	for i := 0; i < 3; i++ {
+		n, _, err := srvConn.ReadFrom(buf)
+		if err != nil {
+			t.Fatalf("expected junk packet %d: %v", i, err)
+		}
+		if n < 24 || n > 48 {
+			t.Fatalf("junk packet %d len=%d outside [24,48]", i, n)
+		}
+	}
+	n, clientAddr, err := srvConn.ReadFrom(buf)
+	if err != nil {
+		t.Fatalf("expected padded initiation: %v", err)
+	}
+	if n != 15+148 {
+		t.Fatalf("expected padded initiation len=%d, got %d", 15+148, n)
+	}
+	if gotH1 := binary.LittleEndian.Uint32(buf[15:19]); gotH1 != 123456 {
+		t.Fatalf("expected H1=%d, got %d", 123456, gotH1)
+	}
+	if buf[15+10] != 0xAA {
+		t.Fatalf("initiation payload mismatch")
+	}
+
+	// Send server junk + S2-padded response with H2 header -> client must drop junk and restore type=2
+	_, _ = srvConn.WriteTo([]byte("random-junk-burst"), clientAddr)
+	respPkt := make([]byte, 20+92)
+	binary.LittleEndian.PutUint32(respPkt[20:24], 234567)
+	respPkt[20+8] = 0xBB
+	if _, err := srvConn.WriteTo(respPkt, clientAddr); err != nil {
+		t.Fatalf("srv write response: %v", err)
+	}
+
+	_ = awgCli.SetReadDeadline(time.Now().Add(2 * time.Second))
+	recvBuf := make([]byte, 256)
+	rn, _, err := awgCli.ReadFrom(recvBuf)
+	if err != nil || rn != 92 || binary.LittleEndian.Uint32(recvBuf[:4]) != 2 || recvBuf[8] != 0xBB {
+		t.Fatalf("awg ReadFrom response failed: n=%d err=%v type=%d byte=%x", rn, err, binary.LittleEndian.Uint32(recvBuf[:4]), recvBuf[8])
+	}
+
+	// Verify StartEngine boots cleanly with AmneziaWG detour outbound
+	awgProf := Profile{
+		Name:     "AWG-Engine-Test",
+		Protocol: ProtoWireGuard,
+		Server:   "127.0.0.1",
+		Port:     51820,
+		WireGuard: &WireGuardConfig{
+			PrivateKey:     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+			PeerPublicKey:  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+			LocalAddresses: []string{"10.66.66.2/32"},
+			AWG:            &params,
+		},
+	}
+	eng, err := StartEngine(context.Background(), awgProf, EngineOptions{})
+	if err != nil {
+		if strings.Contains(err.Error(), "with_gvisor") {
+			t.Skip("gVisor stack disabled in default non-tagged build")
+		}
+		t.Fatalf("StartEngine AmneziaWG failed: %v", err)
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatalf("close AWG engine: %v", err)
+	}
+}
+
+func TestMASQUERegistrationAndURIRoundTrip(t *testing.T) {
+	srvPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvSPKI, _ := x509.MarshalPKIXPublicKey(&srvPriv.PublicKey)
+	srvSPKIB64 := base64.StdEncoding.EncodeToString(srvSPKI)
+
+	cfMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v0a4471/reg":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":    "dev-masque-reg",
+				"token": "tok-masque-reg",
+				"config": map[string]any{
+					"interface": map[string]any{
+						"addresses": map[string]string{"v4": "172.16.0.9", "v6": "fd01::9"},
+					},
+					"peers": []map[string]any{
+						{"public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", "endpoint": map[string]string{"v4": "162.159.192.1:2408"}},
+					},
+				},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v0a4471/reg/dev-masque-reg":
+			body, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(body), `"tunnel_type":"masque"`) || !strings.Contains(string(body), `"key_type":"secp256r1"`) {
+				t.Fatalf("unexpected MASQUE enroll payload: %s", string(body))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":    "dev-masque-reg",
+				"token": "tok-masque-reg",
+				"config": map[string]any{
+					"interface": map[string]any{
+						"addresses": map[string]string{"v4": "172.16.0.9", "v6": "fd01::9"},
+					},
+					"peers": []map[string]any{
+						{
+							"public_key": srvSPKIB64,
+							"endpoint":   map[string]string{"v4": "162.159.198.2:443"},
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/v0a4471/reg/dev-masque-reg/account":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cfMock.Close()
+
+	prof, err := RegisterMASQUE(context.Background(), cfMock.Client(), cfMock.URL, "LIC-MASQUE-1")
+	if err != nil {
+		t.Fatalf("RegisterMASQUE failed: %v", err)
+	}
+	if prof.Protocol != ProtoMASQUE || prof.Server != "162.159.198.2" || prof.Port != 443 || prof.MASQUE == nil {
+		t.Fatalf("unexpected MASQUE profile: %+v", prof)
+	}
+	if prof.MASQUE.EndpointPinSPKI != srvSPKIB64 || !strings.HasPrefix(prof.RawURI, "warp-masque://") {
+		t.Fatalf("expected enrolled pin + warp-masque RawURI, got %+v", prof)
+	}
+	reparsed, err := ParseInput(prof.RawURI)
+	if err != nil || len(reparsed) != 1 || reparsed[0].Protocol != ProtoMASQUE || reparsed[0].MASQUE.EndpointPinSPKI != srvSPKIB64 {
+		t.Fatalf("ParseInput(warp-masque://) round-trip failed: err=%v parsed=%+v", err, reparsed)
+	}
 }

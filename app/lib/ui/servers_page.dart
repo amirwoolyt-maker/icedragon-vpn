@@ -13,6 +13,7 @@ import '../mobile/mobile_strings.dart';
 import 'browser_signin.dart';
 import 'format.dart';
 import 'multi_engine_sections.dart';
+import 'qr_code.dart';
 import 'widgets.dart';
 
 enum _ServerSectionTab { all, mozilla, warp, v2ray }
@@ -305,12 +306,17 @@ class _ServersPageState extends State<ServersPage> {
     return list;
   }
 
+  static bool _isWarpFamily(VpnProfile p) {
+    final proto = p.protocol.toLowerCase();
+    return proto == 'warp' || proto == 'masque';
+  }
+
   List<VpnProfile> _filteredProfiles({bool? warpOnly}) {
     final q = _query.trim().toLowerCase();
     final all = _profileList?.profiles ?? const <VpnProfile>[];
     final out = <VpnProfile>[];
     for (final p in all) {
-      final isWarp = p.protocol.toLowerCase() == 'warp';
+      final isWarp = _isWarpFamily(p);
       if (warpOnly == true && !isWarp) continue;
       if (warpOnly == false && isWarp) continue;
       if (_tab == _ServerSectionTab.v2ray) {
@@ -388,7 +394,18 @@ class _ServersPageState extends State<ServersPage> {
         selected: selected,
         busy: _busy == 'prof:${p.id}',
         trailingActions: [
-          if (p.rawUri.isNotEmpty)
+          if (p.rawUri.isNotEmpty) ...[
+            IconButton(
+              tooltip: isFa ? 'نمایش QR' : 'QR Code',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+              onPressed: () => showQrShareDialog(
+                context,
+                title: p.name,
+                payload: p.rawUri,
+                subtitle: '${p.protocol.toUpperCase()} · ${ltr('${p.server}:${p.port}')}',
+              ),
+            ),
             IconButton(
               tooltip: isFa ? 'کپی لینک' : 'Copy URI',
               visualDensity: VisualDensity.compact,
@@ -400,6 +417,7 @@ class _ServersPageState extends State<ServersPage> {
                 );
               },
             ),
+          ],
           IconButton(
             tooltip: isFa ? 'حذف' : 'Delete',
             visualDensity: VisualDensity.compact,
@@ -463,7 +481,7 @@ class _ServersPageState extends State<ServersPage> {
                 icon: Icons.cloud_done_rounded,
                 label: ms.serversTabWarp,
                 count: (_profileList?.profiles ?? const [])
-                    .where((p) => p.protocol.toLowerCase() == 'warp')
+                    .where(_isWarpFamily)
                     .length,
                 selected: _tab == _ServerSectionTab.warp,
                 onTap: () => setState(() => _tab = _ServerSectionTab.warp),
@@ -473,7 +491,7 @@ class _ServersPageState extends State<ServersPage> {
                 icon: Icons.hub_rounded,
                 label: ms.serversTabV2Ray,
                 count: (_profileList?.profiles ?? const [])
-                    .where((p) => p.protocol.toLowerCase() != 'warp')
+                    .where((p) => !_isWarpFamily(p))
                     .length,
                 selected: _tab == _ServerSectionTab.v2ray,
                 onTap: () => setState(() => _tab = _ServerSectionTab.v2ray),
@@ -805,6 +823,40 @@ class _ServersPageState extends State<ServersPage> {
                               )
                             : const Icon(Icons.add_circle_outline_rounded, size: 18),
                         label: Text(ms.registerWarpTap),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _busyAction
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                setState(() => _busyAction = true);
+                                try {
+                                  final ok = await runShowingErrors(
+                                    context,
+                                    () => _core.registerWarp(
+                                      licenseKey: _warpLicCtrl.text.trim(),
+                                      activate: true,
+                                      mode: 'masque',
+                                    ),
+                                  );
+                                  await _refreshProfilesOnly();
+                                  if (ok && mounted) {
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isFa
+                                              ? 'پروفایل WARP MASQUE (HTTP/3) ساخته و فعال شد'
+                                              : 'Cloudflare MASQUE (HTTP/3) created & activated',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => _busyAction = false);
+                                }
+                              },
+                        icon: const Icon(Icons.bolt_rounded, size: 18),
+                        label: Text(ms.registerMasqueTap),
                       ),
                       if (warpProfiles.isNotEmpty)
                         OutlinedButton.icon(

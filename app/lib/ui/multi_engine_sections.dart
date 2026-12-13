@@ -10,6 +10,7 @@ import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
+import 'qr_code.dart';
 import 'widgets.dart';
 
 /// Opens a Telegram proxy deep link cleanly on mobile (`tg://`) and converts it
@@ -143,6 +144,34 @@ class _ProfileImportDialogState extends State<_ProfileImportDialog> {
                           },
                     icon: const Icon(Icons.upload_file_rounded, size: 16),
                     label: Text(isFa ? 'انتخاب فایل' : 'From File'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            setState(() {
+                              _busy = true;
+                              _errText = null;
+                            });
+                            try {
+                              final decoded = await pickAndDecodeQrImage(context, widget.core);
+                              if (decoded == null || decoded.isEmpty || !mounted) return;
+                              if ((decoded.startsWith('http://') || decoded.startsWith('https://')) &&
+                                  !decoded.contains('\n')) {
+                                _subCtrl.text = decoded;
+                              } else {
+                                _inputCtrl.text = decoded;
+                              }
+                            } on Exception catch (e) {
+                              if (mounted) {
+                                setState(() => _errText = e.toString());
+                              }
+                            } finally {
+                              if (mounted) setState(() => _busy = false);
+                            }
+                          },
+                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+                    label: Text(isFa ? 'اسکن QR' : 'Scan QR'),
                   ),
                 ],
               ),
@@ -422,6 +451,20 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                         : null,
                     icon: const Icon(Icons.call_rounded, size: 18),
                     label: Text(isFa ? 'اتصال SOCKS5 (تماس)' : 'Connect SOCKS5'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: (stats?.mtprotoLink.isNotEmpty ?? false)
+                        ? () => showQrShareDialog(
+                              context,
+                              title: isFa ? 'بارکد QR پروکسی تلگرام' : 'Telegram Proxy QR',
+                              payload: stats!.mtprotoLink,
+                              subtitle: isFa
+                                  ? 'با دوربین یا تلگرام گوشی دیگر اسکن کنید'
+                                  : 'Scan with another phone to connect Telegram',
+                            )
+                        : null,
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                    label: Text(isFa ? 'نمایش QR' : 'QR Code'),
                   ),
                 ],
               ),
@@ -713,6 +756,41 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        setState(() => _busy = true);
+                        try {
+                          final ok = await runShowingErrors(
+                            context,
+                            () => widget.core.registerWarp(
+                              licenseKey: _warpLicCtrl.text.trim(),
+                              activate: true,
+                              mode: 'masque',
+                            ),
+                          );
+                          if (ok && mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isFa
+                                      ? 'اکانت WARP MASQUE (HTTP/3) ساخته و فعال شد'
+                                      : 'Cloudflare MASQUE (HTTP/3) created & activated',
+                                ),
+                              ),
+                            );
+                          }
+                          await _load();
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      },
+                icon: const Icon(Icons.bolt_rounded, size: 18),
+                label: Text(isFa ? 'ساخت WARP MASQUE (ضدفیلتر HTTP/3)' : 'Create WARP MASQUE (HTTP/3)'),
+              ),
               const SizedBox(height: 12),
               if (profiles.isEmpty)
                 Padding(
@@ -752,7 +830,17 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (p.rawUri.isNotEmpty)
+                        if (p.rawUri.isNotEmpty) ...[
+                          IconButton(
+                            tooltip: isFa ? 'نمایش QR' : 'QR Code',
+                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                            onPressed: () => showQrShareDialog(
+                              context,
+                              title: p.name,
+                              payload: p.rawUri,
+                              subtitle: '${p.protocol.toUpperCase()} · ${p.server}:${p.port}',
+                            ),
+                          ),
                           IconButton(
                             tooltip: isFa ? 'کپی لینک' : 'Copy URI',
                             icon: const Icon(Icons.copy_rounded, size: 18),
@@ -763,6 +851,7 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                               );
                             },
                           ),
+                        ],
                         IconButton(
                           tooltip: isFa ? 'حذف' : 'Delete',
                           icon: const Icon(Icons.delete_outline_rounded, size: 18),

@@ -962,7 +962,9 @@ class ProfileFlagBadge extends StatelessWidget {
     }
     final scheme = Theme.of(context).colorScheme;
     final height = width * 3 / 4;
-    final isWarp = protocol.toLowerCase() == 'warp';
+    final isWarp =
+        protocol.toLowerCase() == 'warp' ||
+        protocol.toLowerCase() == 'masque';
     final bg = isWarp
         ? const Color(0xFFF38020).withValues(alpha: 0.22)
         : scheme.primaryContainer;

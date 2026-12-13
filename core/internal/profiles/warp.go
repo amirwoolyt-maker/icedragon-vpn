@@ -104,6 +104,55 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	privB64 := base64.StdEncoding.EncodeToString(privKey.Bytes())
 	pubB64 := base64.StdEncoding.EncodeToString(privKey.PublicKey().Bytes())
 
+	reg, err := registerWARPRaw(ctx, client, baseURL, pubB64, licenseKey)
+	if err != nil {
+		return Profile{}, err
+	}
+	parsed := reg.parsed
+
+	var reserved []uint8
+	if parsed.Config.ClientID != "" {
+		if rawCID, err := base64.StdEncoding.DecodeString(parsed.Config.ClientID); err == nil && len(rawCID) >= 3 {
+			reserved = []uint8{rawCID[0], rawCID[1], rawCID[2]}
+		}
+	}
+
+	peer := parsed.Config.Peers[0]
+	host, port := parseWARPEndpoint(peer.Endpoint.V4, peer.Endpoint.Host, peer.Endpoint.Ports, "162.159.192.1", 2408)
+	addrs := extractWARPAddresses(parsed.Config.Interface.Addresses.V4, parsed.Config.Interface.Addresses.V6)
+
+	name := "Cloudflare WARP"
+	if strings.TrimSpace(licenseKey) != "" {
+		name = "Cloudflare WARP+"
+	}
+	p := Profile{
+		Name:     name,
+		Protocol: ProtoWARP,
+		Server:   host,
+		Port:     port,
+		Source:   "warp",
+		WireGuard: &WireGuardConfig{
+			PrivateKey:     privB64,
+			PeerPublicKey:  peer.PublicKey,
+			LocalAddresses: addrs,
+			Reserved:       reserved,
+			MTU:            1280,
+			Keepalive:      25,
+		},
+	}
+	p.RawURI = BuildWireGuardShareURI(p)
+	p.ComputeID()
+	return p, nil
+}
+
+type warpRegResult struct {
+	parsed     cfRegResponse
+	usedBase   string
+	usedVer    string
+	usedClient *http.Client
+}
+
+func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, licenseKey string) (warpRegResult, error) {
 	var serialBuf [8]byte
 	_, _ = rand.Read(serialBuf[:])
 	serialHex := hex.EncodeToString(serialBuf[:])
@@ -117,7 +166,6 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 			warpAttemptSpec{endpoint: customBase + "/v0a2158/reg", apiVer: "v0a2158", modern: false},
 		)
 	} else {
-		// Primary Mirrly-style v0a4471 endpoint + TLS SNI fragmentation + bootstrap Anycast fallback
 		for _, base := range []string{defaultCloudflareDevicesBase, defaultCloudflareClientBase} {
 			attempts = append(attempts,
 				warpAttemptSpec{endpoint: base + "/v0a4471/reg", apiVer: "v0a4471", modern: true, useSplit: true},
@@ -171,7 +219,6 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 			label += "+sni"
 		}
 		errs = append(errs, label+": "+err.Error())
-		// Short circuit fast only if custom test mock returned non-404 hard error
 		if customBase != "" && len(errs) >= 2 {
 			break
 		}
@@ -181,10 +228,9 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 		if len(errs) > 3 {
 			errs = errs[:3]
 		}
-		return Profile{}, fmt.Errorf("profiles: WARP registration failed (%s)", strings.Join(errs, " | "))
+		return warpRegResult{}, fmt.Errorf("profiles: WARP registration failed (%s)", strings.Join(errs, " | "))
 	}
 
-	// Optional WARP+ license application
 	if key := strings.TrimSpace(licenseKey); key != "" && parsed.ID != "" && parsed.Token != "" && usedBase != "" {
 		licPayload, _ := json.Marshal(map[string]string{"license": key})
 		licURL := fmt.Sprintf("%s/%s/reg/%s/account", usedBase, usedVer, parsed.ID)
@@ -204,23 +250,23 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 		cancel()
 	}
 
-	var reserved []uint8
-	if parsed.Config.ClientID != "" {
-		if rawCID, err := base64.StdEncoding.DecodeString(parsed.Config.ClientID); err == nil && len(rawCID) >= 3 {
-			reserved = []uint8{rawCID[0], rawCID[1], rawCID[2]}
-		}
-	}
+	return warpRegResult{
+		parsed:     parsed,
+		usedBase:   usedBase,
+		usedVer:    usedVer,
+		usedClient: usedClient,
+	}, nil
+}
 
-	peer := parsed.Config.Peers[0]
-	host := "162.159.192.1"
-	port := 2408
-	if len(peer.Endpoint.Ports) > 0 && peer.Endpoint.Ports[0] > 0 {
-		port = peer.Endpoint.Ports[0]
+func parseWARPEndpoint(v4Raw, hostRaw string, ports []int, defHost string, defPort int) (string, int) {
+	host := defHost
+	port := defPort
+	if len(ports) > 0 && ports[0] > 0 {
+		port = ports[0]
 	}
-
-	ep := strings.TrimSpace(peer.Endpoint.V4)
+	ep := strings.TrimSpace(v4Raw)
 	if ep == "" {
-		ep = strings.TrimSpace(peer.Endpoint.Host)
+		ep = strings.TrimSpace(hostRaw)
 	}
 	if ep != "" {
 		if h, pStr, splitErr := net.SplitHostPort(ep); splitErr == nil {
@@ -230,21 +276,21 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 			if pVal, convErr := strconv.Atoi(pStr); convErr == nil && pVal > 0 {
 				port = pVal
 			}
-		} else {
-			if idx := strings.LastIndexByte(ep, ':'); idx > 0 {
-				if cleanH := strings.Trim(ep[:idx], "[]"); cleanH != "" {
-					host = cleanH
-				}
-				if pVal, convErr := strconv.Atoi(ep[idx+1:]); convErr == nil && pVal > 0 {
-					port = pVal
-				}
+		} else if idx := strings.LastIndexByte(ep, ':'); idx > 0 {
+			if cleanH := strings.Trim(ep[:idx], "[]"); cleanH != "" {
+				host = cleanH
+			}
+			if pVal, convErr := strconv.Atoi(ep[idx+1:]); convErr == nil && pVal > 0 {
+				port = pVal
 			}
 		}
 	}
+	return host, port
+}
 
+func extractWARPAddresses(v4, v6 string) []string {
 	var addrs []string
-	if parsed.Config.Interface.Addresses.V4 != "" {
-		v4 := parsed.Config.Interface.Addresses.V4
+	if v4 != "" {
 		if !strings.Contains(v4, "/") {
 			v4 += "/32"
 		}
@@ -252,35 +298,13 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	} else {
 		addrs = append(addrs, "172.16.0.2/32")
 	}
-	if parsed.Config.Interface.Addresses.V6 != "" {
-		v6 := parsed.Config.Interface.Addresses.V6
+	if v6 != "" {
 		if !strings.Contains(v6, "/") {
 			v6 += "/128"
 		}
 		addrs = append(addrs, v6)
 	}
-
-	name := "Cloudflare WARP"
-	if strings.TrimSpace(licenseKey) != "" {
-		name = "Cloudflare WARP+"
-	}
-	p := Profile{
-		Name:     name,
-		Protocol: ProtoWARP,
-		Server:   host,
-		Port:     port,
-		Source:   "warp",
-		WireGuard: &WireGuardConfig{
-			PrivateKey:     privB64,
-			PeerPublicKey:  peer.PublicKey,
-			LocalAddresses: addrs,
-			Reserved:       reserved,
-			MTU:            1280,
-			Keepalive:      25,
-		},
-	}
-	p.ComputeID()
-	return p, nil
+	return addrs
 }
 
 func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Client {

@@ -144,6 +144,8 @@ func parseSingleURI(raw string) (Profile, error) {
 		return parseSSH(raw)
 	case strings.HasPrefix(raw, "wg://"), strings.HasPrefix(raw, "wireguard://"):
 		return parseWireGuardURI(raw)
+	case strings.HasPrefix(raw, "warp-masque://"), strings.HasPrefix(raw, "masque://"):
+		return parseMASQUEURI(raw)
 	default:
 		return Profile{}, fmt.Errorf("profiles: unsupported scheme in %q", raw)
 	}
@@ -558,12 +560,32 @@ func parseWireGuardURI(raw string) (Profile, error) {
 			}
 		}
 	}
+	var awg *AmneziaWGParams
+	jc, _ := strconv.Atoi(q.Get("jc"))
+	jmin, _ := strconv.Atoi(q.Get("jmin"))
+	jmax, _ := strconv.Atoi(q.Get("jmax"))
+	s1, _ := strconv.Atoi(q.Get("s1"))
+	s2, _ := strconv.Atoi(q.Get("s2"))
+	h1, _ := strconv.ParseUint(q.Get("h1"), 10, 32)
+	h2, _ := strconv.ParseUint(q.Get("h2"), 10, 32)
+	h3, _ := strconv.ParseUint(q.Get("h3"), 10, 32)
+	h4, _ := strconv.ParseUint(q.Get("h4"), 10, 32)
+	candAWG := &AmneziaWGParams{
+		Jc: jc, Jmin: jmin, Jmax: jmax, S1: s1, S2: s2,
+		H1: uint32(h1), H2: uint32(h2), H3: uint32(h3), H4: uint32(h4),
+	}
+	var note string
+	if candAWG.HasCustomObfuscation() {
+		awg = candAWG
+		note = "AmneziaWG obfuscation active (Jc/S1/S2/H1..H4)"
+	}
 	p := Profile{
-		Name:     unescapeName(u.Fragment),
-		Protocol: ProtoWireGuard,
-		Server:   u.Hostname(),
-		Port:     parsePort(u.Port(), 51820),
-		RawURI:   raw,
+		Name:           unescapeName(u.Fragment),
+		Protocol:       ProtoWireGuard,
+		Server:         u.Hostname(),
+		Port:           parsePort(u.Port(), 51820),
+		RawURI:         raw,
+		CapabilityNote: note,
 		WireGuard: &WireGuardConfig{
 			PrivateKey:     priv,
 			PeerPublicKey:  pub,
@@ -572,6 +594,7 @@ func parseWireGuardURI(raw string) (Profile, error) {
 			Reserved:       reserved,
 			MTU:            uint32(mtu),
 			Keepalive:      25,
+			AWG:            awg,
 		},
 	}
 	if p.Name == "" {
@@ -669,7 +692,7 @@ func parseWireGuardINI(raw string) (Profile, error) {
 	wg.AWG = awg
 	note := ""
 	if awg.HasCustomObfuscation() {
-		note = "AmneziaWG parameters parsed; sing-box runs standard WireGuard wire format (non-default Jc/S1/H1..H4 junk framing is not applied)"
+		note = "AmneziaWG obfuscation active (Jc/S1/S2/H1..H4)"
 	}
 	p := Profile{
 		Name:           fmt.Sprintf("WireGuard · %s", host),
@@ -679,6 +702,7 @@ func parseWireGuardINI(raw string) (Profile, error) {
 		WireGuard:      wg,
 		CapabilityNote: note,
 	}
+	p.RawURI = BuildWireGuardShareURI(p)
 	p.ComputeID()
 	return p, nil
 }
