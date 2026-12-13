@@ -656,6 +656,9 @@ class CoreApi {
   Future<void> deleteProfile(String id) =>
       _json('DELETE', '/api/profiles/${_seg(id)}');
 
+  Future<void> deleteSubscription(String id) =>
+      _json('DELETE', '/api/profiles/subscription/${_seg(id)}');
+
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
       AutoPilotReport.fromJson(
         await _json('POST', '/api/autopilot', {'apply': apply}, _slow),

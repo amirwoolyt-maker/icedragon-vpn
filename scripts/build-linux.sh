@@ -51,7 +51,7 @@ cp -r "$root/app/build/linux/$flutter_arch/release/bundle" "$app"
 if [ -n "${CORE:-}" ]; then
   install -D -m 0755 "$CORE" "$app/core/icedragon-vpn-core"
 else
-  (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+  (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags with_gvisor -trimpath \
     -ldflags "$goflags" -o "$app/core/icedragon-vpn-core" ./cmd/icedragon-vpn-core)
 fi
 (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags with_gvisor -trimpath \

@@ -650,7 +650,10 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                         : () async {
                             setState(() => _busy = true);
                             try {
-                              await widget.core.pingProfiles(autoSelect: true);
+                              await runShowingErrors(
+                                context,
+                                () => widget.core.pingProfiles(autoSelect: true),
+                              );
                               await _load();
                             } finally {
                               if (mounted) setState(() => _busy = false);
@@ -679,12 +682,27 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                     onPressed: _busy
                         ? null
                         : () async {
+                            final messenger = ScaffoldMessenger.of(context);
                             setState(() => _busy = true);
                             try {
-                              await widget.core.registerWarp(
-                                licenseKey: _warpLicCtrl.text.trim(),
-                                activate: true,
+                              final ok = await runShowingErrors(
+                                context,
+                                () => widget.core.registerWarp(
+                                  licenseKey: _warpLicCtrl.text.trim(),
+                                  activate: true,
+                                ),
                               );
+                              if (ok && mounted) {
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'اکانت WARP با موفقیت ساخته و فعال شد'
+                                          : 'Cloudflare WARP created & activated',
+                                    ),
+                                  ),
+                                );
+                              }
                               await _load();
                             } finally {
                               if (mounted) setState(() => _busy = false);
@@ -711,13 +729,11 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                   const Divider(height: 1),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      p.id == activeId
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      color: p.id == activeId
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    leading: ProfileFlagBadge(
+                      countryCode: p.countryCode,
+                      name: p.name,
+                      protocol: p.protocol,
+                      width: 34,
                     ),
                     title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Column(
@@ -751,14 +767,20 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                           tooltip: isFa ? 'حذف' : 'Delete',
                           icon: const Icon(Icons.delete_outline_rounded, size: 18),
                           onPressed: () async {
-                            await widget.core.deleteProfile(p.id);
+                            await runShowingErrors(
+                              context,
+                              () => widget.core.deleteProfile(p.id),
+                            );
                             await _load();
                           },
                         ),
                       ],
                     ),
                     onTap: () async {
-                      await widget.core.activateProfile(p.id, engineMode: 'profiles');
+                      await runShowingErrors(
+                        context,
+                        () => widget.core.activateProfile(p.id, engineMode: 'profiles'),
+                      );
                       await _load();
                     },
                   ),
@@ -845,8 +867,10 @@ class _AutoPilotSmartDnsPanelState extends State<AutoPilotSmartDnsPanel> {
                         : () async {
                             setState(() => _running = true);
                             try {
-                              final rep = await widget.core.runAutoPilot(apply: false);
-                              if (mounted) setState(() => _report = rep);
+                              await runShowingErrors(context, () async {
+                                final rep = await widget.core.runAutoPilot(apply: false);
+                                if (mounted) setState(() => _report = rep);
+                              });
                             } finally {
                               if (mounted) setState(() => _running = false);
                             }
@@ -863,8 +887,10 @@ class _AutoPilotSmartDnsPanelState extends State<AutoPilotSmartDnsPanel> {
                           : () async {
                               setState(() => _running = true);
                               try {
-                                final rep = await widget.core.runAutoPilot(apply: true);
-                                if (mounted) setState(() => _report = rep);
+                                await runShowingErrors(context, () async {
+                                  final rep = await widget.core.runAutoPilot(apply: true);
+                                  if (mounted) setState(() => _report = rep);
+                                });
                               } finally {
                                 if (mounted) setState(() => _running = false);
                               }

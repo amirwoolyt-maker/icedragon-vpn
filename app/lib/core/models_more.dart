@@ -305,6 +305,8 @@ class VpnProfile {
       protocol = _str(j['protocol']),
       server = _str(j['server']),
       port = _int(j['port']),
+      countryCode = _str(j['country_code']),
+      countryName = _str(j['country_name']),
       latencyMs = _int(j['latency_ms']),
       source = _str(j['source']),
       rawUri = _str(j['raw_uri']),
@@ -319,6 +321,8 @@ class VpnProfile {
   final String protocol;
   final String server;
   final int port;
+  final String countryCode;
+  final String countryName;
   final int latencyMs;
   final String source;
   final String rawUri;

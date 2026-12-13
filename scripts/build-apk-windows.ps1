@@ -58,7 +58,7 @@ $ldflags = "-s -w -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/ver
 
 Push-Location "$root\core"
 try {
-    gomobile bind -target=android -androidapi 24 -trimpath `
+    gomobile bind -target=android -androidapi 24 -tags with_gvisor -trimpath `
         -ldflags $ldflags `
         -o ..\app\android\app\libs\core.aar ./mobile
     if ($LASTEXITCODE -ne 0) { throw 'gomobile bind failed' }

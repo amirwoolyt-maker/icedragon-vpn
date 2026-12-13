@@ -250,6 +250,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("GET /api/profiles", s.handleProfilesList)
 	mux.HandleFunc("POST /api/profiles/import", s.handleProfilesImport)
 	mux.HandleFunc("POST /api/profiles/subscription", s.handleSubscriptionFetch)
+	mux.HandleFunc("DELETE /api/profiles/subscription/{id}", s.handleSubscriptionDelete)
 	mux.HandleFunc("POST /api/profiles/warp", s.handleWARPRegister)
 	mux.HandleFunc("POST /api/profiles/ping", s.handleProfilesPing)
 	mux.HandleFunc("POST /api/profiles/activate", s.handleProfileActivate)

@@ -5,6 +5,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+/// Visual theme preset: `aurora` (redesigned cyber-cyan/emerald obsidian glass),
+/// `dark` (calm high-contrast charcoal slate), or `light` (crisp daylight).
+enum AppThemeStyle { aurora, dark, light }
+
 /// What the window's close button does.
 enum CloseAction { ask, tray, quit }
 
@@ -24,6 +28,7 @@ class AppSettings extends ChangeNotifier {
   /// language.
   String language = '';
   ThemeMode themeMode = ThemeMode.system;
+  AppThemeStyle themeStyle = AppThemeStyle.aurora;
   CloseAction closeAction = CloseAction.ask;
 
   /// True until the user finished the welcome page.
@@ -226,6 +231,9 @@ class AppSettings extends ChangeNotifier {
         }
         s.themeMode =
             ThemeMode.values.asNameMap()[j['theme']] ?? ThemeMode.system;
+        s.themeStyle =
+            AppThemeStyle.values.asNameMap()[j['theme_style']] ??
+            AppThemeStyle.aurora;
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
@@ -379,6 +387,7 @@ class AppSettings extends ChangeNotifier {
   void update({
     String? language,
     ThemeMode? themeMode,
+    AppThemeStyle? themeStyle,
     CloseAction? closeAction,
     SignInMethod? signInMethod,
     bool? firstRun,
@@ -481,6 +490,7 @@ class AppSettings extends ChangeNotifier {
     this.firstRun = firstRun ?? this.firstRun;
     this.language = language ?? this.language;
     this.themeMode = themeMode ?? this.themeMode;
+    this.themeStyle = themeStyle ?? this.themeStyle;
     this.closeAction = closeAction ?? this.closeAction;
     this.signInMethod = signInMethod ?? this.signInMethod;
     notifyListeners();
@@ -496,6 +506,7 @@ class AppSettings extends ChangeNotifier {
         const JsonEncoder.withIndent('  ').convert({
           'language': language,
           'theme': themeMode.name,
+          'theme_style': themeStyle.name,
           'close': closeAction.name,
           'signin_method': signInMethod.name,
           'welcome_done': !firstRun,

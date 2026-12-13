@@ -134,7 +134,7 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			transport:       string(prof.Protocol),
 			connected:       true,
 			startedAt:       time.Now(),
-			selected:        proxy.Candidate{Addr: fmt.Sprintf("%s:%d", prof.Server, prof.Port), CountryName: prof.DisplayName()},
+			selected:        proxy.Candidate{Addr: fmt.Sprintf("%s:%d", prof.Server, prof.Port), CountryCode: prof.CountryCode, CountryName: prof.DisplayName(), CityName: prof.CountryName},
 			selectionSource: "profile_" + string(prof.Protocol),
 		}
 		routed := proxy.NewRoutedOpener(&profileUpstream{eng: profEng})

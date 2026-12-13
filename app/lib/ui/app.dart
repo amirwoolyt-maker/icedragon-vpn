@@ -28,38 +28,25 @@ import 'settings_page.dart';
 import 'welcome_page.dart';
 import 'widgets.dart';
 
-ThemeData _theme(Brightness brightness, Locale locale) {
+ThemeData _theme(Brightness brightness, AppThemeStyle style, Locale locale) {
   final dark = brightness == Brightness.dark;
   // Bundled Inter for English, Vazirmatn for Persian and Arabic, and the
   // platform's typography for the remaining languages.
   final font = languageFont(locale.languageCode);
-  final theme = dark
-      ? buildDarkGlassTheme(font)
-      : (() {
-          final scheme = ColorScheme.fromSeed(
-            seedColor: const Color(0xFF5B5BD6),
-            brightness: Brightness.light,
-          );
-          return ThemeData(
-            colorScheme: scheme,
-            fontFamily: font,
-            scaffoldBackgroundColor: const Color(0xFFF5F5FA),
-            cardTheme: CardThemeData(
-              elevation: 0,
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.4),
-                ),
-              ),
-            ),
-          );
-        })();
+  final theme = !dark
+      ? buildCrispLightTheme(font)
+      : style == AppThemeStyle.dark
+      ? buildClassicDarkTheme(font)
+      : buildAuroraTheme(font);
   final scheme = theme.colorScheme;
+  final navBg = !dark
+      ? const Color(0xFFEAF0FA)
+      : style == AppThemeStyle.dark
+      ? ClassicDarkPalette.bgMid
+      : DarkGlassPalette.bgMid;
   return theme.copyWith(
     navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: dark ? DarkGlassPalette.bgMid : const Color(0xFFECECF4),
+      backgroundColor: navBg,
       // NavigationRail replaces DefaultTextStyle, so retain the resolved
       // platform font instead of letting a null family choose a fallback.
       selectedLabelTextStyle: theme.textTheme.labelLarge!.copyWith(
@@ -122,18 +109,25 @@ class VpnApp extends StatelessWidget {
           ThemeMode.system =>
             MediaQuery.platformBrightnessOf(context) == Brightness.dark,
         };
+        final effectiveTheme = _theme(
+          dark ? Brightness.dark : Brightness.light,
+          settings.themeStyle,
+          locale,
+        );
         return Theme(
-          data: _theme(dark ? Brightness.dark : Brightness.light, locale),
+          data: effectiveTheme,
           // A clear ring around what a remote or the keyboard chose.
           child: AnnotatedRegion<SystemUiOverlayStyle>(
-            value: const SystemUiOverlayStyle(
-              systemNavigationBarColor: Color(0xFF060812),
-              systemNavigationBarDividerColor: Colors.transparent,
-              systemNavigationBarIconBrightness: Brightness.light,
-              systemNavigationBarContrastEnforced: false,
-            ),
+            value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                .copyWith(
+                  systemNavigationBarColor: effectiveTheme.scaffoldBackgroundColor,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                  systemNavigationBarIconBrightness:
+                      dark ? Brightness.light : Brightness.dark,
+                  systemNavigationBarContrastEnforced: false,
+                ),
             child: ColoredBox(
-              color: DarkGlassPalette.bgBottom,
+              color: effectiveTheme.scaffoldBackgroundColor,
               child: FocusRing(
                 atStart: Platform.isAndroid && AndroidCore.isTv,
                 child: child!,
@@ -350,7 +344,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       core: core,
                       settings: widget.settings,
                     ),
-                    _Page.about => AboutPage(core: core),
+                    _Page.about => AboutPage(
+                      core: core,
+                      settings: widget.settings,
+                    ),
                   },
           ),
         ],

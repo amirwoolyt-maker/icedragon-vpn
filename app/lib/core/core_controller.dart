@@ -570,6 +570,9 @@ class CoreController extends ChangeNotifier {
   Future<void> deleteProfile(String id) =>
       _act(() => _require().deleteProfile(id));
 
+  Future<void> deleteSubscription(String id) =>
+      _act(() => _require().deleteSubscription(id));
+
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async {
     late AutoPilotReport report;
     await _act(() async {

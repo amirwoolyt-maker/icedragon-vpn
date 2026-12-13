@@ -79,16 +79,18 @@ type WireGuardConfig struct {
 
 // Profile represents a normalized VPN/proxy server entry.
 type Profile struct {
-	ID            string           `json:"id"`
-	Name          string           `json:"name"`
-	Protocol      Protocol         `json:"protocol"`
-	Server        string           `json:"server"`
-	Port          int              `json:"port"`
-	LatencyMs     int              `json:"latency_ms"`
-	LastTestedAt  int64            `json:"last_tested_at,omitempty"`
-	Source        string           `json:"source,omitempty"`
-	RawURI        string           `json:"raw_uri,omitempty"`
-	CapabilityNote string          `json:"capability_note,omitempty"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Protocol       Protocol         `json:"protocol"`
+	Server         string           `json:"server"`
+	Port           int              `json:"port"`
+	CountryCode    string           `json:"country_code,omitempty"`
+	CountryName    string           `json:"country_name,omitempty"`
+	LatencyMs      int              `json:"latency_ms"`
+	LastTestedAt   int64            `json:"last_tested_at,omitempty"`
+	Source         string           `json:"source,omitempty"`
+	RawURI         string           `json:"raw_uri,omitempty"`
+	CapabilityNote string           `json:"capability_note,omitempty"`
 
 	// VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC / SSH
 	UUID        string   `json:"uuid,omitempty"`
@@ -126,8 +128,17 @@ type Profile struct {
 	RawOutbound json.RawMessage `json:"raw_outbound,omitempty"`
 }
 
-// ComputeID populates a stable deterministic ID if ID is empty.
+// ComputeID populates a stable deterministic ID if ID is empty, and ensures
+// country metadata from Name is populated offline when available.
 func (p *Profile) ComputeID() {
+	if p.CountryCode == "" {
+		if code, cname := InferCountryFromName(p.Name); code != "" {
+			p.CountryCode = code
+			if p.CountryName == "" {
+				p.CountryName = cname
+			}
+		}
+	}
 	if p.ID != "" {
 		return
 	}

@@ -72,7 +72,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'go generate failed' }
     $ldflags = "-s -w -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version.Current=$version"
     if ($public) { $ldflags += " -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/signing.Key=$public" }
-    go build -trimpath -ldflags $ldflags -o "$out\core\icedragon-vpn-core.exe" ./cmd/icedragon-vpn-core
+    go build -tags with_gvisor -trimpath -ldflags $ldflags -o "$out\core\icedragon-vpn-core.exe" ./cmd/icedragon-vpn-core
     if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
     & "$PSScriptRoot\build-windows-tun.ps1" -Version $version -Out "$out\core" -PublicKey $public
 } finally { Pop-Location }

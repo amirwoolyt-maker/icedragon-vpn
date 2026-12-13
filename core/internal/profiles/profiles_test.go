@@ -321,3 +321,77 @@ func TestSingBoxEngineEndToEndShadowsocksLoopback(t *testing.T) {
 		t.Fatalf("SelectFastest mismatch: ok=%v best=%+v tested=%+v", ok, best, tested)
 	}
 }
+
+func TestCountryInferenceModernWARPAndGVisorStart(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"🇩🇪 Frankfurt VLESS", "DE"},
+		{"🇳🇱 Amsterdam Speed", "NL"},
+		{"[US] New York 01", "US"},
+		{"آلمان سریع", "DE"},
+		{"Finland-Helsinki", "FI"},
+	}
+	for _, tc := range cases {
+		got, _ := InferCountryFromName(tc.name)
+		if got != tc.want {
+			t.Fatalf("InferCountryFromName(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// ParseInput populates CountryCode offline cleanly.
+	parsed, err := ParseInput("vless://11111111-1111-1111-1111-111111111111@198.51.100.1:443?security=tls#%F0%9F%87%A9%F0%9F%87%AA%20Berlin")
+	if err != nil || len(parsed) != 1 || parsed[0].CountryCode != "DE" {
+		t.Fatalf("expected DE country code from URI fragment, got err=%v parsed=%+v", err, parsed)
+	}
+
+	// Verify Mirrly modern v0a4471 WARP registration payload & :0 endpoint port handling.
+	mockModern := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v0a4471/reg":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":    "dev-modern",
+				"token": "tok-modern",
+				"config": map[string]any{
+					"client_id": base64.StdEncoding.EncodeToString([]byte{1, 2, 3}),
+					"interface": map[string]any{
+						"addresses": map[string]string{"v4": "172.16.0.2", "v6": "fd01::2"},
+					},
+					"peers": []map[string]any{
+						{
+							"public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+							"endpoint": map[string]any{
+								"v4":    "162.159.192.5:0",
+								"ports": []int{500, 2408, 4500},
+							},
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/v0a4471/reg/dev-modern/account":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockModern.Close()
+
+	warpProf, err := RegisterWARP(context.Background(), mockModern.Client(), mockModern.URL, "LIC-TEST-4471")
+	if err != nil {
+		t.Fatalf("RegisterWARP modern failed: %v", err)
+	}
+	if warpProf.Server != "162.159.192.5" || warpProf.Port != 500 || warpProf.Name != "Cloudflare WARP+" {
+		t.Fatalf("unexpected WARP modern profile: %+v", warpProf)
+	}
+
+	// Under `-tags with_gvisor`, Starting a WARP WireGuard engine must succeed!
+	eng, err := StartEngine(context.Background(), warpProf, EngineOptions{})
+	if err != nil {
+		if strings.Contains(err.Error(), "with_gvisor") {
+			t.Skip("gVisor stack disabled in default non-tagged build; verify with -tags with_gvisor")
+		}
+		t.Fatalf("StartEngine WARP failed: %v", err)
+	}
+	_ = eng.Close()
+}

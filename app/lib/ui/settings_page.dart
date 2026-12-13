@@ -24,6 +24,7 @@ import 'format.dart';
 import 'multi_engine_sections.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
+import 'welcome_page.dart';
 import 'widgets.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
@@ -636,6 +637,26 @@ class _SettingsPageState extends State<SettingsPage> {
               (code, languageNames[code]!, languageStyle(code)),
           ],
         ),
+        _Choice<AppThemeStyle>(
+          icon: Icons.palette_outlined,
+          title: MobileStrings.of(context).themeStyleTitle,
+          value: s.themeStyle,
+          onChanged: (v) {
+            s.update(
+              themeStyle: v,
+              themeMode: switch (v) {
+                AppThemeStyle.aurora => ThemeMode.dark,
+                AppThemeStyle.dark => ThemeMode.dark,
+                AppThemeStyle.light => ThemeMode.light,
+              },
+            );
+          },
+          options: [
+            (AppThemeStyle.aurora, MobileStrings.of(context).themeAurora, null),
+            (AppThemeStyle.dark, MobileStrings.of(context).themeClassicDark, null),
+            (AppThemeStyle.light, MobileStrings.of(context).themeCrispLight, null),
+          ],
+        ),
         _Choice<ThemeMode>(
           icon: Icons.brightness_6_outlined,
           title: l.theme,
@@ -688,6 +709,22 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Switch(
             value: s.showSpeedChart,
             onChanged: (v) => s.update(showSpeedChart: v),
+          ),
+        ),
+        _Row(
+          icon: Icons.school_outlined,
+          label: MobileStrings.of(context).appTourTitle,
+          child: TextButton(
+            onPressed: () => showInteractiveAppTour(
+              context,
+              core: widget.core,
+              settings: s,
+            ),
+            child: Text(
+              Localizations.localeOf(context).languageCode == 'fa'
+                  ? 'نمایش'
+                  : 'Open',
+            ),
           ),
         ),
         if (Platform.isWindows || Platform.isLinux || Platform.isMacOS)

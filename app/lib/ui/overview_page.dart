@@ -439,9 +439,7 @@ class _DesktopHome extends StatelessWidget {
   Widget build(BuildContext context) {
     SpeedHistory.record(status);
     final base = Theme.of(context);
-    final p = base.brightness == Brightness.dark
-        ? _HomePalette.night
-        : _HomePalette.day;
+    final p = _HomePalette.resolve(base.brightness, settings.themeStyle);
     final page = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -458,7 +456,7 @@ class _DesktopHome extends StatelessWidget {
             child: _Glow(
               color: _accent(p),
               size: 420,
-              alpha: p.dark ? 0.20 : 0.18,
+              alpha: p.dark ? 0.22 : 0.18,
             ),
           ),
           Positioned(
@@ -467,7 +465,7 @@ class _DesktopHome extends StatelessWidget {
             child: _Glow(
               color: p.second,
               size: 360,
-              alpha: p.dark ? 0.12 : 0.15,
+              alpha: p.dark ? 0.14 : 0.15,
             ),
           ),
           Positioned(
@@ -493,7 +491,7 @@ class _DesktopHome extends StatelessWidget {
         ],
       ),
     );
-    return p.dark ? Theme(data: midnightTheme(base), child: page) : page;
+    return page;
   }
 
   bool get _running => status.state.phase == Phase.running;
@@ -695,23 +693,25 @@ class _DesktopHome extends StatelessWidget {
           const SizedBox(height: 6),
         ],
         Center(
-            child: _PowerOrb(
-              palette: p,
-              on: dnsMode ? dnsOn : on,
-              accent: accent,
-              busy: core.switchingProxy,
-              tooltip: dnsMode ? ms.modeDnsHint : on ? l.tapToDisconnect : l.tapToConnect,
-              // No account yet: the accounts page, which explains them.
-              onPressed: () {
-                if (dnsMode) {
-                  runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
-                } else if (status.engineMode == 'mozilla' &&
-                    status.totalAccounts == 0) {
-                  _openAccounts(context, core, settings, onOpenAccounts);
-                } else {
-                  runShowingErrors(context, () => _power(!on));
-                }
-              },
+          child: _PowerOrb(
+            palette: p,
+            on: dnsMode ? dnsOn : on,
+            confirming: !dnsMode && confirming,
+            accent: accent,
+            busy: core.switchingProxy,
+            tooltip: dnsMode ? ms.modeDnsHint : on ? l.tapToDisconnect : l.tapToConnect,
+            // No account yet: the accounts page, which explains them.
+            onPressed: () {
+              if (dnsMode) {
+                runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
+              } else if (status.engineMode == 'mozilla' &&
+                  status.totalAccounts == 0 &&
+                  status.activeProfile == null) {
+                _openAccounts(context, core, settings, onOpenAccounts);
+              } else {
+                runShowingErrors(context, () => _power(!on));
+              }
+            },
           ),
         ),
         const SizedBox(height: 10),
@@ -867,33 +867,35 @@ class _DesktopHome extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 16),
-        // The same choice as the button and the tray, by name, where this
-        // computer has more than proxy only.
-        if (status.systemProxySupported ||
-            status.tunSupported ||
-            onOpenDns != null)
+        Center(
+          child: _MainModeSwitch(
+            palette: p,
+            accent: accent,
+            core: core,
+            status: status,
+            settings: settings,
+            dnsMode: dnsMode,
+            onChooseDns: () => _setDnsMode(context, true),
+          ),
+        ),
+        // Desktop transport choice under unified VPN mode:
+        if (!dnsMode &&
+            status.engineMode != 'tg_proxy' &&
+            (status.systemProxySupported || status.tunSupported)) ...[
+          const SizedBox(height: 10),
           Center(
             child: _ModeSwitch(
               palette: p,
               accent: accent,
-              selected: dnsMode ? 'dns' : _mode,
+              selected: _mode,
               onSelected: core.switchingProxy || core.installingTun
                   ? null
-                  : (mode) async {
-                      if (mode == 'dns') {
-                        await _setDnsMode(context, true);
-                      } else {
-                        if (dnsMode) settings.update(homeConnectionMode: 'vpn');
-                        await chooseConnectionMode(context, core, mode);
-                      }
-                    },
+                  : (mode) => chooseConnectionMode(context, core, mode),
               modes: [
                 (
                   value: 'clear',
                   icon: Icons.settings_ethernet_rounded,
                   label: l.modeProxy,
-                  // Where apps set up by hand find the proxy, which always
-                  // runs.
                   tooltip: _running && proxy != null
                       ? '${l.proxyServiceActive} · ${proxy.listen}'
                       : '',
@@ -912,20 +914,17 @@ class _DesktopHome extends StatelessWidget {
                     label: l.modeTun,
                     tooltip: '',
                   ),
-                (
-                  value: 'dns',
-                  icon: Icons.dns_rounded,
-                  label: ms.modeDns,
-                  tooltip: ms.modeDnsHint,
-                ),
               ],
             ),
           ),
+        ],
         const SizedBox(height: 8),
         Text(
           // Windows names itself; Linux and macOS say "the system".
           dnsMode
               ? ms.modeDnsHint
+              : status.engineMode == 'tg_proxy'
+              ? ms.sectionTelegramProxy
               : connectionModeHint(
                   l,
                   status,
@@ -998,18 +997,7 @@ class _DesktopHome extends StatelessWidget {
           connected: connected,
           palette: p,
         ),
-        if (!dnsMode) ...[
-          const SizedBox(height: 10),
-          Center(
-            child: _EngineSwitchStrip(
-              palette: p,
-              accent: accent,
-              core: core,
-              status: status,
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         if (dnsMode) ...[
           _HomeDnsCard(
             palette: p,
@@ -1022,37 +1010,19 @@ class _DesktopHome extends StatelessWidget {
           const SizedBox(height: 10),
         ] else if (status.engineMode == 'tg_proxy') ...[
           _TgProxyHomeCard(palette: p, accent: accent, core: core, status: status),
-        ] else if (status.engineMode == 'profiles') ...[
-          _ProfilesHomeCard(palette: p, accent: accent, core: core, status: status),
         ] else ...[
-          if (status.totalAccounts > 0) ...[
-            _QuickLocationChips(
-              core: core,
-              settings: settings,
-              selection: status.selection,
-              palette: p,
-              accent: accent,
-              onOpenServers: onOpenServers,
-            ),
-            const SizedBox(height: 12),
-          ],
-          // Side by side when there is room.
-          LayoutBuilder(
-            builder: (context, box) => box.maxWidth >= 560
-                ? IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: cards[0]),
-                        const SizedBox(width: 12),
-                        Expanded(child: cards[1]),
-                      ],
-                    ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [cards[0], const SizedBox(height: 12), cards[1]],
-                  ),
+          _UnifiedVpnServerSection(
+            palette: p,
+            accent: accent,
+            core: core,
+            status: status,
+            settings: settings,
+            place: place,
+            connected: connected,
+            onOpenServers: onOpenServers,
+            onOpenAccounts: onOpenAccounts,
+            dataCard: cards[1],
+            placeCard: cards[0],
           ),
         ],
       ],
@@ -1593,10 +1563,10 @@ class _HomePalette {
 
   static const night = _HomePalette(
     dark: true,
-    top: Midnight.top,
-    bottom: Midnight.bottom,
+    top: DarkGlassPalette.bgTop,
+    bottom: DarkGlassPalette.bgBottom,
     text: Colors.white,
-    muted: Midnight.muted,
+    muted: DarkGlassPalette.muted,
     card: DarkGlassPalette.glassFill,
     cardBorder: DarkGlassPalette.glassBorder,
     idle: DarkGlassPalette.purple,
@@ -1604,28 +1574,51 @@ class _HomePalette {
     busy: DarkGlassPalette.amber,
     error: DarkGlassPalette.coral,
     second: DarkGlassPalette.cyan,
-    third: Color(0xFFA855F7),
-    discOff: [Color(0xFF202850), Color(0xFF101531)],
+    third: Color(0xFF8C7AFF),
+    discOff: [Color(0xFF142A48), Color(0xFF0A1426)],
     discOffEdge: DarkGlassPalette.glassBorderBright,
+  );
+
+  static const classicDark = _HomePalette(
+    dark: true,
+    top: ClassicDarkPalette.bgTop,
+    bottom: ClassicDarkPalette.bgBottom,
+    text: Color(0xFFF1F5F9),
+    muted: ClassicDarkPalette.muted,
+    card: Color(0xCC161D28),
+    cardBorder: ClassicDarkPalette.cardBorder,
+    idle: ClassicDarkPalette.primary,
+    connected: Color(0xFF22C58B),
+    busy: Color(0xFFE2A400),
+    error: Color(0xFFE5484D),
+    second: ClassicDarkPalette.secondary,
+    third: Color(0xFF6366F1),
+    discOff: [Color(0xFF202A3A), Color(0xFF141A24)],
+    discOffEdge: Color(0x406B8AFF),
   );
 
   static const day = _HomePalette(
     dark: false,
-    top: Color(0xFFE9EEFF),
-    bottom: Color(0xFFF9FAFF),
-    text: Color(0xFF151A35),
-    muted: Color(0xFF646C92),
-    card: Color(0xD9FFFFFF),
-    cardBorder: Color(0x12202A66),
-    idle: Color(0xFF6A5CF0),
-    connected: Color(0xFF0DB37C),
-    busy: Color(0xFFF08C00),
-    error: Color(0xFFE5484D),
-    second: Color(0xFF38B6FF),
-    third: Color(0xFFFF7EB6),
-    discOff: [Colors.white, Color(0xFFF0F2FF)],
-    discOffEdge: Color(0x336A5CF0),
+    top: Color(0xFFE8F0FF),
+    bottom: Color(0xFFF6F9FE),
+    text: Color(0xFF131A33),
+    muted: Color(0xFF5A678C),
+    card: Color(0xE8FFFFFF),
+    cardBorder: Color(0x223B4B8B),
+    idle: Color(0xFF4338CA),
+    connected: Color(0xFF059669),
+    busy: Color(0xFFD97706),
+    error: Color(0xFFDC2626),
+    second: Color(0xFF0891B2),
+    third: Color(0xFF7C3AED),
+    discOff: [Colors.white, Color(0xFFEDF2FC)],
+    discOffEdge: Color(0x404338CA),
   );
+
+  static _HomePalette resolve(Brightness brightness, AppThemeStyle style) {
+    if (brightness == Brightness.light) return day;
+    return style == AppThemeStyle.dark ? classicDark : night;
+  }
 }
 
 /// The phone's home: the switch in the middle over soft lights and wavy
@@ -1696,16 +1689,15 @@ class _PhoneHome extends StatelessWidget {
   Widget build(BuildContext context) {
     SpeedHistory.record(status);
     final base = Theme.of(context);
-    final p = base.brightness == Brightness.dark
-        ? _HomePalette.night
-        : _HomePalette.day;
+    final p = _HomePalette.resolve(base.brightness, settings.themeStyle);
     final page = AnnotatedRegion<SystemUiOverlayStyle>(
       value: (p.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
           .copyWith(
             statusBarColor: Colors.transparent,
-            systemNavigationBarColor: const Color(0xFF060812),
+            systemNavigationBarColor: p.bottom,
             systemNavigationBarDividerColor: Colors.transparent,
-            systemNavigationBarIconBrightness: Brightness.light,
+            systemNavigationBarIconBrightness:
+                p.dark ? Brightness.light : Brightness.dark,
             systemNavigationBarContrastEnforced: false,
           ),
       child: DecoratedBox(
@@ -1726,7 +1718,7 @@ class _PhoneHome extends StatelessWidget {
         ),
       ),
     );
-    return p.dark ? Theme(data: midnightTheme(base), child: page) : page;
+    return page;
   }
 
   Widget _content(BuildContext context, _HomePalette p, BoxConstraints box) {
@@ -1927,6 +1919,7 @@ class _PhoneHome extends StatelessWidget {
                   // A TV starts on the switch, its ring showing.
                   autofocus: Platform.isAndroid && AndroidCore.isTv,
                   on: on,
+                  confirming: !dnsMode && confirming,
                   accent: accent,
                   busy: core.switchingProxy,
                   tooltip: press,
@@ -1937,7 +1930,8 @@ class _PhoneHome extends StatelessWidget {
                             ? _chooseDns(context)
                             : runShowingErrors(context, () => _toggle(on))
                       : status.engineMode == 'mozilla' &&
-                              status.totalAccounts == 0
+                              status.totalAccounts == 0 &&
+                              status.activeProfile == null
                           ? _openAccounts(context, core, settings, onOpenAccounts)
                           : runShowingErrors(context, () => _toggle(on)),
                 ),
@@ -2181,41 +2175,19 @@ class _PhoneHome extends StatelessWidget {
                 palette: p,
               ),
               Center(
-                child: _ModeSwitch(
+                child: _MainModeSwitch(
                   palette: p,
-                  accent: p.idle,
-                  selected: dnsMode ? 'dns' : 'vpn',
-                  onSelected: (mode) {
+                  accent: accent,
+                  core: core,
+                  status: status,
+                  settings: settings,
+                  dnsMode: dnsMode,
+                  onChooseDns: () {
                     unawaited(HapticFeedback.selectionClick());
-                    settings.update(homeConnectionMode: mode);
+                    settings.update(homeConnectionMode: 'dns');
                   },
-                  modes: [
-                    (
-                      value: 'vpn',
-                      icon: Icons.vpn_lock_rounded,
-                      label: l.modeVpn,
-                      tooltip: '',
-                    ),
-                    (
-                      value: 'dns',
-                      icon: Icons.dns_rounded,
-                      label: ms.modeDns,
-                      tooltip: ms.modeDnsHint,
-                    ),
-                  ],
                 ),
               ),
-              if (!dnsMode) ...[
-                const SizedBox(height: 8),
-                Center(
-                  child: _EngineSwitchStrip(
-                    palette: p,
-                    accent: accent,
-                    core: core,
-                    status: status,
-                  ),
-                ),
-              ],
               const SizedBox(height: 10),
               if (dnsMode) ...[
                 SizedBox(
@@ -2279,61 +2251,32 @@ class _PhoneHome extends StatelessWidget {
                   status: status,
                   compact: short,
                 )
-              else if (status.engineMode == 'profiles')
-                _ProfilesHomeCard(
+              else
+                _UnifiedVpnServerSection(
                   palette: p,
                   accent: accent,
                   core: core,
                   status: status,
-                  compact: short,
-                )
-              else if (short)
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _PlaceCard(
-                          palette: p,
-                          place: place,
-                          accent: accent,
-                          onTap: onOpenServers,
-                          compact: true,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _HomeData(
-                          status: status,
-                          palette: p,
-                          onTap: onOpenAccounts,
-                          compact: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else ...[
-                if (status.totalAccounts > 0) ...[
-                  _QuickLocationChips(
-                    core: core,
-                    settings: settings,
-                    selection: status.selection,
-                    palette: p,
-                    accent: accent,
-                    onOpenServers: onOpenServers,
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                _PlaceCard(
-                  palette: p,
+                  settings: settings,
                   place: place,
-                  accent: accent,
-                  onTap: onOpenServers,
+                  connected: connected,
+                  compact: short,
+                  onOpenServers: onOpenServers,
+                  onOpenAccounts: onOpenAccounts,
+                  placeCard: _PlaceCard(
+                    palette: p,
+                    place: place,
+                    accent: accent,
+                    onTap: onOpenServers,
+                    compact: short,
+                  ),
+                  dataCard: _HomeData(
+                    status: status,
+                    palette: p,
+                    onTap: onOpenAccounts,
+                    compact: short,
+                  ),
                 ),
-                const SizedBox(height: 10),
-                _HomeData(status: status, palette: p, onTap: onOpenAccounts),
-              ],
             ],
           ),
         ),
@@ -2481,12 +2424,13 @@ class _HomeDelay extends StatelessWidget {
 /// over wavy contour lines. It stays still: an endless animation redraws the
 /// window every frame, and kept a CPU core busy even with the window hidden
 /// in the tray.
-class _PowerOrb extends StatelessWidget {
+class _PowerOrb extends StatefulWidget {
   const _PowerOrb({
     required this.palette,
     this.scale = 1,
     this.autofocus = false,
     required this.on,
+    this.confirming = false,
     required this.accent,
     required this.busy,
     required this.tooltip,
@@ -2499,20 +2443,84 @@ class _PowerOrb extends StatelessWidget {
   final double scale;
   final bool autofocus;
   final bool on;
+  final bool confirming;
   final Color accent;
   final bool busy;
   final String tooltip;
   final VoidCallback onPressed;
 
   @override
+  State<_PowerOrb> createState() => _PowerOrbState();
+}
+
+class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+  late final AnimationController _spinCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    );
+    _spinCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimations();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PowerOrb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimations();
+  }
+
+  void _syncAnimations() {
+    final disableAnims = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (disableAnims) {
+      if (_pulseCtrl.isAnimating) _pulseCtrl.stop();
+      if (_spinCtrl.isAnimating) _spinCtrl.stop();
+      return;
+    }
+    if (!_pulseCtrl.isAnimating) {
+      _pulseCtrl.repeat(reverse: true);
+    }
+    final activeOrb = widget.on || widget.busy || widget.confirming;
+    if (activeOrb) {
+      if (!_spinCtrl.isAnimating) _spinCtrl.repeat();
+    } else if (_spinCtrl.isAnimating) {
+      _spinCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    _spinCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final p = widget.palette;
+    final on = widget.on;
+    final activeOrb = on || widget.busy || widget.confirming;
+    final accent = widget.accent;
+    final scale = widget.scale;
     final area = 250.0 * scale;
     final ring = 186.0 * scale;
     final disc = 148.0 * scale;
     final reach = 70.0 * scale;
+
     return Tooltip(
-      message: tooltip,
+      message: widget.tooltip,
       child: SizedBox.square(
         dimension: area,
         child: Stack(
@@ -2534,37 +2542,30 @@ class _PowerOrb extends StatelessWidget {
                 ),
               ),
             ),
-            Container(
-              width: area,
-              height: area,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    accent.withValues(alpha: on ? 0.30 : 0.10),
-                    accent.withValues(alpha: 0),
-                  ],
-                ),
-              ),
+            // Animated breathing aura + expanding concentric pulse rings.
+            AnimatedBuilder(
+              animation: Listenable.merge([_pulseCtrl, _spinCtrl]),
+              builder: (context, _) {
+                final t = _pulseCtrl.value;
+                final s = _spinCtrl.value;
+                return SizedBox.square(
+                  dimension: area,
+                  child: CustomPaint(
+                    painter: _OrbHaloPainter(
+                      accent: accent,
+                      pulse: t,
+                      spin: s,
+                      on: on,
+                      connecting: widget.busy || widget.confirming,
+                      ringRadius: ring / 2,
+                      dark: p.dark,
+                    ),
+                  ),
+                );
+              },
             ),
-            Container(
-              width: ring,
-              height: ring,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: accent.withValues(alpha: on ? 0.55 : 0.28),
-                  width: 1.5,
-                ),
-              ),
-            ),
-            if (busy)
-              SizedBox.square(
-                dimension: ring,
-                child: CircularProgressIndicator(strokeWidth: 2, color: accent),
-              ),
             AnimatedContainer(
-              duration: const Duration(milliseconds: 400),
+              duration: const Duration(milliseconds: 350),
               width: disc,
               height: disc,
               decoration: BoxDecoration(
@@ -2573,22 +2574,29 @@ class _PowerOrb extends StatelessWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: on
-                      ? [Color.lerp(accent, Colors.white, 0.28)!, accent]
+                      ? [Color.lerp(accent, Colors.white, 0.30)!, accent]
+                      : activeOrb
+                      ? [
+                          Color.lerp(accent, p.discOff.first, 0.55)!,
+                          Color.lerp(accent, p.discOff.last, 0.65)!,
+                        ]
                       : p.discOff,
                 ),
                 border: Border.all(
                   color: on
-                      ? Colors.white.withValues(alpha: 0.4)
+                      ? Colors.white.withValues(alpha: 0.48)
+                      : activeOrb
+                      ? accent.withValues(alpha: 0.65)
                       : p.discOffEdge,
-                  width: 1.5,
+                  width: activeOrb ? 2.0 : 1.5,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: on
-                        ? accent.withValues(alpha: 0.5)
+                    color: activeOrb
+                        ? accent.withValues(alpha: on ? 0.55 : 0.35)
                         : (p.dark ? Colors.black : const Color(0xFF2A3375))
                               .withValues(alpha: p.dark ? 0.45 : 0.14),
-                    blurRadius: on ? 36 : 26,
+                    blurRadius: activeOrb ? 38 : 26,
                     offset: const Offset(0, 10),
                   ),
                 ],
@@ -2598,8 +2606,8 @@ class _PowerOrb extends StatelessWidget {
                 shape: const CircleBorder(),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  autofocus: autofocus,
-                  onTap: busy ? null : onPressed,
+                  autofocus: widget.autofocus,
+                  onTap: widget.busy ? null : widget.onPressed,
                   child: Icon(
                     Icons.power_settings_new_rounded,
                     size: 58 * scale,
@@ -2613,6 +2621,118 @@ class _PowerOrb extends StatelessWidget {
       ),
     );
   }
+}
+
+class _OrbHaloPainter extends CustomPainter {
+  _OrbHaloPainter({
+    required this.accent,
+    required this.pulse,
+    required this.spin,
+    required this.on,
+    required this.connecting,
+    required this.ringRadius,
+    required this.dark,
+  });
+
+  final Color accent;
+  final double pulse;
+  final double spin;
+  final bool on;
+  final bool connecting;
+  final double ringRadius;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final maxR = size.shortestSide / 2;
+
+    // 1. Soft breathing radial glow behind orb
+    final glowR = ringRadius + (maxR - ringRadius) * (0.65 + 0.35 * pulse);
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          accent.withValues(alpha: (on ? 0.32 : 0.12) + 0.08 * pulse),
+          accent.withValues(alpha: 0),
+        ],
+      ).createShader(Rect.fromCircle(center: center, radius: glowR));
+    canvas.drawCircle(center, glowR, glowPaint);
+
+    // 2. Two expanding subtle sonic wave rings when idle or connected
+    for (var i = 0; i < 2; i++) {
+      final phase = (pulse + i * 0.5) % 1.0;
+      final r = ringRadius * 0.92 + (maxR - ringRadius * 0.85) * phase;
+      final a = (1.0 - phase) * (on ? 0.32 : connecting ? 0.38 : 0.14);
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = accent.withValues(alpha: a),
+      );
+    }
+
+    // 3. Static base technical ring
+    canvas.drawCircle(
+      center,
+      ringRadius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..color = accent.withValues(alpha: on ? 0.45 : 0.24),
+    );
+
+    // 4. Orbital radar sweep arc when connecting or connected
+    if (connecting || on) {
+      final startAngle = spin * 2 * math.pi;
+      final sweepRect = Rect.fromCircle(center: center, radius: ringRadius);
+      final arcPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = connecting ? 3.2 : 2.6
+        ..strokeCap = StrokeCap.round
+        ..shader = SweepGradient(
+          startAngle: 0,
+          endAngle: math.pi * 1.4,
+          colors: [
+            accent.withValues(alpha: 0),
+            accent.withValues(alpha: 0.95),
+          ],
+          transform: GradientRotation(startAngle),
+        ).createShader(sweepRect);
+      canvas.drawArc(
+        sweepRect,
+        startAngle,
+        connecting ? math.pi * 1.15 : math.pi * 0.85,
+        false,
+        arcPaint,
+      );
+
+      // Orbiting bright energy node at leading edge of sweep
+      final leadAngle = startAngle + (connecting ? math.pi * 1.15 : math.pi * 0.85);
+      final node = center + Offset(math.cos(leadAngle), math.sin(leadAngle)) * ringRadius;
+      canvas.drawCircle(
+        node,
+        connecting ? 4.2 : 3.5,
+        Paint()..color = accent,
+      );
+      canvas.drawCircle(
+        node,
+        7.5,
+        Paint()..color = accent.withValues(alpha: dark ? 0.35 : 0.25),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OrbHaloPainter old) =>
+      old.accent != accent ||
+      old.pulse != pulse ||
+      old.spin != spin ||
+      old.on != on ||
+      old.connecting != connecting ||
+      old.ringRadius != ringRadius ||
+      old.dark != dark;
 }
 
 /// Wavy closed lines around the center, like the contours of a map, fading
@@ -3753,134 +3873,393 @@ class _QuickLocationChipsState extends State<_QuickLocationChips> {
 /// Compact scrollable capsule switcher separating Engine Selection (Mozilla VPN,
 /// V2Ray/Multi-Protocol, Telegram Proxy) from transport/mode capsules so narrow
 /// phones never crowd or clip buttons.
-class _EngineSwitchStrip extends StatelessWidget {
-  const _EngineSwitchStrip({
+/// Unified 3-mode switch: One primary VPN mode uniting Mozilla, WARP, and
+/// V2Ray/WireGuard/OpenVPN/SSH servers, plus Proxy-Only Telegram and Private DNS.
+class _MainModeSwitch extends StatelessWidget {
+  const _MainModeSwitch({
     required this.palette,
     required this.accent,
     required this.core,
     required this.status,
+    required this.settings,
+    required this.dnsMode,
+    required this.onChooseDns,
   });
 
   final _HomePalette palette;
   final Color accent;
   final CoreController core;
   final CoreStatus status;
+  final AppSettings settings;
+  final bool dnsMode;
+  final VoidCallback onChooseDns;
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final ms = MobileStrings.of(context);
-    final mode = status.engineMode;
     final theme = Theme.of(context);
+    final selected = dnsMode
+        ? 'dns'
+        : status.engineMode == 'tg_proxy'
+        ? 'tg_proxy'
+        : 'vpn';
 
-    Widget pill({
+    Widget option({
       required String id,
       required IconData icon,
       required String label,
-      required bool selected,
       required VoidCallback onTap,
-    }) => Expanded(
-      child: Material(
-        key: Key('engine_pill_$id'),
-        color: selected ? accent.withValues(alpha: 0.22) : Colors.transparent,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 14, color: selected ? accent : palette.muted),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    softWrap: false,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: selected ? palette.text : palette.muted,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    }) {
+      final active = selected == id;
+      return Expanded(
+        child: Material(
+          key: Key('mode_pill_$id'),
+          color: active ? accent.withValues(alpha: 0.22) : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 16, color: active ? accent : palette.muted),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: active ? palette.text : palette.muted,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
+      constraints: const BoxConstraints(maxWidth: 440),
       child: Container(
-        key: const Key('engine_capsule_strip'),
-        padding: const EdgeInsets.all(3),
+        key: const Key('main_mode_switch'),
+        padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-          color: palette.card.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(22),
+          color: palette.card,
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
           ),
         ),
         child: Row(
           children: [
-            pill(
-              id: 'mozilla',
-              icon: Icons.shield_rounded,
-              label: ms.engineMozillaShort,
-              selected: mode == 'mozilla',
+            option(
+              id: 'vpn',
+              icon: Icons.vpn_lock_rounded,
+              label: l.modeVpn,
               onTap: () {
                 unawaited(HapticFeedback.selectionClick());
-                runShowingErrors(
-                  context,
-                  () => core.activateProfile('', engineMode: 'mozilla'),
-                );
-              },
-            ),
-            const SizedBox(width: 2),
-            pill(
-              id: 'profiles',
-              icon: Icons.hub_rounded,
-              label: ms.engineProfilesShort,
-              selected: mode == 'profiles',
-              onTap: () async {
-                unawaited(HapticFeedback.selectionClick());
-                if (status.activeProfile != null) {
-                  await runShowingErrors(
+                if (dnsMode) settings.update(homeConnectionMode: 'vpn');
+                if (status.engineMode == 'tg_proxy') {
+                  final targetEngine = status.activeProfile != null
+                      ? 'profiles'
+                      : status.totalAccounts > 0
+                      ? 'mozilla'
+                      : 'profiles';
+                  runShowingErrors(
                     context,
                     () => core.activateProfile(
-                      status.activeProfile!.id,
-                      engineMode: 'profiles',
+                      status.activeProfile?.id ?? '',
+                      engineMode: targetEngine,
                     ),
-                  );
-                } else {
-                  await showProfileImportDialog(
-                    context,
-                    core,
-                    activateOnImport: true,
                   );
                 }
               },
             ),
             const SizedBox(width: 2),
-            pill(
+            option(
               id: 'tg_proxy',
               icon: Icons.send_rounded,
               label: ms.engineTgProxyShort,
-              selected: mode == 'tg_proxy',
               onTap: () {
                 unawaited(HapticFeedback.selectionClick());
+                if (dnsMode) settings.update(homeConnectionMode: 'vpn');
                 runShowingErrors(
                   context,
                   () => core.activateProfile('', engineMode: 'tg_proxy'),
                 );
               },
             ),
+            const SizedBox(width: 2),
+            option(
+              id: 'dns',
+              icon: Icons.dns_rounded,
+              label: ms.modeDns,
+              onTap: onChooseDns,
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Unified Home Server Hero Card + Quick Actions across Mozilla, WARP, and V2Ray/OVPN/WG.
+class _UnifiedVpnServerSection extends StatelessWidget {
+  const _UnifiedVpnServerSection({
+    required this.palette,
+    required this.accent,
+    required this.core,
+    required this.status,
+    required this.settings,
+    required this.place,
+    required this.connected,
+    required this.placeCard,
+    required this.dataCard,
+    this.compact = false,
+    this.onOpenServers,
+    this.onOpenAccounts,
+  });
+
+  final _HomePalette palette;
+  final Color accent;
+  final CoreController core;
+  final CoreStatus status;
+  final AppSettings settings;
+  final HomePlace place;
+  final bool connected;
+  final Widget placeCard;
+  final Widget dataCard;
+  final bool compact;
+  final VoidCallback? onOpenServers;
+  final VoidCallback? onOpenAccounts;
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = MobileStrings.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final prof = status.activeProfile;
+    final isProfileEngine = status.engineMode == 'profiles';
+
+    if (isProfileEngine) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _HomeCard(
+            palette: palette,
+            compact: compact,
+            onTap: onOpenServers ??
+                () => showProfileImportDialog(
+                  context,
+                  core,
+                  activateOnImport: true,
+                ),
+            child: Row(
+              children: [
+                if (prof != null)
+                  ProfileFlagBadge(
+                    countryCode: prof.countryCode,
+                    name: prof.name,
+                    protocol: prof.protocol,
+                    width: compact ? 36 : 44,
+                  )
+                else
+                  Container(
+                    width: compact ? 36 : 44,
+                    height: compact ? 28 : 33,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(Icons.hub_rounded, color: accent, size: 20),
+                  ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: accent.withValues(alpha: 0.16),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Text(
+                              prof != null
+                                  ? prof.protocol.toUpperCase()
+                                  : 'V2Ray / WARP',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: accent,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                            ),
+                          ),
+                          if (prof != null && prof.latencyMs > 0)
+                            Text(
+                              '${prof.latencyMs}ms',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: StatusColors.good,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        prof?.name ??
+                            (isFa
+                                ? 'انتخاب سرور (WARP / V2Ray / موزیلا)'
+                                : 'Select Server (WARP / V2Ray / Mozilla)'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: palette.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        prof != null
+                            ? '${ltr('${prof.server}:${prof.port}')} · ${ms.unifiedChangeServer}'
+                            : ms.unifiedChangeServer,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: palette.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_right_rounded, color: accent),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.registerWarp(activate: true),
+                ),
+                icon: const Icon(Icons.cloud_done_rounded, size: 17),
+                label: Text(isFa ? 'ساخت WARP رایگان' : 'Free WARP'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => showProfileImportDialog(
+                  context,
+                  core,
+                  activateOnImport: true,
+                ),
+                icon: const Icon(Icons.add_link_rounded, size: 17),
+                label: Text(isFa ? 'افزودن کانفیگ / ساب' : 'Import / Sub'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.pingProfiles(autoSelect: true),
+                ),
+                icon: const Icon(Icons.bolt_rounded, size: 17),
+                label: Text(isFa ? 'سریع‌ترین پینگ' : 'Fastest Ping'),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    // Mozilla VPN active inside unified VPN mode: keep rich cards + quick server chips
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (status.totalAccounts > 0 && !compact) ...[
+          _QuickLocationChips(
+            core: core,
+            settings: settings,
+            selection: status.selection,
+            palette: palette,
+            accent: accent,
+            onOpenServers: onOpenServers,
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (compact)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: placeCard),
+                const SizedBox(width: 12),
+                Expanded(child: dataCard),
+              ],
+            ),
+          )
+        else if (MediaQuery.sizeOf(context).width >= 660)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: placeCard),
+                const SizedBox(width: 12),
+                Expanded(child: dataCard),
+              ],
+            ),
+          )
+        else ...[
+          placeCard,
+          const SizedBox(height: 10),
+          dataCard,
+        ],
+        if (status.totalAccounts == 0) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => runShowingErrors(
+                  context,
+                  () => core.registerWarp(activate: true),
+                ),
+                icon: const Icon(Icons.cloud_done_rounded, size: 17),
+                label: Text(isFa ? 'ساخت WARP رایگان' : 'Free WARP'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => showProfileImportDialog(
+                  context,
+                  core,
+                  activateOnImport: true,
+                ),
+                icon: const Icon(Icons.add_link_rounded, size: 17),
+                label: Text(isFa ? 'افزودن V2Ray / اشتراک' : 'Import / Sub'),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -3972,108 +4351,6 @@ class _TgProxyHomeCard extends StatelessWidget {
                 ),
                 icon: const Icon(Icons.auto_mode_rounded, size: 16),
                 label: Text(isFa ? 'اتوپایلت' : 'Auto-Pilot'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfilesHomeCard extends StatelessWidget {
-  const _ProfilesHomeCard({
-    required this.palette,
-    required this.accent,
-    required this.core,
-    required this.status,
-    this.compact = false,
-  });
-
-  final _HomePalette palette;
-  final Color accent;
-  final CoreController core;
-  final CoreStatus status;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final ms = MobileStrings.of(context);
-    final isFa = Localizations.localeOf(context).languageCode == 'fa';
-    final prof = status.activeProfile;
-
-    return _HomeCard(
-      palette: palette,
-      compact: compact,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.hub_rounded, color: accent, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      prof?.name ?? (isFa ? 'بدون سرور فعال' : 'No active server'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: palette.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      prof != null
-                          ? '${prof.protocol.toUpperCase()} · ${ltr('${prof.server}:${prof.port}')}'
-                              '${prof.latencyMs > 0 ? " · ${prof.latencyMs}ms" : ""}'
-                          : (isFa
-                                ? 'لینک VLESS / VMess / Trojan / WG / OpenVPN / WARP اضافه کنید'
-                                : 'Import VLESS, Trojan, Hysteria2, WG, OpenVPN or WARP'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                onPressed: () => showProfileImportDialog(
-                  context,
-                  core,
-                  activateOnImport: true,
-                ),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(ms.importConfigTap),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.registerWarp(activate: true),
-                ),
-                icon: const Icon(Icons.cloud_done_rounded, size: 16),
-                label: Text(ms.registerWarpTap),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.pingProfiles(autoSelect: true),
-                ),
-                icon: const Icon(Icons.bolt_rounded, size: 16),
-                label: Text(ms.pingAllTap),
               ),
             ],
           ),

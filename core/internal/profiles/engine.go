@@ -617,14 +617,21 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 	}, nil
 }
 
-// PingProfile tests RTT through an ephemeral sing-box Engine against probeURL
-// (defaulting to TCP handshake latency to Server:Port when probeURL is empty, or
-// full end-to-end HTTP GET RTT through the proxy when probeURL is supplied).
+// PingProfile measures connection latency (ms) for a profile. For TCP-based
+// protocols without probeURL, a TCP handshake measures reachability. For UDP/tunnel
+// protocols (WARP, WireGuard, Hysteria2, TUIC, UDP OpenVPN) or when probeURL is
+// provided, a real sing-box tunnel probe verifies handshake + data flow.
 func PingProfile(ctx context.Context, p Profile, probeURL string) int {
-	pingCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	if probeURL == "" {
+	isUDPOnly := p.Protocol == ProtoWARP ||
+		p.Protocol == ProtoWireGuard ||
+		p.Protocol == ProtoHysteria2 ||
+		p.Protocol == ProtoTUIC ||
+		(p.Protocol == ProtoOpenVPN && (p.OpenVPN == nil || !strings.Contains(strings.ToLower(p.OpenVPN.Network), "tcp")))
+
+	if probeURL == "" && !isUDPOnly {
 		// Real TCP handshake to the proxy server endpoint validates reachability quickly.
 		addr := net.JoinHostPort(p.Server, strconv.Itoa(p.Port))
 		start := time.Now()
@@ -646,6 +653,22 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 		return -1
 	}
 	defer eng.Close()
+
+	if probeURL == "" {
+		// Lightweight TLS port reachability through the active UDP/WireGuard tunnel
+		// proves real tunnel handshake + routing without HTTP-only censorship sensitivity.
+		start := time.Now()
+		conn, err := eng.OpenTunnel("1.1.1.1:443")
+		if err != nil {
+			return -1
+		}
+		_ = conn.Close()
+		rtt := int(time.Since(start).Milliseconds())
+		if rtt <= 0 {
+			rtt = 1
+		}
+		return rtt
+	}
 
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -673,12 +696,14 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 	return rtt
 }
 
-// BatchPing measures latency concurrently across all provided profiles and updates them in place.
+// BatchPing measures latency concurrently across all provided profiles, probes
+// fallback WARP ports (2408/500/4500/1701) when the primary port is blocked, enriches
+// missing GeoIP country flags, and returns the updated slice.
 func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency int) []Profile {
 	if concurrency <= 0 {
 		concurrency = 6
 	}
-	out := append([]Profile(nil), list...)
+	out := EnrichProfilesGeoIP(ctx, list, nil)
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	now := time.Now().Unix()
@@ -694,6 +719,20 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 			}
 			defer func() { <-sem }()
 			rtt := PingProfile(ctx, out[idx], probeURL)
+			if rtt <= 0 && out[idx].Protocol == ProtoWARP {
+				for _, altPort := range warpFallbackPorts {
+					if altPort == out[idx].Port {
+						continue
+					}
+					candidate := out[idx]
+					candidate.Port = altPort
+					if altRTT := PingProfile(ctx, candidate, probeURL); altRTT > 0 {
+						out[idx].Port = altPort
+						rtt = altRTT
+						break
+					}
+				}
+			}
 			out[idx].LatencyMs = rtt
 			out[idx].LastTestedAt = now
 		}(i)

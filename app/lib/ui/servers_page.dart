@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../core/core_api.dart';
@@ -9,14 +10,18 @@ import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/location_ping_cache.dart';
 import '../mobile/mobile_strings.dart';
-import 'format.dart';
 import 'browser_signin.dart';
+import 'format.dart';
+import 'multi_engine_sections.dart';
 import 'widgets.dart';
 
-/// The server list, one choice in one list: Recommended and Fastest, which
-/// the app picks, then the locations with their real delay. A tap on a row
-/// chooses it (`proxy.country`: empty for Mozilla's recommended location,
-/// `fastest` for the lowest real delay, otherwise a country).
+enum _ServerSectionTab { all, mozilla, warp, v2ray }
+
+/// Unified Multi-Section Server Selector:
+/// - All: combines Mozilla + Cloudflare WARP + V2Ray/OpenVPN/WireGuard/SSH with unified ping comparison
+/// - Mozilla: native Mozilla exit locations + Favorites + Recommended/Fastest
+/// - WARP: 1-tap Free Cloudflare WARP / WARP+ account generator & endpoint probe
+/// - V2Ray & VPNs: Subscriptions manager (filter, refresh, delete) & multi-protocol nodes with flags
 class ServersPage extends StatefulWidget {
   const ServersPage({super.key, required this.core, required this.settings});
 
@@ -27,27 +32,28 @@ class ServersPage extends StatefulWidget {
   State<ServersPage> createState() => _ServersPageState();
 }
 
-/// How old measured delays are before the page measures them again when
-/// it opens.
 const _pingStale = Duration(minutes: 10);
 
 class _ServersPageState extends State<ServersPage> {
+  _ServerSectionTab _tab = _ServerSectionTab.all;
   List<Location>? _locations;
+  ProfileList? _profileList;
   DateTime? _pingedAt;
   String _country = '';
+  String _subFilter = ''; // '' = all, 'manual' = unsubscribed, else subscription ID
   bool _testing = false;
   bool _findingFastest = false;
+  bool _busyAction = false;
   String _query = '';
   final _search = TextEditingController();
+  final _warpLicCtrl = TextEditingController();
 
-  /// The choice being saved ('' recommended, 'fastest', or a code).
+  /// Chosen server transition ID while switching.
   String? _busy;
   String? _summary;
 
   CoreController get _core => widget.core;
 
-  /// No account yet: the delays cannot be measured (Mozilla's servers
-  /// answer only an account's pass), so the page says to add one instead.
   bool get _noAccounts => _core.status?.totalAccounts == 0;
 
   @override
@@ -59,6 +65,7 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void dispose() {
     _search.dispose();
+    _warpLicCtrl.dispose();
     super.dispose();
   }
 
@@ -67,16 +74,21 @@ class _ServersPageState extends State<ServersPage> {
       final list = await _core.call((api) => api.locations());
       LocationPingCache.recordAll(list.locations);
       final config = await _core.settings();
+      ProfileList? profs;
+      try {
+        profs = await _core.listProfiles();
+      } on Exception {
+        profs = null;
+      }
       if (!mounted) return;
       setState(() {
         _locations = list.locations;
         _pingedAt = list.pingedAt;
+        if (profs != null) _profileList = profs;
         if (config['proxy'] case {'country': final String country}) {
           _country = country;
         }
       });
-      // Delays measured a while ago, or never: measured again at once (the
-      // core does it also while the proxy is off).
       final at = _pingedAt;
       if (!_noAccounts &&
           (at == null || DateTime.now().difference(at) > _pingStale)) {
@@ -85,24 +97,50 @@ class _ServersPageState extends State<ServersPage> {
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
     } on CoreUnavailable {
-      // The shell shows it.
+      // Shell handles offline banner.
     }
   }
 
-  Future<void> _choose(String country) async {
-    if (_busy != null || _country.toLowerCase() == country.toLowerCase()) {
+  Future<void> _refreshProfilesOnly() async {
+    try {
+      final profs = await _core.listProfiles();
+      if (mounted) setState(() => _profileList = profs);
+    } on Exception {
+      // Ignore transient offline state.
+    }
+  }
+
+  Future<void> _chooseMozilla(String country) async {
+    if (_busy != null) return;
+    final activeEngine = _profileList?.engineMode ?? _core.status?.engineMode ?? 'mozilla';
+    if (activeEngine == 'mozilla' && _country.toLowerCase() == country.toLowerCase()) {
       return;
     }
-    setState(() => _busy = country);
-    final ok = await runShowingErrors(
-      context,
-      () => _core.setLocation(country),
-    );
+    setState(() => _busy = 'moz:$country');
+    final ok = await runShowingErrors(context, () async {
+      if (activeEngine != 'mozilla') {
+        await _core.activateProfile('', engineMode: 'mozilla');
+      }
+      await _core.setLocation(country);
+    });
+    if (!mounted) return;
+    await _refreshProfilesOnly();
     if (!mounted) return;
     setState(() {
       _busy = null;
       if (ok) _country = country;
     });
+  }
+
+  Future<void> _activateProfile(VpnProfile p) async {
+    if (_busy != null) return;
+    setState(() => _busy = 'prof:${p.id}');
+    await runShowingErrors(
+      context,
+      () => _core.activateProfile(p.id, engineMode: 'profiles'),
+    );
+    await _refreshProfilesOnly();
+    if (mounted) setState(() => _busy = null);
   }
 
   Future<void> _test() async {
@@ -115,21 +153,26 @@ class _ServersPageState extends State<ServersPage> {
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
-      LocationPingCache.recordAll(result.locations);
-      final tested = {for (final loc in result.locations) loc.code: loc};
-      if (!mounted) return;
-      setState(() {
-        _locations = [
-          for (final loc in _locations ?? const <Location>[])
-            tested[loc.code] ?? loc,
-        ];
-        _pingedAt = result.pingedAt ?? DateTime.now();
-        final answered = result.locations.where((loc) => loc.answered).length;
-        _summary = l.delaySummary(answered, result.locations.length);
-      });
+      if (!_noAccounts && codes.isNotEmpty) {
+        final result = await _core.call((api) => api.pingLocations(codes));
+        LocationPingCache.recordAll(result.locations);
+        final tested = {for (final loc in result.locations) loc.code: loc};
+        if (!mounted) return;
+        setState(() {
+          _locations = [
+            for (final loc in _locations ?? const <Location>[])
+              tested[loc.code] ?? loc,
+          ];
+          _pingedAt = result.pingedAt ?? DateTime.now();
+          final answered = result.locations.where((loc) => loc.answered).length;
+          _summary = l.delaySummary(answered, result.locations.length);
+        });
+      }
+      if ((_profileList?.profiles ?? const []).isNotEmpty) {
+        await _core.pingProfiles(autoSelect: false);
+        await _refreshProfilesOnly();
+      }
     } on CoreApiException {
-      // The core's own words are for the log; the user gets what to do.
       if (mounted) showError(context, l.delayTestFailed);
     } on CoreUnavailable catch (e) {
       if (mounted) showError(context, describeProblem(l, e));
@@ -139,52 +182,87 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _connectBestFastest() async {
-    if (_testing || _findingFastest || _busy != null || _locations == null) {
-      return;
-    }
+    if (_testing || _findingFastest || _busy != null) return;
     final ms = MobileStrings.of(context);
     final l = AppLocalizations.of(context);
-    final codes = [
-      for (final loc in _locations!)
-        if (!isRecommendedPlace(loc.code)) loc.code,
-    ];
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
     setState(() {
       _findingFastest = true;
       _testing = true;
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
-      LocationPingCache.recordAll(result.locations);
-      final tested = {for (final loc in result.locations) loc.code: loc};
-      final updated = [
-        for (final loc in _locations ?? const <Location>[])
-          tested[loc.code] ?? loc,
-      ];
-      final answered = [
-        for (final loc in result.locations)
-          if (!isRecommendedPlace(loc.code) && loc.answered) loc,
-      ]..sort((a, b) => a.pingMs.compareTo(b.pingMs));
+      Location? bestMoz;
+      if (!_noAccounts && _locations != null && _locations!.isNotEmpty) {
+        final codes = [
+          for (final loc in _locations!)
+            if (!isRecommendedPlace(loc.code)) loc.code,
+        ];
+        final result = await _core.call((api) => api.pingLocations(codes));
+        LocationPingCache.recordAll(result.locations);
+        final tested = {for (final loc in result.locations) loc.code: loc};
+        final updated = [
+          for (final loc in _locations ?? const <Location>[])
+            tested[loc.code] ?? loc,
+        ];
+        final answered = [
+          for (final loc in result.locations)
+            if (!isRecommendedPlace(loc.code) && loc.answered) loc,
+        ]..sort((a, b) => a.pingMs.compareTo(b.pingMs));
+        if (answered.isNotEmpty) bestMoz = answered.first;
+        if (mounted) {
+          setState(() {
+            _locations = updated;
+            _pingedAt = result.pingedAt ?? DateTime.now();
+            _summary = l.delaySummary(answered.length, result.locations.length);
+          });
+        }
+      }
+
+      VpnProfile? bestProf;
+      if ((_profileList?.profiles ?? const []).isNotEmpty) {
+        await _core.pingProfiles(autoSelect: false);
+        final profs = await _core.listProfiles();
+        if (mounted) setState(() => _profileList = profs);
+        final alive = profs.profiles.where((p) => p.latencyMs > 0).toList()
+          ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+        if (alive.isNotEmpty) bestProf = alive.first;
+      }
+
       if (!mounted) return;
-      setState(() {
-        _locations = updated;
-        _pingedAt = result.pingedAt ?? DateTime.now();
-        _summary = l.delaySummary(answered.length, result.locations.length);
-      });
-      if (answered.isNotEmpty) {
-        final best = answered.first;
-        await _choose(best.code);
+      // Compare best latency across ALL engines when on All tab, or prefer matching tab
+      final pickProf = bestProf != null &&
+          (_tab == _ServerSectionTab.warp ||
+              _tab == _ServerSectionTab.v2ray ||
+              bestMoz == null ||
+              bestProf.latencyMs <= bestMoz.pingMs);
+
+      if (pickProf) {
+        await _activateProfile(bestProf);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isFa
+                    ? 'متصل به سریع‌ترین سرور: ${bestProf.name} (${bestProf.latencyMs}ms)'
+                    : 'Connected to fastest: ${bestProf.name} (${bestProf.latencyMs}ms)',
+              ),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } else if (bestMoz != null) {
+        await _chooseMozilla(bestMoz.code);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 ms.connectedToFastest(
-                  locationName(l, best.code, best.name),
-                  best.pingMs,
+                  locationName(l, bestMoz.code, bestMoz.name),
+                  bestMoz.pingMs,
                 ),
               ),
               behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 3),
             ),
           );
         }
@@ -203,9 +281,7 @@ class _ServersPageState extends State<ServersPage> {
     }
   }
 
-  /// Every country, without Mozilla's recommended location (the choice
-  /// above), fastest first, then by name in the app's language.
-  List<Location> _countries(AppLocalizations l) {
+  List<Location> _filteredMozilla(AppLocalizations l) {
     final q = _query.trim().toLowerCase();
     final list = [
       for (final loc in _locations ?? const <Location>[])
@@ -229,16 +305,50 @@ class _ServersPageState extends State<ServersPage> {
     return list;
   }
 
+  List<VpnProfile> _filteredProfiles({bool? warpOnly}) {
+    final q = _query.trim().toLowerCase();
+    final all = _profileList?.profiles ?? const <VpnProfile>[];
+    final out = <VpnProfile>[];
+    for (final p in all) {
+      final isWarp = p.protocol.toLowerCase() == 'warp';
+      if (warpOnly == true && !isWarp) continue;
+      if (warpOnly == false && isWarp) continue;
+      if (_tab == _ServerSectionTab.v2ray) {
+        if (_subFilter == 'manual' && p.source.isNotEmpty) continue;
+        if (_subFilter.isNotEmpty && _subFilter != 'manual' && p.source != _subFilter) {
+          continue;
+        }
+      }
+      if (q.isNotEmpty) {
+        final hay = '${p.name} ${p.protocol} ${p.server} ${p.countryCode} ${p.countryName}'.toLowerCase();
+        if (!hay.contains(q)) continue;
+      }
+      out.add(p);
+    }
+    out.sort((a, b) {
+      final la = a.latencyMs > 0 ? a.latencyMs : 1 << 30;
+      final lb = b.latencyMs > 0 ? b.latencyMs : 1 << 30;
+      if (la != lb) return la.compareTo(lb);
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final ms = MobileStrings.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    final chosen = _country.toLowerCase();
-    final countries = _countries(l);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+
+    final activeEngine = _profileList?.engineMode ?? _core.status?.engineMode ?? 'mozilla';
+    final activeProfId = _profileList?.activeProfileId ?? _core.status?.activeProfile?.id ?? '';
+    final chosenMoz = _country.toLowerCase();
+    final isMozActive = activeEngine == 'mozilla';
+
+    final countries = _filteredMozilla(l);
     final favorites = [
       for (final loc in countries)
         if (widget.settings.isFavoriteCountry(loc.code)) loc,
@@ -249,163 +359,722 @@ class _ServersPageState extends State<ServersPage> {
     final delayLine =
         _summary ??
         (_pingedAt == null ? null : l.testedAgo(formatAgo(l, _pingedAt!)));
-    final noAccounts = _noAccounts;
+
+    final allCustomProfiles = _filteredProfiles();
+    final warpProfiles = _filteredProfiles(warpOnly: true);
+    final v2rayProfiles = _filteredProfiles(warpOnly: false);
+    final subs = _profileList?.subscriptions ?? const <ProfileSubscription>[];
+
+    Widget buildProfileRow(VpnProfile p) {
+      final selected = activeEngine == 'profiles' && activeProfId == p.id;
+      final subName = p.source.isEmpty
+          ? null
+          : subs.where((s) => s.id == p.source).firstOrNull?.name;
+      return _ChoiceRow(
+        leading: ProfileFlagBadge(
+          countryCode: p.countryCode,
+          name: p.name,
+          protocol: p.protocol,
+          width: 36,
+        ),
+        title: p.name,
+        subtitle:
+            '${p.protocol.toUpperCase()} · ${ltr('${p.server}:${p.port}')}'
+            '${p.reality ? " · Reality" : p.tls ? " · TLS" : ""}'
+            '${subName != null ? " · $subName" : ""}',
+        delay: p.latencyMs > 0
+            ? _CustomDelayPill(ms: p.latencyMs)
+            : (p.latencyMs < 0 ? const _CustomDelayPill(ms: -1) : null),
+        selected: selected,
+        busy: _busy == 'prof:${p.id}',
+        trailingActions: [
+          if (p.rawUri.isNotEmpty)
+            IconButton(
+              tooltip: isFa ? 'کپی لینک' : 'Copy URI',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: p.rawUri));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l.saved)),
+                );
+              },
+            ),
+          IconButton(
+            tooltip: isFa ? 'حذف' : 'Delete',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            onPressed: () async {
+              await runShowingErrors(context, () => _core.deleteProfile(p.id));
+              await _refreshProfilesOnly();
+            },
+          ),
+        ],
+        onTap: () => _activateProfile(p),
+      );
+    }
+
+    Widget buildMozillaRow(Location loc, {bool isFav = false}) => _ChoiceRow(
+      leading: CountryFlag(code: loc.code, width: 36),
+      title: locationName(l, loc.code, loc.name),
+      subtitle: [
+        if (_subtitle(loc) != null) _subtitle(loc)!,
+        'Mozilla VPN',
+      ].join(' · '),
+      delay: _Delay(location: loc, testing: _testing),
+      favorite: isFav || widget.settings.isFavoriteCountry(loc.code),
+      onToggleFavorite: () => widget.settings.toggleFavoriteCountry(loc.code),
+      selected: isMozActive && chosenMoz == loc.code.toLowerCase(),
+      busy: _busy == 'moz:${loc.code}',
+      onTap: () => _chooseMozilla(loc.code),
+    );
+
     return ListenableBuilder(
       listenable: widget.settings,
       builder: (context, _) => ListView(
         padding: pagePadding(context),
         children: [
           PageTitle(l.navServers),
-          if (noAccounts) ...[
-            NoAccountsPanel(
-              onAdd: () => startAddAccount(context, _core, widget.settings),
-            ),
-            const SizedBox(height: 12),
-          ],
-          _SectionHeader(title: l.autoSection),
-          _ChoiceCard(
+          const SizedBox(height: 8),
+          // 4-Section Category Tabs: All | Mozilla | WARP | V2Ray & VPNs
+          Wrap(
+            key: const Key('servers_category_tabs'),
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              _ChoiceRow(
-                leading: const CountryFlag(code: 'REC', width: 36),
-                title: l.modeRecommended,
-                subtitle: l.modeRecommendedHint,
-                delay: recommended == null
-                    ? null
-                    : _Delay(location: recommended, testing: _testing),
-                selected: chosen == '',
-                busy: _busy == '',
-                onTap: () => _choose(''),
+              _ServerTabPill(
+                id: 'all',
+                icon: Icons.public_rounded,
+                label: ms.serversTabAll,
+                count: (_locations?.length ?? 0) + (_profileList?.profiles.length ?? 0),
+                selected: _tab == _ServerSectionTab.all,
+                onTap: () => setState(() => _tab = _ServerSectionTab.all),
               ),
-              _ChoiceRow(
-                leading: const _IconTile(icon: Icons.bolt_rounded),
-                title: l.modeFastest,
-                subtitle: l.modeFastestHint,
-                selected: chosen == 'fastest',
-                busy: _busy == 'fastest',
-                onTap: () => _choose('fastest'),
+              _ServerTabPill(
+                id: 'mozilla',
+                icon: Icons.shield_rounded,
+                label: ms.serversTabMozilla,
+                count: _locations?.length ?? 0,
+                selected: _tab == _ServerSectionTab.mozilla,
+                onTap: () => setState(() => _tab = _ServerSectionTab.mozilla),
+              ),
+              _ServerTabPill(
+                id: 'warp',
+                icon: Icons.cloud_done_rounded,
+                label: ms.serversTabWarp,
+                count: (_profileList?.profiles ?? const [])
+                    .where((p) => p.protocol.toLowerCase() == 'warp')
+                    .length,
+                selected: _tab == _ServerSectionTab.warp,
+                onTap: () => setState(() => _tab = _ServerSectionTab.warp),
+              ),
+              _ServerTabPill(
+                id: 'v2ray',
+                icon: Icons.hub_rounded,
+                label: ms.serversTabV2Ray,
+                count: (_profileList?.profiles ?? const [])
+                    .where((p) => p.protocol.toLowerCase() != 'warp')
+                    .length,
+                selected: _tab == _ServerSectionTab.v2ray,
+                onTap: () => setState(() => _tab = _ServerSectionTab.v2ray),
               ),
             ],
           ),
-          if (!noAccounts && _locations != null) ...[
-            const SizedBox(height: 12),
-            FilledButton.tonalIcon(
-              onPressed: _testing || _findingFastest ? null : _connectBestFastest,
-              icon: _findingFastest
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.flash_on_rounded, size: 18),
-              label: Text(
-                _findingFastest
-                    ? ms.connectingFastest
-                    : ms.connectFastestOneTap,
-              ),
-            ),
-          ],
-          if (favorites.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            _SectionHeader(title: ms.favoriteLocations),
-            _ChoiceCard(
-              children: [
-                for (final loc in favorites)
-                  _ChoiceRow(
-                    leading: CountryFlag(code: loc.code, width: 36),
-                    title: locationName(l, loc.code, loc.name),
-                    subtitle: _subtitle(loc),
-                    delay: _Delay(location: loc, testing: _testing),
-                    favorite: true,
-                    onToggleFavorite: () =>
-                        widget.settings.toggleFavoriteCountry(loc.code),
-                    selected: chosen == loc.code.toLowerCase(),
-                    busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
-                    onTap: () => _choose(loc.code),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 20),
-          _SectionHeader(
-            title: l.locationsSection,
-            action: TextButton.icon(
-              onPressed: !_testing && _locations != null && !noAccounts
-                  ? _test
-                  : null,
-              icon: _testing
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.speed_rounded, size: 18),
-              label: Text(_testing ? l.testingDelay : l.testDelay),
-            ),
-          ),
-          if (_locations != null && _locations!.length > 6) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: TextField(
-                controller: _search,
-                onChanged: (v) => setState(() => _query = v),
-                decoration: InputDecoration(
-                  hintText: l.search,
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _search.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
+          const SizedBox(height: 12),
+
+          // Search Box across tabs
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: TextField(
+              controller: _search,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: l.search,
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _search.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
               ),
             ),
-          ],
-          if (delayLine != null)
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
-              child: Text(delayLine, style: muted),
-            ),
-          if (_locations == null)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (countries.isEmpty)
-            Panel(child: Text(l.noServers, style: muted))
-          else
+          ),
+
+          // ================= TAB: ALL =================
+          if (_tab == _ServerSectionTab.all) ...[
+            if (_noAccounts) ...[
+              NoAccountsPanel(
+                onAdd: () => startAddAccount(context, _core, widget.settings),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if ((!_noAccounts && _locations != null) ||
+                (_profileList?.profiles ?? const []).isNotEmpty) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _testing || _findingFastest ? null : _connectBestFastest,
+                    icon: _findingFastest
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.flash_on_rounded, size: 18),
+                    label: Text(
+                      _findingFastest
+                          ? ms.connectingFastest
+                          : ms.connectFastestOneTap,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _testing ? null : _test,
+                    icon: const Icon(Icons.speed_rounded, size: 18),
+                    label: Text(_testing ? l.testingDelay : l.testDelay),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await showProfileImportDialog(
+                        context,
+                        _core,
+                        activateOnImport: true,
+                      );
+                      await _refreshProfilesOnly();
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(isFa ? 'افزودن کانفیگ' : 'Import'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (allCustomProfiles.isNotEmpty) ...[
+              _SectionHeader(
+                title: isFa ? 'سرورهای WARP و V2Ray / VPN' : 'WARP & V2Ray / Custom VPNs',
+              ),
+              _ChoiceCard(
+                children: [for (final p in allCustomProfiles) buildProfileRow(p)],
+              ),
+              const SizedBox(height: 14),
+            ],
+            _SectionHeader(title: l.autoSection),
             _ChoiceCard(
               children: [
-                for (final loc in countries)
-                  _ChoiceRow(
-                    leading: CountryFlag(code: loc.code, width: 36),
-                    title: locationName(l, loc.code, loc.name),
-                    subtitle: _subtitle(loc),
-                    delay: _Delay(location: loc, testing: _testing),
-                    favorite: widget.settings.isFavoriteCountry(loc.code),
-                    onToggleFavorite: () =>
-                        widget.settings.toggleFavoriteCountry(loc.code),
-                    selected: chosen == loc.code.toLowerCase(),
-                    busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
-                    onTap: () => _choose(loc.code),
-                  ),
+                _ChoiceRow(
+                  leading: const CountryFlag(code: 'REC', width: 36),
+                  title: l.modeRecommended,
+                  subtitle: l.modeRecommendedHint,
+                  delay: recommended == null
+                      ? null
+                      : _Delay(location: recommended, testing: _testing),
+                  selected: isMozActive && chosenMoz == '',
+                  busy: _busy == 'moz:',
+                  onTap: () => _chooseMozilla(''),
+                ),
+                _ChoiceRow(
+                  leading: const _IconTile(icon: Icons.bolt_rounded),
+                  title: l.modeFastest,
+                  subtitle: l.modeFastestHint,
+                  selected: isMozActive && chosenMoz == 'fastest',
+                  busy: _busy == 'moz:fastest',
+                  onTap: () => _chooseMozilla('fastest'),
+                ),
               ],
             ),
+            if (favorites.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _SectionHeader(title: ms.favoriteLocations),
+              _ChoiceCard(
+                children: [
+                  for (final loc in favorites) buildMozillaRow(loc, isFav: true),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            _SectionHeader(
+              title: '${l.locationsSection} (${ms.serversTabMozilla})',
+              action: TextButton.icon(
+                onPressed: !_testing && _locations != null && !_noAccounts
+                    ? _test
+                    : null,
+                icon: _testing
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.speed_rounded, size: 18),
+                label: Text(_testing ? l.testingDelay : l.testDelay),
+              ),
+            ),
+            if (delayLine != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
+                child: Text(delayLine, style: muted),
+              ),
+            if (_locations == null)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (countries.isEmpty)
+              Panel(child: Text(l.noServers, style: muted))
+            else
+              _ChoiceCard(
+                children: [for (final loc in countries) buildMozillaRow(loc)],
+              ),
+          ],
+
+          // ================= TAB: MOZILLA =================
+          if (_tab == _ServerSectionTab.mozilla) ...[
+            if (_noAccounts) ...[
+              NoAccountsPanel(
+                onAdd: () => startAddAccount(context, _core, widget.settings),
+              ),
+              const SizedBox(height: 12),
+            ],
+            _SectionHeader(title: l.autoSection),
+            _ChoiceCard(
+              children: [
+                _ChoiceRow(
+                  leading: const CountryFlag(code: 'REC', width: 36),
+                  title: l.modeRecommended,
+                  subtitle: l.modeRecommendedHint,
+                  delay: recommended == null
+                      ? null
+                      : _Delay(location: recommended, testing: _testing),
+                  selected: isMozActive && chosenMoz == '',
+                  busy: _busy == 'moz:',
+                  onTap: () => _chooseMozilla(''),
+                ),
+                _ChoiceRow(
+                  leading: const _IconTile(icon: Icons.bolt_rounded),
+                  title: l.modeFastest,
+                  subtitle: l.modeFastestHint,
+                  selected: isMozActive && chosenMoz == 'fastest',
+                  busy: _busy == 'moz:fastest',
+                  onTap: () => _chooseMozilla('fastest'),
+                ),
+              ],
+            ),
+            if (!_noAccounts && _locations != null) ...[
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: _testing || _findingFastest ? null : _connectBestFastest,
+                icon: _findingFastest
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.flash_on_rounded, size: 18),
+                label: Text(
+                  _findingFastest
+                      ? ms.connectingFastest
+                      : ms.connectFastestOneTap,
+                ),
+              ),
+            ],
+            if (favorites.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _SectionHeader(title: ms.favoriteLocations),
+              _ChoiceCard(
+                children: [
+                  for (final loc in favorites) buildMozillaRow(loc, isFav: true),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            _SectionHeader(
+              title: l.locationsSection,
+              action: TextButton.icon(
+                onPressed: !_testing && _locations != null && !_noAccounts
+                    ? _test
+                    : null,
+                icon: _testing
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.speed_rounded, size: 18),
+                label: Text(_testing ? l.testingDelay : l.testDelay),
+              ),
+            ),
+            if (delayLine != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
+                child: Text(delayLine, style: muted),
+              ),
+            if (_locations == null)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (countries.isEmpty)
+              Panel(child: Text(l.noServers, style: muted))
+            else
+              _ChoiceCard(
+                children: [for (final loc in countries) buildMozillaRow(loc)],
+              ),
+          ],
+
+          // ================= TAB: WARP =================
+          if (_tab == _ServerSectionTab.warp) ...[
+            Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.cloud_done_rounded, color: Color(0xFFF38020)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          isFa
+                              ? 'ساخت و مدیریت اکانت Cloudflare WARP رایگان'
+                              : 'Free Cloudflare WARP / WARP+ Generator',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isFa
+                        ? 'بدون نیاز به اکانت موزیلا با یک کلیک پروفایل WireGuard کلادفلر بسازید و روی پورت‌های مقاوم (2408 / 500 / 4500 / 1701) پینگ بگیرید.'
+                        : 'Create an instant Cloudflare WireGuard profile without needing a Mozilla account, with automatic multi-port probing.',
+                    style: muted,
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _warpLicCtrl,
+                    decoration: InputDecoration(
+                      labelText: isFa ? 'کلید WARP+ (اختیاری)' : 'WARP+ License Key (Optional)',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _busyAction
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                setState(() => _busyAction = true);
+                                try {
+                                  final ok = await runShowingErrors(
+                                    context,
+                                    () => _core.registerWarp(
+                                      licenseKey: _warpLicCtrl.text.trim(),
+                                      activate: true,
+                                    ),
+                                  );
+                                  await _refreshProfilesOnly();
+                                  if (ok && mounted) {
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isFa
+                                              ? 'پروفایل WARP ساخته و فعال شد'
+                                              : 'Cloudflare WARP created & activated',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => _busyAction = false);
+                                }
+                              },
+                        icon: _busyAction
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.add_circle_outline_rounded, size: 18),
+                        label: Text(ms.registerWarpTap),
+                      ),
+                      if (warpProfiles.isNotEmpty)
+                        OutlinedButton.icon(
+                          onPressed: _testing ? null : _test,
+                          icon: const Icon(Icons.speed_rounded, size: 18),
+                          label: Text(isFa ? 'تست پورت‌های WARP' : 'Probe WARP Ports'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (warpProfiles.isEmpty)
+              Panel(
+                child: Text(
+                  isFa
+                      ? 'هنوز اکانت WARP نساخته‌اید. دکمه بالا را بزنید.'
+                      : 'No WARP profiles yet. Tap Create Free Cloudflare WARP above.',
+                  style: muted,
+                ),
+              )
+            else
+              _ChoiceCard(
+                children: [for (final p in warpProfiles) buildProfileRow(p)],
+              ),
+          ],
+
+          // ================= TAB: V2RAY & VPNS + SUBSCRIPTIONS =================
+          if (_tab == _ServerSectionTab.v2ray) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () async {
+                    await showProfileImportDialog(
+                      context,
+                      _core,
+                      activateOnImport: true,
+                    );
+                    await _refreshProfilesOnly();
+                  },
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(ms.importConfigTap),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _testing || v2rayProfiles.isEmpty ? null : _test,
+                  icon: _testing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.speed_rounded, size: 18),
+                  label: Text(isFa ? 'تست پینگ همه' : 'Ping All'),
+                ),
+              ],
+            ),
+            if (subs.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _SectionHeader(title: ms.subscriptionsTitle),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      label: Text(isFa ? 'همه' : 'All'),
+                      selected: _subFilter == '',
+                      onSelected: (_) => setState(() => _subFilter = ''),
+                    ),
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      label: Text(isFa ? 'دستی' : 'Manual'),
+                      selected: _subFilter == 'manual',
+                      onSelected: (_) => setState(() => _subFilter = 'manual'),
+                    ),
+                    for (final sub in subs) ...[
+                      const SizedBox(width: 6),
+                      ChoiceChip(
+                        label: Text('${sub.name} (${sub.profileCount})'),
+                        selected: _subFilter == sub.id,
+                        onSelected: (_) => setState(() => _subFilter = sub.id),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _ChoiceCard(
+                children: [
+                  for (final sub in subs)
+                    ListTile(
+                      leading: Icon(Icons.rss_feed_rounded, color: scheme.primary),
+                      title: Text(sub.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '${sub.profileCount} ${isFa ? "نود" : "nodes"} · ${ltr(sub.url)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: isFa ? 'به‌روزرسانی اشتراک' : 'Refresh Subscription',
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            onPressed: _busyAction
+                                ? null
+                                : () async {
+                                    setState(() => _busyAction = true);
+                                    try {
+                                      await runShowingErrors(
+                                        context,
+                                        () => _core.fetchSubscription(sub.url),
+                                      );
+                                      await _refreshProfilesOnly();
+                                    } finally {
+                                      if (mounted) setState(() => _busyAction = false);
+                                    }
+                                  },
+                          ),
+                          IconButton(
+                            tooltip: isFa ? 'حذف اشتراک' : 'Delete Subscription',
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            onPressed: () async {
+                              await runShowingErrors(
+                                context,
+                                () => _core.deleteSubscription(sub.id),
+                              );
+                              if (_subFilter == sub.id) _subFilter = '';
+                              await _refreshProfilesOnly();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            _SectionHeader(
+              title: isFa
+                  ? 'نودهای VLESS / VMess / Trojan / WG / OpenVPN / SSH'
+                  : 'VLESS / VMess / Trojan / WireGuard / OpenVPN / SSH',
+            ),
+            if (v2rayProfiles.isEmpty)
+              Panel(
+                child: Text(
+                  isFa
+                      ? 'هنوز کانفیگی در این بخش نیست. لینک اشتراک یا کانفیگ‌های خود را با دکمه بالا وارد کنید.'
+                      : 'No nodes yet. Tap Import Config / Link / Sub above.',
+                  style: muted,
+                ),
+              )
+            else
+              _ChoiceCard(
+                children: [for (final p in v2rayProfiles) buildProfileRow(p)],
+              ),
+          ],
         ],
       ),
     );
   }
 
-  /// A location's second line: its city when it says more than the
-  /// country.
   String? _subtitle(Location loc) =>
       loc.city.isNotEmpty && loc.city != loc.name ? loc.city : null;
+}
+
+class _ServerTabPill extends StatelessWidget {
+  const _ServerTabPill({
+    required this.id,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String id;
+  final IconData icon;
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: Key('server_tab_$id'),
+      color: selected ? scheme.primary.withValues(alpha: 0.18) : scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected
+                  ? scheme.primary.withValues(alpha: 0.65)
+                  : scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: selected ? scheme.primary : scheme.onSurfaceVariant),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: (selected ? scheme.primary : scheme.outlineVariant)
+                        .withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomDelayPill extends StatelessWidget {
+  const _CustomDelayPill({required this.ms});
+
+  final int ms;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final (text, color) = ms > 0
+        ? (l.milliseconds(ms), delayColor(ms))
+        : (l.noAnswer, muted);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -437,7 +1106,6 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// Rows of choices in one card, divided by thin lines.
 class _ChoiceCard extends StatelessWidget {
   const _ChoiceCard({required this.children});
 
@@ -458,7 +1126,6 @@ class _ChoiceCard extends StatelessWidget {
   );
 }
 
-/// An icon in the size of a flag, for a choice that is not a country.
 class _IconTile extends StatelessWidget {
   const _IconTile({required this.icon});
 
@@ -479,7 +1146,6 @@ class _IconTile extends StatelessWidget {
   }
 }
 
-/// One choice: what it is, its delay, and a radio mark; a tap chooses it.
 class _ChoiceRow extends StatelessWidget {
   const _ChoiceRow({
     required this.leading,
@@ -491,6 +1157,7 @@ class _ChoiceRow extends StatelessWidget {
     this.delay,
     this.favorite = false,
     this.onToggleFavorite,
+    this.trailingActions = const [],
   });
 
   final Widget leading;
@@ -502,6 +1169,7 @@ class _ChoiceRow extends StatelessWidget {
   final VoidCallback onTap;
   final bool favorite;
   final VoidCallback? onToggleFavorite;
+  final List<Widget> trailingActions;
 
   @override
   Widget build(BuildContext context) {
@@ -518,7 +1186,7 @@ class _ChoiceRow extends StatelessWidget {
           child: Row(
             children: [
               leading,
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -546,9 +1214,10 @@ class _ChoiceRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (delay != null) ...[const SizedBox(width: 10), delay!],
+              if (delay != null) ...[const SizedBox(width: 8), delay!],
+              ...trailingActions,
               if (onToggleFavorite != null) ...[
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
                 IconButton(
                   tooltip: favorite
                       ? MobileStrings.of(context).unpinFavorite
@@ -590,10 +1259,6 @@ class _ChoiceRow extends StatelessWidget {
   }
 }
 
-/// A location's real delay as a small badge in its color. While the delays
-/// are measured, a small spinner instead of the last results, which may be
-/// old (a measurement while offline answers nothing). A location that did
-/// not answer is grey, not red: it says nothing is wrong with the app.
 class _Delay extends StatelessWidget {
   const _Delay({required this.location, required this.testing});
 

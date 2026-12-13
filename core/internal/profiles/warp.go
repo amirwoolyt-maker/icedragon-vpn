@@ -5,20 +5,54 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
-const defaultCloudflareAPIBase = "https://api.cloudflareclient.com"
+const (
+	defaultCloudflareDevicesBase = "https://api.devices.cloudflare.com"
+	defaultCloudflareClientBase  = "https://api.cloudflareclient.com"
+)
 
-type cfRegRequest struct {
+// Official Cloudflare Anycast IPs used as fallback when carrier DNS resolvers
+// poison or drop api.devices.cloudflare.com / api.cloudflareclient.com.
+var cfAnycastRegistrationIPs = []string{
+	"162.159.197.3",
+	"162.159.197.4",
+	"104.16.132.229",
+	"104.16.133.229",
+}
+
+// Default clean Cloudflare WireGuard Anycast endpoints for fallback probing.
+var warpFallbackPorts = []int{2408, 500, 4500, 1701}
+
+type cfRegRequestModern struct {
+	Key          string `json:"key"`
+	InstallID    string `json:"install_id"`
+	FCMToken     string `json:"fcm_token"`
+	TOS          string `json:"tos"`
+	Model        string `json:"model"`
+	SerialNumber string `json:"serial_number"`
+	OSVersion    string `json:"os_version"`
+	KeyType      string `json:"key_type"`
+	TunnelType   string `json:"tunnel_type"`
+	Locale       string `json:"locale"`
+}
+
+type cfRegRequestLegacy struct {
 	Key       string `json:"key"`
 	InstallID string `json:"install_id"`
 	FCMToken  string `json:"fcm_token"`
@@ -41,15 +75,27 @@ type cfRegResponse struct {
 		Peers []struct {
 			PublicKey string `json:"public_key"`
 			Endpoint  struct {
-				V4   string `json:"v4"`
-				Host string `json:"host"`
+				V4    string `json:"v4"`
+				V6    string `json:"v6"`
+				Host  string `json:"host"`
+				Ports []int  `json:"ports"`
 			} `json:"endpoint"`
 		} `json:"peers"`
 	} `json:"config"`
 }
 
+type warpAttemptSpec struct {
+	endpoint   string
+	apiVer     string
+	modern     bool
+	bootstrap  string // optional direct IP override while keeping Host/SNI verification
+	useSplit   bool
+}
+
 // RegisterWARP registers a fresh WireGuard Cloudflare WARP account (with optional
-// WARP+ license key) and returns a ready-to-connect Profile.
+// WARP+ license key) and returns a ready-to-connect Profile. When client/baseURL
+// are omitted, it automatically tries modern Cloudflare device endpoints plus SNI
+// ClientHello splitting and Cloudflare Anycast bootstrap IPs for censored ISPs.
 func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey string) (Profile, error) {
 	privKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -58,55 +104,104 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	privB64 := base64.StdEncoding.EncodeToString(privKey.Bytes())
 	pubB64 := base64.StdEncoding.EncodeToString(privKey.PublicKey().Bytes())
 
-	if baseURL == "" {
-		baseURL = defaultCloudflareAPIBase
-	}
-	baseURL = strings.TrimRight(baseURL, "/")
-	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second}
-	}
+	var serialBuf [8]byte
+	_, _ = rand.Read(serialBuf[:])
+	serialHex := hex.EncodeToString(serialBuf[:])
 
-	reqBody, _ := json.Marshal(cfRegRequest{
-		Key:    pubB64,
-		TOS:    time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-		Type:   "Android",
-		Locale: "en_US",
-	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v0a2158/reg", bytes.NewReader(reqBody))
-	if err != nil {
-		return Profile{}, err
-	}
-	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	req.Header.Set("CF-Client-Version", "a-6.10-2158")
-	req.Header.Set("User-Agent", "okhttp/3.12.1")
+	customBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return Profile{}, fmt.Errorf("profiles: warp register request: %w", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Profile{}, fmt.Errorf("profiles: warp register status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	var attempts []warpAttemptSpec
+	if customBase != "" {
+		attempts = append(attempts,
+			warpAttemptSpec{endpoint: customBase + "/v0a4471/reg", apiVer: "v0a4471", modern: true},
+			warpAttemptSpec{endpoint: customBase + "/v0a2158/reg", apiVer: "v0a2158", modern: false},
+		)
+	} else {
+		// Primary Mirrly-style v0a4471 endpoint + TLS SNI fragmentation + bootstrap Anycast fallback
+		for _, base := range []string{defaultCloudflareDevicesBase, defaultCloudflareClientBase} {
+			attempts = append(attempts,
+				warpAttemptSpec{endpoint: base + "/v0a4471/reg", apiVer: "v0a4471", modern: true, useSplit: true},
+				warpAttemptSpec{endpoint: base + "/v0a4471/reg", apiVer: "v0a4471", modern: true, useSplit: false},
+			)
+		}
+		for _, ip := range cfAnycastRegistrationIPs {
+			attempts = append(attempts,
+				warpAttemptSpec{endpoint: defaultCloudflareDevicesBase + "/v0a4471/reg", apiVer: "v0a4471", modern: true, bootstrap: ip, useSplit: true},
+				warpAttemptSpec{endpoint: defaultCloudflareClientBase + "/v0a2158/reg", apiVer: "v0a2158", modern: false, bootstrap: ip, useSplit: true},
+			)
+		}
+		attempts = append(attempts,
+			warpAttemptSpec{endpoint: defaultCloudflareClientBase + "/v0a2158/reg", apiVer: "v0a2158", modern: false, useSplit: false},
+		)
 	}
 
 	var parsed cfRegResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return Profile{}, fmt.Errorf("profiles: parse warp response: %w", err)
+	var usedBase, usedVer string
+	var usedClient *http.Client
+	var errs []string
+	succeeded := false
+
+	for _, spec := range attempts {
+		if ctx.Err() != nil {
+			break
+		}
+		c := client
+		if c == nil {
+			c = buildWARPHTTPClient(spec.endpoint, spec.bootstrap, spec.useSplit)
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+		res, err := doWARPRegisterOnce(attemptCtx, c, spec, pubB64, serialHex)
+		cancel()
+		if err == nil {
+			parsed = res
+			u, _ := url.Parse(spec.endpoint)
+			if u != nil {
+				usedBase = u.Scheme + "://" + u.Host
+			}
+			usedVer = spec.apiVer
+			usedClient = c
+			succeeded = true
+			break
+		}
+		label := spec.apiVer
+		if spec.bootstrap != "" {
+			label += "@" + spec.bootstrap
+		}
+		if spec.useSplit {
+			label += "+sni"
+		}
+		errs = append(errs, label+": "+err.Error())
+		// Short circuit fast only if custom test mock returned non-404 hard error
+		if customBase != "" && len(errs) >= 2 {
+			break
+		}
 	}
-	if len(parsed.Config.Peers) == 0 || parsed.Config.Peers[0].PublicKey == "" {
-		return Profile{}, errors.New("profiles: warp response missing peer public key")
+
+	if !succeeded {
+		if len(errs) > 3 {
+			errs = errs[:3]
+		}
+		return Profile{}, fmt.Errorf("profiles: WARP registration failed (%s)", strings.Join(errs, " | "))
 	}
 
 	// Optional WARP+ license application
-	if key := strings.TrimSpace(licenseKey); key != "" && parsed.ID != "" && parsed.Token != "" {
+	if key := strings.TrimSpace(licenseKey); key != "" && parsed.ID != "" && parsed.Token != "" && usedBase != "" {
 		licPayload, _ := json.Marshal(map[string]string{"license": key})
-		licReq, _ := http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("%s/v0a2158/reg/%s/account", baseURL, parsed.ID), bytes.NewReader(licPayload))
-		licReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
-		licReq.Header.Set("Authorization", "Bearer "+parsed.Token)
-		if licResp, err := client.Do(licReq); err == nil {
-			_ = licResp.Body.Close()
+		licURL := fmt.Sprintf("%s/%s/reg/%s/account", usedBase, usedVer, parsed.ID)
+		licCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		licReq, err := http.NewRequestWithContext(licCtx, http.MethodPut, licURL, bytes.NewReader(licPayload))
+		if err == nil {
+			licReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
+			licReq.Header.Set("Authorization", "Bearer "+parsed.Token)
+			if usedVer == "v0a4471" {
+				licReq.Header.Set("CF-Client-Version", "a-6.35-4471")
+				licReq.Header.Set("User-Agent", "WARP for Android")
+			}
+			if licResp, err := usedClient.Do(licReq); err == nil {
+				_ = licResp.Body.Close()
+			}
 		}
+		cancel()
 	}
 
 	var reserved []uint8
@@ -116,17 +211,33 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 		}
 	}
 
-	host := "engage.cloudflareclient.com"
+	peer := parsed.Config.Peers[0]
+	host := "162.159.192.1"
 	port := 2408
-	ep := parsed.Config.Peers[0].Endpoint.V4
+	if len(peer.Endpoint.Ports) > 0 && peer.Endpoint.Ports[0] > 0 {
+		port = peer.Endpoint.Ports[0]
+	}
+
+	ep := strings.TrimSpace(peer.Endpoint.V4)
 	if ep == "" {
-		ep = parsed.Config.Peers[0].Endpoint.Host
+		ep = strings.TrimSpace(peer.Endpoint.Host)
 	}
 	if ep != "" {
-		if idx := strings.LastIndexByte(ep, ':'); idx > 0 {
-			host = strings.Trim(ep[:idx], "[]")
-			if p, err := strconv.Atoi(ep[idx+1:]); err == nil && p > 0 {
-				port = p
+		if h, pStr, splitErr := net.SplitHostPort(ep); splitErr == nil {
+			if cleanH := strings.TrimSpace(strings.Trim(h, "[]")); cleanH != "" {
+				host = cleanH
+			}
+			if pVal, convErr := strconv.Atoi(pStr); convErr == nil && pVal > 0 {
+				port = pVal
+			}
+		} else {
+			if idx := strings.LastIndexByte(ep, ':'); idx > 0 {
+				if cleanH := strings.Trim(ep[:idx], "[]"); cleanH != "" {
+					host = cleanH
+				}
+				if pVal, convErr := strconv.Atoi(ep[idx+1:]); convErr == nil && pVal > 0 {
+					port = pVal
+				}
 			}
 		}
 	}
@@ -161,7 +272,7 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 		Source:   "warp",
 		WireGuard: &WireGuardConfig{
 			PrivateKey:     privB64,
-			PeerPublicKey:  parsed.Config.Peers[0].PublicKey,
+			PeerPublicKey:  peer.PublicKey,
 			LocalAddresses: addrs,
 			Reserved:       reserved,
 			MTU:            1280,
@@ -170,4 +281,94 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	}
 	p.ComputeID()
 	return p, nil
+}
+
+func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Client {
+	u, _ := url.Parse(endpoint)
+	serverName := ""
+	if u != nil {
+		serverName = u.Hostname()
+	}
+	baseDialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}
+	tr := &http.Transport{
+		ForceAttemptHTTP2:   false, // SNI ClientHello split uses clean TLS over HTTP/1.1 or standard ALPN
+		TLSHandshakeTimeout: 6 * time.Second,
+		TLSClientConfig: &tls.Config{
+			ServerName: serverName,
+			MinVersion: tls.VersionTLS12,
+		},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			target := addr
+			if bootstrapIP != "" {
+				_, port, err := net.SplitHostPort(addr)
+				if err != nil || port == "" {
+					port = "443"
+				}
+				target = net.JoinHostPort(bootstrapIP, port)
+			}
+			conn, err := baseDialer.DialContext(ctx, network, target)
+			if err != nil {
+				return nil, err
+			}
+			if useSplit {
+				return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
+			}
+			return conn, nil
+		},
+	}
+	return &http.Client{Timeout: 8 * time.Second, Transport: tr}
+}
+
+func doWARPRegisterOnce(ctx context.Context, client *http.Client, spec warpAttemptSpec, pubB64, serialHex string) (cfRegResponse, error) {
+	tos := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	var reqBody []byte
+	if spec.modern {
+		reqBody, _ = json.Marshal(cfRegRequestModern{
+			Key:          pubB64,
+			TOS:          tos,
+			Model:        "PC",
+			SerialNumber: serialHex,
+			KeyType:      "curve25519",
+			TunnelType:   "wireguard",
+			Locale:       "en_US",
+		})
+	} else {
+		reqBody, _ = json.Marshal(cfRegRequestLegacy{
+			Key:    pubB64,
+			TOS:    tos,
+			Type:   "Android",
+			Locale: "en_US",
+		})
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.endpoint, bytes.NewReader(reqBody))
+	if err != nil {
+		return cfRegResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	if spec.modern {
+		req.Header.Set("CF-Client-Version", "a-6.35-4471")
+		req.Header.Set("User-Agent", "WARP for Android")
+	} else {
+		req.Header.Set("CF-Client-Version", "a-6.10-2158")
+		req.Header.Set("User-Agent", "okhttp/3.12.1")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return cfRegResponse{}, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return cfRegResponse{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var parsed cfRegResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return cfRegResponse{}, fmt.Errorf("parse JSON: %w", err)
+	}
+	if len(parsed.Config.Peers) == 0 || parsed.Config.Peers[0].PublicKey == "" {
+		return cfRegResponse{}, errors.New("missing peer public key")
+	}
+	return parsed, nil
 }

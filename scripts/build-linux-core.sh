@@ -16,7 +16,7 @@ for arch in amd64 arm64 armv7; do
   name="icedragon-vpn-core-linux-$arch"
   stage="$(mktemp -d)"
   mkdir "$stage/$name"
-  (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch/armv7/arm}" GOARM=7 go build -trimpath \
+  (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="${arch/armv7/arm}" GOARM=7 go build -tags with_gvisor -trimpath \
     -ldflags "-s -w -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version.Current=$version" \
     -o "$stage/$name/icedragon-vpn-core" ./cmd/icedragon-vpn-core)
   install -m 0755 "$root/core/scripts/install-systemd.sh" "$stage/$name/install-systemd.sh"

@@ -32,6 +32,8 @@ var (
 	done    chan struct{}
 	// tunConfigFile is hev-socks5-tunnel's configuration (TunConfig).
 	tunConfigFile string
+	// lastConfigPath remembers the daemon's config path for pre-start reads.
+	lastConfigPath string
 	// stopErr and stoppedAt are why and when the daemon last stopped by
 	// itself (Run returned without Stop).
 	stopErr   error
@@ -80,6 +82,7 @@ func Start(dataDir string, on bool) error {
 	if err != nil {
 		return err
 	}
+	lastConfigPath = paths.Config
 	// The token of an earlier run would let the app trust whatever answers
 	// on the API port before this run has bound it; Run writes a new one
 	// once it has.
@@ -275,11 +278,17 @@ func TGProxyAddress() string {
 func EngineMode() string {
 	mu.Lock()
 	d := running
+	cfgPath := lastConfigPath
 	mu.Unlock()
-	if d == nil {
-		return "mozilla"
+	if d != nil {
+		return d.EngineModeValue()
 	}
-	return d.EngineModeValue()
+	if cfgPath != "" {
+		if cfg, _, err := config.Load(cfgPath); err == nil {
+			return config.EffectiveEngineMode(cfg.EngineMode)
+		}
+	}
+	return config.EngineModeMozilla
 }
 
 // neverSleep sets proxy.idle_sleep to 0 in the config at path: the phone

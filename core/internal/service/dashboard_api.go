@@ -635,9 +635,13 @@ func (d *Daemon) ConnectionTest() (proxy.ConnectionTestResult, error) {
 	}
 	if engine.profileEng != nil {
 		res := runProfileConnectionTest(engine.profileEng)
+		exit := res.Exit()
 		d.mu.Lock()
 		if d.engine == engine && !d.off {
 			d.lastTest = &res
+			if exit.IP() != "" {
+				d.exit = &exit
+			}
 		}
 		d.mu.Unlock()
 		return res, nil
@@ -651,6 +655,11 @@ func (d *Daemon) ConnectionTest() (proxy.ConnectionTestResult, error) {
 			TunnelMS: 1,
 			TotalMS:  1,
 		}
+		d.mu.Lock()
+		if d.engine == engine && !d.off {
+			d.lastTest = &res
+		}
+		d.mu.Unlock()
 		return res, nil
 	}
 	controller, release, err := d.useController(engine, wakeForTest)
@@ -674,6 +683,19 @@ func (d *Daemon) RefreshDelay() {
 	defer d.autoTesting.Store(false)
 	engine := d.currentEngine()
 	if engine == nil {
+		return
+	}
+	if engine.profileEng != nil {
+		res := runProfileConnectionTest(engine.profileEng)
+		exit := res.Exit()
+		d.mu.Lock()
+		if d.engine == engine && !d.off {
+			d.lastTest = &res
+			if exit.IP() != "" {
+				d.exit = &exit
+			}
+		}
+		d.mu.Unlock()
 		return
 	}
 	controller := engine.reserve()
@@ -700,6 +722,50 @@ func withDelay(last, measured proxy.ConnectionTestResult) proxy.ConnectionTestRe
 	last.TunnelMS, last.TLSMS, last.ResponseMS = measured.TunnelMS, measured.TLSMS, measured.ResponseMS
 	last.FirstByteMS, last.TotalMS = measured.FirstByteMS, measured.TotalMS
 	return last
+}
+
+// autoTestProfile measures connectivity + exit IP right after a V2Ray / WARP /
+// WireGuard / OpenVPN profile engine starts so Home stays up to date automatically.
+func (d *Daemon) autoTestProfile(engine *proxyEngine, stopped <-chan struct{}, why string) {
+	if engine == nil || engine.profileEng == nil {
+		return
+	}
+	if !d.autoTesting.CompareAndSwap(false, true) {
+		return
+	}
+	defer d.autoTesting.Store(false)
+	select {
+	case <-stopped:
+		return
+	case <-d.stop:
+		return
+	default:
+	}
+	if d.currentEngine() != engine {
+		return
+	}
+	res := runProfileConnectionTest(engine.profileEng)
+	select {
+	case <-stopped:
+		return
+	case <-d.stop:
+		return
+	default:
+	}
+	exit := res.Exit()
+	d.mu.Lock()
+	if d.engine == engine && !d.off {
+		d.lastTest = &res
+		if exit.IP() != "" {
+			d.exit = &exit
+		}
+	}
+	d.mu.Unlock()
+	if res.OK {
+		logx.Info("profile connection test passed reason=%s total_ms=%d ipv4=%s place=%q", why, res.TotalMS, res.ExitIPv4, exit.Place())
+	} else {
+		logx.Warn("profile connection test failed reason=%s err=%s", why, res.Error)
+	}
 }
 
 // autoTest runs the connection test by itself when the proxy first

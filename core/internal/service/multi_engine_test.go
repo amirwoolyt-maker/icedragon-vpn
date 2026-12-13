@@ -235,4 +235,59 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/profiles/{id} failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
+
+	// 5. Verify Connect() in EngineModeProfiles clears ConnectPending immediately (never 60s self-kill!),
+	// plus offline tg_proxy link host normalization (0.0.0.0 -> 127.0.0.1) & subscription delete.
+	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/import", map[string]any{
+		"raw":      ssURI,
+		"activate": true,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-import ss failed: %s", rec.Body.String())
+	}
+	d.Connect()
+	connDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(connDeadline) {
+		sv, _ := d.StatusView()
+		if !sv.ConnectPending && d.IsOn() && sv.State.Phase == PhaseRunning {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	sv, _ = d.StatusView()
+	if sv.ConnectPending || !d.IsOn() || sv.State.Phase != PhaseRunning {
+		t.Fatalf("expected Daemon.Connect in profiles mode to complete immediately, got pending=%v on=%v state=%+v", sv.ConnectPending, d.IsOn(), sv.State)
+	}
+
+	subSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Profile-Title", "Test-Sub")
+		_, _ = io.WriteString(w, "vless://11111111-1111-1111-1111-111111111111@198.51.100.2:443#%F0%9F%87%A9%F0%9F%87%AA%20Node\n")
+	}))
+	defer subSrv.Close()
+	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/subscription", map[string]any{
+		"url": subSrv.URL,
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"country_code":"DE"`) {
+		t.Fatalf("subscription fetch failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var subResp struct {
+		Subscription profiles.Subscription `json:"subscription"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &subResp)
+	rec = apiJSON(t, handler, d.localToken, http.MethodDelete, "/api/profiles/subscription/"+subResp.Subscription.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/profiles/subscription/{id} failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Offline 0.0.0.0 tg:// normalization check
+	cfgNow := d.config()
+	cfgNow.EngineMode = config.EngineModeMozilla
+	cfgNow.TelegramProxy.Enabled = false
+	cfgNow.TelegramProxy.Listen = "0.0.0.0:1443"
+	cfgNow.TelegramProxy.SocksListen = "0.0.0.0:1444"
+	_, _ = d.updateSettings(cfgNow, nil)
+	rec = apiJSON(t, handler, d.localToken, http.MethodGet, "/api/tgproxy/status", nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "server=0.0.0.0") || !strings.Contains(rec.Body.String(), "server=127.0.0.1") {
+		t.Fatalf("expected 127.0.0.1 in offline tg link, got: %s", rec.Body.String())
+	}
 }

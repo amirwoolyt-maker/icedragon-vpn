@@ -521,6 +521,11 @@ class FakeApi implements CoreApi {
   }
 
   @override
+  Future<void> deleteSubscription(String id) async {
+    storedProfiles.removeWhere((p) => p['source'] == id);
+  }
+
+  @override
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
       AutoPilotReport.fromJson({
         'recommended_hello_split': 'sni',

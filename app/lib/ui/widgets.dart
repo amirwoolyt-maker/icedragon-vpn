@@ -874,3 +874,125 @@ class NoAccountsPanel extends StatelessWidget {
     );
   }
 }
+
+/// Infers a 2-letter ISO country code from Unicode flag emojis or known country
+/// tokens in a server label (offline instant fallback alongside backend GeoIP).
+String inferCountryCodeFromLabel(String name) {
+  final runes = name.runes.toList(growable: false);
+  for (var i = 0; i + 1 < runes.length; i++) {
+    final r1 = runes[i];
+    final r2 = runes[i + 1];
+    if (r1 >= 0x1F1E6 && r1 <= 0x1F1FF && r2 >= 0x1F1E6 && r2 <= 0x1F1FF) {
+      return String.fromCharCodes([
+        65 + (r1 - 0x1F1E6),
+        65 + (r2 - 0x1F1E6),
+      ]);
+    }
+  }
+  final lower = name.toLowerCase();
+  const hints = <String, String>{
+    'germany': 'DE',
+    'frankfurt': 'DE',
+    'آلمان': 'DE',
+    'netherlands': 'NL',
+    'amsterdam': 'NL',
+    'هلند': 'NL',
+    'united states': 'US',
+    'usa': 'US',
+    'آمریکا': 'US',
+    'finland': 'FI',
+    'helsinki': 'FI',
+    'فنلاند': 'FI',
+    'france': 'FR',
+    'paris': 'FR',
+    'فرانسه': 'FR',
+    'united kingdom': 'GB',
+    'london': 'GB',
+    'انگلیس': 'GB',
+    'turkey': 'TR',
+    'istanbul': 'TR',
+    'ترکیه': 'TR',
+    'dubai': 'AE',
+    'emirates': 'AE',
+    'امارات': 'AE',
+    'singapore': 'SG',
+    'سنگاپور': 'SG',
+    'japan': 'JP',
+    'tokyo': 'JP',
+    'ژاپن': 'JP',
+    'canada': 'CA',
+    'کانادا': 'CA',
+    'switzerland': 'CH',
+    'sweden': 'SE',
+    'austria': 'AT',
+    'poland': 'PL',
+    'romania': 'RO',
+  };
+  for (final e in hints.entries) {
+    if (lower.contains(e.key)) return e.value;
+  }
+  final match = RegExp(
+    r'(?:^|[\s\[\(\-_·])(AE|AT|AU|BE|BG|CA|CH|CZ|DE|DK|EE|ES|FI|FR|GB|GE|HK|HU|IE|IL|IN|IQ|IR|IT|JP|KR|LT|LU|LV|MD|MY|NL|NO|PL|RO|RU|SE|SG|TR|TW|UA|US|ZA)(?:$|[\s\]\)\-_·])',
+  ).firstMatch(name);
+  return match?.group(1) ?? '';
+}
+
+/// Renders a country flag for custom profiles when detected, or a crisp protocol/WARP emblem.
+class ProfileFlagBadge extends StatelessWidget {
+  const ProfileFlagBadge({
+    super.key,
+    required this.countryCode,
+    required this.name,
+    required this.protocol,
+    this.width = 36,
+  });
+
+  final String countryCode;
+  final String name;
+  final String protocol;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = countryCode.trim().isNotEmpty
+        ? countryCode.trim().toUpperCase()
+        : inferCountryCodeFromLabel(name);
+    if (code.length == 2) {
+      return CountryFlag(code: code, width: width);
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final height = width * 3 / 4;
+    final isWarp = protocol.toLowerCase() == 'warp';
+    final bg = isWarp
+        ? const Color(0xFFF38020).withValues(alpha: 0.22)
+        : scheme.primaryContainer;
+    final fg = isWarp ? const Color(0xFFFFA94D) : scheme.onPrimaryContainer;
+    return Container(
+      width: width,
+      height: height,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: (isWarp ? const Color(0xFFF38020) : scheme.primary).withValues(
+            alpha: 0.45,
+          ),
+          width: 0.8,
+        ),
+      ),
+      child: isWarp
+          ? Icon(Icons.cloud_done_rounded, size: height * 0.65, color: fg)
+          : Text(
+              protocol.isNotEmpty
+                  ? protocol.substring(0, protocol.length >= 2 ? 2 : 1).toUpperCase()
+                  : 'VP',
+              style: TextStyle(
+                fontSize: height * 0.42,
+                fontWeight: FontWeight.w800,
+                color: fg,
+              ),
+            ),
+    );
+  }
+}

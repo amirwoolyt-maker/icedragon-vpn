@@ -585,7 +585,7 @@ class CoreService : VpnService() {
         fun usesVpn(context: Context): Boolean {
             if (connectionMode(context) == MODE_PROXY) return false
             val isTgProxyOnly = runCatching {
-                mobile.Mobile.running() && mobile.Mobile.engineMode() == "tg_proxy"
+                mobile.Mobile.engineMode() == "tg_proxy"
             }.getOrDefault(false)
             return !isTgProxyOnly
         }

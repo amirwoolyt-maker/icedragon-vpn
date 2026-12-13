@@ -4,18 +4,21 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../app_info.dart';
+import '../app_settings.dart';
 import '../core/core_controller.dart';
 import '../core/updates.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'feature_guide_page.dart';
+import 'welcome_page.dart';
 import 'widgets.dart';
 
 /// The versions, the update check, the source link, and the data folder.
 class AboutPage extends StatefulWidget {
-  const AboutPage({super.key, required this.core});
+  const AboutPage({super.key, required this.core, this.settings});
 
   final CoreController core;
+  final AppSettings? settings;
 
   @override
   State<AboutPage> createState() => _AboutPageState();
@@ -226,6 +229,23 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: () => showInteractiveAppTour(
+                    context,
+                    core: widget.core,
+                    settings: widget.settings ?? AppSettings(),
+                  ),
+                  icon: const Icon(Icons.school_outlined, size: 17),
+                  label: Text(
+                    Localizations.localeOf(context).languageCode == 'fa'
+                        ? 'شروع مجدد تور آموزشی اپ'
+                        : 'Replay Interactive App Tour',
+                  ),
+                ),
               ),
               if (Platform.isAndroid) ...[
                 const Divider(height: 24),

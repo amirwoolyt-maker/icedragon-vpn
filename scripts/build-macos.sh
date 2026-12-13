@@ -46,7 +46,7 @@ cp -R "$root/app/build/macos/Build/Products/Release/IceDragon VPN.app" "$app"
 
 # The core and the TUN service for both processors, one file each.
 for arch in arm64 amd64; do
-  (cd "$root/core" && CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath \
+  (cd "$root/core" && CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -tags with_gvisor -trimpath \
     -ldflags "$goflags" -o "$stage/core-$arch" ./cmd/icedragon-vpn-core)
   (cd "$root/core" && CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -tags with_gvisor -trimpath \
     -ldflags "$goflags" -o "$stage/tun-$arch" ./cmd/icedragon-vpn-tun)

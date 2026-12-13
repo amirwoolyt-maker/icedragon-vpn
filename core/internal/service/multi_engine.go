@@ -145,11 +145,17 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 		}
 		if h, pStr, err := net.SplitHostPort(listen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
+				if ip := net.ParseIP(h); h == "" || (ip != nil && ip.IsUnspecified()) {
+					h = "127.0.0.1"
+				}
 				stats.MTProtoLink = tgproxy.BuildTGProxyLink(h, p, sec)
 			}
 		}
 		if h, pStr, err := net.SplitHostPort(socksListen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
+				if ip := net.ParseIP(h); h == "" || (ip != nil && ip.IsUnspecified()) {
+					h = "127.0.0.1"
+				}
 				stats.SocksLink = tgproxy.BuildTGSocksLink(h, p, "", "")
 			}
 		}
@@ -212,6 +218,7 @@ func (s *dashboardServer) handleProfilesImport(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	imported = profiles.EnrichProfilesGeoIP(r.Context(), imported, nil)
 	cfg := s.d.config()
 	cfg.Profiles = mergeProfiles(cfg.Profiles, imported)
 	if in.Activate || cfg.ActiveProfileID == "" {
@@ -244,6 +251,7 @@ func (s *dashboardServer) handleSubscriptionFetch(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	list = profiles.EnrichProfilesGeoIP(r.Context(), list, nil)
 	cfg := s.d.config()
 	// Replace previous nodes from the same subscription ID cleanly
 	var kept []profiles.Profile
@@ -297,6 +305,9 @@ func (s *dashboardServer) handleWARPRegister(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	if enriched := profiles.EnrichProfilesGeoIP(r.Context(), []profiles.Profile{prof}, nil); len(enriched) == 1 {
+		prof = enriched[0]
 	}
 	cfg := s.d.config()
 	cfg.Profiles = mergeProfiles(cfg.Profiles, []profiles.Profile{prof})
@@ -406,6 +417,51 @@ func (s *dashboardServer) handleProfileDelete(w http.ResponseWriter, r *http.Req
 		cfg.ActiveProfileID = ""
 		if len(next) > 0 {
 			cfg.ActiveProfileID = next[0].ID
+		}
+	}
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":           id,
+		"active_profile_id": cfg.ActiveProfileID,
+	})
+}
+
+func (s *dashboardServer) handleSubscriptionDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg := s.d.config()
+	var subs []profiles.Subscription
+	removedSub := false
+	for _, sub := range cfg.Subscriptions {
+		if sub.ID == id {
+			removedSub = true
+			continue
+		}
+		subs = append(subs, sub)
+	}
+	if !removedSub {
+		writeError(w, http.StatusNotFound, "unknown subscription id")
+		return
+	}
+	var kept []profiles.Profile
+	activeKept := cfg.ActiveProfileID == ""
+	for _, p := range cfg.Profiles {
+		if p.Source == id {
+			continue
+		}
+		if p.ID == cfg.ActiveProfileID {
+			activeKept = true
+		}
+		kept = append(kept, p)
+	}
+	cfg.Subscriptions = subs
+	cfg.Profiles = kept
+	if !activeKept {
+		cfg.ActiveProfileID = ""
+		if len(kept) > 0 {
+			cfg.ActiveProfileID = kept[0].ID
 		}
 	}
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {

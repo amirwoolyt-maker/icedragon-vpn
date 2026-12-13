@@ -7,6 +7,9 @@ import 'package:icedragon_vpn/l10n/app_localizations.dart';
 import 'package:icedragon_vpn/ui/app.dart';
 import 'package:icedragon_vpn/ui/feature_guide_page.dart';
 import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
+import 'package:icedragon_vpn/ui/servers_page.dart';
+import 'package:icedragon_vpn/ui/welcome_page.dart';
+import 'package:icedragon_vpn/ui/widgets.dart';
 
 import 'widget_test.dart' show FakeApi;
 
@@ -92,7 +95,7 @@ Widget _wrapSettingsPanel({
 
 void main() {
   testWidgets(
-    'Engine capsule strip switches Mozilla / Profiles / TG Proxy on narrow 320px phone without overflow or accounts',
+    'Unified Home switch (VPN / TG Proxy / DNS) & 3 themes render cleanly on 320px phone without accounts',
     (tester) async {
       _stillMotion(tester);
       tester.view.physicalSize = const Size(320, 700);
@@ -103,47 +106,44 @@ void main() {
         ..systemProxySupported = false
         ..hasAccounts = false
         ..on = false;
+      final settings = AppSettings()..themeStyle = AppThemeStyle.aurora;
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
       );
 
-      await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
+      await tester.pumpWidget(VpnApp(core: core, settings: settings));
       core.start();
       await tester.pumpAndSettle();
 
-      // Engine capsule strip fits cleanly inside 320px phone layout.
-      expect(find.byKey(const Key('engine_capsule_strip')), findsOneWidget);
-      expect(find.byKey(const Key('engine_pill_mozilla')), findsOneWidget);
-      expect(find.byKey(const Key('engine_pill_profiles')), findsOneWidget);
-      expect(find.byKey(const Key('engine_pill_tg_proxy')), findsOneWidget);
+      // Unified 3-pill switch fits cleanly inside 320px phone layout.
+      expect(find.byKey(const Key('main_mode_switch')), findsOneWidget);
+      expect(find.byKey(const Key('mode_pill_vpn')), findsOneWidget);
+      expect(find.byKey(const Key('mode_pill_tg_proxy')), findsOneWidget);
+      expect(find.byKey(const Key('mode_pill_dns')), findsOneWidget);
 
-      // Tap TG Proxy pill -> switches engine without Mozilla accounts.
-      await tester.tap(find.byKey(const Key('engine_pill_tg_proxy')));
+      // Tap TG Proxy pill -> switches engine cleanly without Mozilla accounts.
+      await tester.tap(find.byKey(const Key('mode_pill_tg_proxy')));
       await tester.pumpAndSettle();
       expect(api.engineMode, 'tg_proxy');
       expect(find.textContaining('Obfs dd'), findsWidgets);
 
-      // Tapping Profiles pill with no saved servers opens Import dialog.
-      await tester.tap(find.byKey(const Key('engine_pill_profiles')));
+      // Switch back via single VPN button -> enters unified VPN mode cleanly.
+      await tester.tap(find.byKey(const Key('mode_pill_vpn')));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      await tester.enterText(
-        find.byType(TextField).first,
-        'vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#TestNode',
-      );
-      await tester.tap(find.widgetWithText(FilledButton, 'Import'));
-      await tester.pumpAndSettle();
-      await core.refresh();
-      await tester.pumpAndSettle();
+      expect(api.engineMode, isNot('tg_proxy'));
 
-      expect(api.engineMode, 'profiles');
-      await tester.dragUntilVisible(
-        find.text('VLESS · Test Server'),
-        find.byType(Scrollable).first,
-        const Offset(0, -150),
-      );
-      expect(find.text('VLESS · Test Server'), findsOneWidget);
+      // Switch through all 3 Themes without visual exceptions.
+      for (final style in AppThemeStyle.values) {
+        settings.update(
+          themeStyle: style,
+          themeMode: style == AppThemeStyle.light
+              ? ThemeMode.light
+              : ThemeMode.dark,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();
@@ -151,7 +151,116 @@ void main() {
   );
 
   testWidgets(
-    'Engine capsule strip & Multi-Protocol settings work cleanly on desktop 1200x900',
+    'Unified 4-tab ServersPage (All / Mozilla / WARP / V2Ray & Subs) renders flags & manages subscriptions cleanly',
+    (tester) async {
+      _stillMotion(tester);
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final api = _TrackingFakeApi()
+        ..storedProfiles.addAll([
+          {
+            'id': 'warp-1',
+            'name': 'Cloudflare WARP',
+            'protocol': 'warp',
+            'server': '162.159.192.1',
+            'port': 2408,
+            'latency_ms': 44,
+          },
+          {
+            'id': 'vless-de',
+            'name': '🇩🇪 Frankfurt Rapid',
+            'protocol': 'vless',
+            'server': '198.51.100.8',
+            'port': 443,
+            'country_code': 'DE',
+            'country_name': 'Germany',
+            'latency_ms': 52,
+            'source': 'sub-1',
+          },
+        ]);
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      final settings = AppSettings();
+      core.start();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ServersPage(core: core, settings: settings)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // All 4 category tabs visible on default screen.
+      expect(find.byKey(const Key('server_tab_all')), findsOneWidget);
+      expect(find.byKey(const Key('server_tab_mozilla')), findsOneWidget);
+      expect(find.byKey(const Key('server_tab_warp')), findsOneWidget);
+      expect(find.byKey(const Key('server_tab_v2ray')), findsOneWidget);
+
+      // All tab shows both WARP & VLESS nodes + CountryFlag!
+      expect(find.text('Cloudflare WARP'), findsOneWidget);
+      expect(find.text('🇩🇪 Frankfurt Rapid'), findsOneWidget);
+      expect(find.byType(CountryFlag), findsWidgets);
+
+      // Tap WARP tab -> shows dedicated WARP generator card.
+      await tester.tap(find.byKey(const Key('server_tab_warp')));
+      await tester.pumpAndSettle();
+      expect(find.text('Create Free Cloudflare WARP'), findsOneWidget);
+
+      // Tap V2Ray & VPNs tab -> shows node & Ping All.
+      await tester.tap(find.byKey(const Key('server_tab_v2ray')));
+      await tester.pumpAndSettle();
+      expect(find.text('🇩🇪 Frankfurt Rapid'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'WelcomePage provides Mirrly-style 4-step Onboarding Tour alongside Language/Region setup',
+    (tester) async {
+      _stillMotion(tester);
+      final api = _TrackingFakeApi();
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      final settings = AppSettings()
+        ..firstRun = true
+        ..language = 'en';
+
+      await tester.pumpWidget(VpnApp(core: core, settings: settings));
+      core.start();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(WelcomePage), findsOneWidget);
+      expect(find.text('Welcome'), findsOneWidget);
+      await tester.ensureVisible(find.text('Tour Guide'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tour Guide'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Unified VPN Button'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Multi-Section Servers'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'Unified desktop home 1200x900 & Multi-Protocol settings work cleanly',
     (tester) async {
       _stillMotion(tester);
       tester.view.physicalSize = const Size(1200, 900);
@@ -167,7 +276,7 @@ void main() {
       core.start();
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('engine_capsule_strip')), findsOneWidget);
+      expect(find.byKey(const Key('main_mode_switch')), findsOneWidget);
 
       // Navigate into Settings -> Telegram Proxy section.
       await tester.tap(find.text('Settings'));

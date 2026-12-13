@@ -685,4 +685,70 @@ class MobileStrings {
     'ar' => 'تشغيل المعايرة التلقائية',
     _ => 'Run Auto-Pilot Calibration',
   };
+
+  String get themeStyleTitle => switch (lang) {
+    'fa' => 'سبک طراحی (تم اپ)',
+    'ar' => 'نمط المظهر',
+    _ => 'App Theme Style',
+  };
+
+  String get themeAurora => switch (lang) {
+    'fa' => 'آیس‌دراگون آرورا (جدید)',
+    'ar' => 'أورورا الجليدية (جديد)',
+    _ => 'IceDragon Aurora',
+  };
+
+  String get themeClassicDark => switch (lang) {
+    'fa' => 'دارک کلاسیک (تیره)',
+    'ar' => 'داكن كلاسيكي',
+    _ => 'Classic Dark',
+  };
+
+  String get themeCrispLight => switch (lang) {
+    'fa' => 'لایت روشن',
+    'ar' => 'فاتح ناصع',
+    _ => 'Crisp Light',
+  };
+
+  String get serversTabAll => switch (lang) {
+    'fa' => 'همه سرورها',
+    'ar' => 'الكل',
+    _ => 'All',
+  };
+
+  String get serversTabMozilla => switch (lang) {
+    'fa' => 'موزیلا',
+    'ar' => 'موزيلا',
+    _ => 'Mozilla',
+  };
+
+  String get serversTabWarp => switch (lang) {
+    'fa' => 'وارپ (WARP)',
+    'ar' => 'WARP',
+    _ => 'WARP',
+  };
+
+  String get serversTabV2Ray => switch (lang) {
+    'fa' => 'V2Ray و VPNها',
+    'ar' => 'V2Ray و VPN',
+    _ => 'V2Ray & VPNs',
+  };
+
+  String get subscriptionsTitle => switch (lang) {
+    'fa' => 'اشتراک‌ها (Subscriptions)',
+    'ar' => 'الاشتراكات',
+    _ => 'Subscriptions',
+  };
+
+  String get unifiedChangeServer => switch (lang) {
+    'fa' => 'تغییر سرور / مقایسه پینگ',
+    'ar' => 'تغيير الخادم / قياس البنق',
+    _ => 'Change Server / Compare Ping',
+  };
+
+  String get appTourTitle => switch (lang) {
+    'fa' => 'تور آموزشی بخش‌های اپ',
+    'ar' => 'جولة تعليمية للتطبيق',
+    _ => 'Interactive App Tour',
+  };
 }

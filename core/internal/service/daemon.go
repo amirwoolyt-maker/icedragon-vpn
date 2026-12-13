@@ -368,6 +368,9 @@ func (d *Daemon) superviseEngine() {
 			d.setState(PhaseRunning, "Proxy running", time.Time{})
 			engineStopped := make(chan struct{})
 			go d.sleepWhenIdle(engine, engineStopped)
+			if engine.profileEng != nil {
+				go d.autoTestProfile(engine, engineStopped, "started")
+			}
 			stopping := false
 			select {
 			case <-d.restart:
@@ -549,6 +552,10 @@ func (d *Daemon) networkChange(up bool) {
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on
+		return
+	}
+	if engine.profileEng != nil || (engine.listener == nil && engine.tgSrv != nil) {
+		d.RequestRestart()
 		return
 	}
 	controller := engine.currentController()

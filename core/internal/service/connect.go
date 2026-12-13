@@ -83,6 +83,10 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 	defer ticker.Stop()
 	for attempt.ctx.Err() == nil {
 		if engine := d.currentEngine(); engine != nil {
+			if engine.profileEng != nil || (engine.listener == nil && engine.tgSrv != nil) {
+				d.markConnected(engine, attempt)
+				return
+			}
 			if _, release, err := d.useController(engine, wakeForClient); err == nil {
 				release()
 				d.markConnected(engine, attempt)
