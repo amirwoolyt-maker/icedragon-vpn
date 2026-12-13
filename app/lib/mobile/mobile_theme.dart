@@ -1,28 +1,28 @@
 import 'package:flutter/material.dart';
 
-/// Theme 1 (Signature Redesign): IceDragon Aurora — deep abyssal glass with
-/// electric ice-cyan & luminous mint/violet accents.
+/// Theme 1 (Signature): Classic IceDragon Obsidian/Navy Dark Glass with
+/// Violet-Indigo primary and Cyan atmospheric accents.
 abstract final class DarkGlassPalette {
-  static const bgTop = Color(0xFF06101E);
-  static const bgMid = Color(0xFF0A172B);
-  static const bgBottom = Color(0xFF040812);
+  static const bgTop = Color(0xFF0A0D1D);
+  static const bgMid = Color(0xFF0D132B);
+  static const bgBottom = Color(0xFF060812);
 
-  static const purple = Color(0xFF00D8FF); // Ice-cyan signature primary
-  static const cyan = Color(0xFF38F2C0);   // Aurora emerald-cyan secondary
+  static const purple = Color(0xFF816BFF);
+  static const cyan = Color(0xFF00D2FF);
   static const mint = Color(0xFF00E5A3);
   static const amber = Color(0xFFFFB547);
   static const coral = Color(0xFFFF5C7A);
 
   static const text = Colors.white;
-  static const muted = Color(0xFF9CB4D4);
+  static const muted = Color(0xFF9EA8CE);
 
-  static const glassFill = Color(0x16E8F9FF);
-  static const glassFillElevated = Color(0x22E8F9FF);
-  static const glassBorder = Color(0x2A7CEFFF);
-  static const glassBorderBright = Color(0x4D7CEFFF);
+  static const glassFill = Color(0x14FFFFFF);
+  static const glassFillElevated = Color(0x1CFFFFFF);
+  static const glassBorder = Color(0x24FFFFFF);
+  static const glassBorderBright = Color(0x3DFFFFFF);
 
-  static const cardSurface = Color(0xFF0D1A2E);
-  static const cardBorder = Color(0xFF1D3554);
+  static const cardSurface = Color(0xFF12172D);
+  static const cardBorder = Color(0xFF232B4D);
 }
 
 /// Theme 2 (Classic Dark): calm high-contrast charcoal slate without neon glare.

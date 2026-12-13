@@ -336,6 +336,24 @@ HomePlace homeLocation(
   CoreStatus status, {
   required bool connected,
 }) {
+  if (status.engineMode == 'profiles' && status.activeProfile != null) {
+    final prof = status.activeProfile!;
+    final code = prof.countryCode.isNotEmpty
+        ? prof.countryCode.toUpperCase()
+        : (prof.protocol == 'warp' || prof.protocol == 'masque')
+        ? 'US'
+        : 'REC';
+    final protoLabel = prof.protocol == 'masque'
+        ? 'WARP MASQUE'
+        : prof.protocol.toUpperCase();
+    final pingSuffix = prof.latencyMs > 0 ? ' · ${prof.latencyMs}ms' : '';
+    return HomePlace(
+      code,
+      prof.name,
+      '$protoLabel$pingSuffix',
+      auto: true,
+    );
+  }
   final proxy = status.proxy;
   final exit = status.exit;
   final selection = status.selection.toLowerCase();

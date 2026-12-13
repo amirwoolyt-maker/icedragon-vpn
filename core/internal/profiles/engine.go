@@ -263,12 +263,26 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 			RawDNSOptions: option.RawDNSOptions{
 				Servers: []option.DNSServerOptions{
 					{
+						Type: "udp",
+						Tag:  "tunnel-dns",
+						Options: &option.RemoteDNSServerOptions{
+							RawLocalDNSServerOptions: option.RawLocalDNSServerOptions{
+								DialerOptions: option.DialerOptions{
+									Detour: "proxy",
+								},
+							},
+							DNSServerAddressOptions: option.DNSServerAddressOptions{
+								Server: "1.1.1.1",
+							},
+						},
+					},
+					{
 						Type:    "local",
 						Tag:     "local",
 						Options: &option.LocalDNSServerOptions{},
 					},
 				},
-				Final: "local",
+				Final: "tunnel-dns",
 			},
 		},
 		Outbounds: []option.Outbound{

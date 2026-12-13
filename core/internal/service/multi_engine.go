@@ -207,12 +207,66 @@ func (s *dashboardServer) handleProfilesList(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+func applySubscriptionProfiles(cfg *config.Config, sub profiles.Subscription, list []profiles.Profile, activate bool) {
+	var kept []profiles.Profile
+	for _, existing := range cfg.Profiles {
+		if existing.Source != sub.ID {
+			kept = append(kept, existing)
+		}
+	}
+	cfg.Profiles = append(kept, list...)
+	var subs []profiles.Subscription
+	replacedSub := false
+	for _, existing := range cfg.Subscriptions {
+		if existing.ID == sub.ID {
+			subs = append(subs, sub)
+			replacedSub = true
+		} else {
+			subs = append(subs, existing)
+		}
+	}
+	if !replacedSub {
+		subs = append(subs, sub)
+	}
+	cfg.Subscriptions = subs
+	if (activate || cfg.ActiveProfileID == "") && len(list) > 0 {
+		cfg.ActiveProfileID = list[0].ID
+		if activate {
+			cfg.EngineMode = config.EngineModeProfiles
+		}
+	}
+}
+
 func (s *dashboardServer) handleProfilesImport(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Raw      string `json:"raw"`
 		Activate bool   `json:"activate"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	trimmedRaw := strings.TrimSpace(in.Raw)
+	if !strings.ContainsAny(trimmedRaw, "\r\n") &&
+		(strings.HasPrefix(strings.ToLower(trimmedRaw), "http://") ||
+			strings.HasPrefix(strings.ToLower(trimmedRaw), "https://")) {
+		list, sub, err := profiles.FetchSubscription(r.Context(), nil, trimmedRaw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		list = profiles.EnrichProfilesGeoIP(r.Context(), list, nil)
+		cfg := s.d.config()
+		applySubscriptionProfiles(&cfg, sub, list, in.Activate)
+		if _, err := s.d.updateSettings(cfg, nil); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"subscription":      sub,
+			"added":             len(list),
+			"profiles":          list,
+			"active_profile_id": cfg.ActiveProfileID,
+		})
 		return
 	}
 	imported, err := profiles.ParseInput(in.Raw)
@@ -255,33 +309,7 @@ func (s *dashboardServer) handleSubscriptionFetch(w http.ResponseWriter, r *http
 	}
 	list = profiles.EnrichProfilesGeoIP(r.Context(), list, nil)
 	cfg := s.d.config()
-	// Replace previous nodes from the same subscription ID cleanly
-	var kept []profiles.Profile
-	for _, existing := range cfg.Profiles {
-		if existing.Source != sub.ID {
-			kept = append(kept, existing)
-		}
-	}
-	cfg.Profiles = append(kept, list...)
-
-	var subs []profiles.Subscription
-	replacedSub := false
-	for _, existing := range cfg.Subscriptions {
-		if existing.ID == sub.ID {
-			subs = append(subs, sub)
-			replacedSub = true
-		} else {
-			subs = append(subs, existing)
-		}
-	}
-	if !replacedSub {
-		subs = append(subs, sub)
-	}
-	cfg.Subscriptions = subs
-	if in.Activate && len(list) > 0 {
-		cfg.ActiveProfileID = list[0].ID
-		cfg.EngineMode = config.EngineModeProfiles
-	}
+	applySubscriptionProfiles(&cfg, sub, list, in.Activate)
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -396,6 +424,14 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 		cfg.EngineMode = in.EngineMode
 	} else {
 		cfg.EngineMode = config.EngineModeProfiles
+	}
+	if cfg.EngineMode == config.EngineModeTGProxy {
+		cfg.TelegramProxy.Enabled = true
+		if strings.TrimSpace(cfg.TelegramProxy.Secret) == "" {
+			if sec, err := tgproxy.GenerateSecret(tgproxy.SecretFakeTLS, "web.telegram.org"); err == nil {
+				cfg.TelegramProxy.Secret = sec
+			}
+		}
 	}
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

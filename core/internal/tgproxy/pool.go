@@ -27,41 +27,15 @@ func DefaultDCDomains(dc int, mediaRescue bool) []string {
 	}
 }
 
-// DefaultDCTargetIP returns Telegram's canonical Anycast/DC WebSocket IP for dc.
-func DefaultDCTargetIP(dc int, isMedia bool) string {
-	if isMedia {
-		switch dc {
-		case 1:
-			return "149.154.175.51"
-		case 2:
-			return "149.154.167.52"
-		case 3:
-			return "149.154.175.101"
-		case 4:
-			return "149.154.167.92"
-		case 5:
-			return "91.108.56.165"
-		case 203:
-			return "91.105.192.100"
-		default:
-			return "149.154.167.52"
-		}
-	}
+// DefaultDCTargetIP returns Telegram's canonical Anycast WebSocket edge IP for dc.
+// All kws*.web.telegram.org WebSocket gateways terminate on Telegram's WebSocket
+// Anycast edge (149.154.167.99), whereas raw DC IPs (.50/.51/.52) only speak raw MTProto.
+func DefaultDCTargetIP(dc int, _ bool) string {
 	switch dc {
-	case 1:
-		return "149.154.175.50"
-	case 2:
-		return "149.154.167.51"
-	case 3:
-		return "149.154.175.100"
-	case 4:
-		return "149.154.167.91"
-	case 5:
-		return "91.108.56.130"
 	case 203:
 		return "91.105.192.100"
 	default:
-		return "149.154.167.51"
+		return "149.154.167.99"
 	}
 }
 

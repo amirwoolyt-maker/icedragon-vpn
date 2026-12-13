@@ -50,14 +50,15 @@ std::optional<T> Field(const flutter::EncodableMap& map, const char* key) {
   return std::nullopt;
 }
 
-// Whether url is an http or https link. Only these are opened: the shell
-// would also run a local program or open a network path.
-bool IsWebUrl(const std::string& url) {
+// Whether url is an allowed web or Telegram deep link. Only these schemes are
+// passed to ShellExecuteW so local paths or commands can never be launched.
+bool IsAllowedUrl(const std::string& url) {
   auto starts_with = [&url](const char* prefix) {
     const size_t n = std::strlen(prefix);
     return url.size() > n && _strnicmp(url.c_str(), prefix, n) == 0;
   };
-  return starts_with("http://") || starts_with("https://");
+  return starts_with("http://") || starts_with("https://") ||
+         starts_with("tg://");
 }
 
 }  // namespace
@@ -119,8 +120,8 @@ void DesktopBridge::HandleCall(
       result->Error("bad_args", "openUrl expects a string");
       return;
     }
-    if (!IsWebUrl(*url)) {
-      result->Error("bad_url", "only http and https links are opened");
+    if (!IsAllowedUrl(*url)) {
+      result->Error("bad_url", "only http, https, and tg links are opened");
       return;
     }
     if (!OpenUrl(Wide(*url))) {

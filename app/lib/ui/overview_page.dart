@@ -4045,158 +4045,14 @@ class _UnifiedVpnServerSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ms = MobileStrings.of(context);
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
     final prof = status.activeProfile;
     final isProfileEngine = status.engineMode == 'profiles';
 
-    if (isProfileEngine) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _HomeCard(
-            palette: palette,
-            compact: compact,
-            onTap: onOpenServers ??
-                () => showProfileImportDialog(
-                  context,
-                  core,
-                  activateOnImport: true,
-                ),
-            child: Row(
-              children: [
-                if (prof != null)
-                  ProfileFlagBadge(
-                    countryCode: prof.countryCode,
-                    name: prof.name,
-                    protocol: prof.protocol,
-                    width: compact ? 36 : 44,
-                  )
-                else
-                  Container(
-                    width: compact ? 36 : 44,
-                    height: compact ? 28 : 33,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Icon(Icons.hub_rounded, color: accent, size: 20),
-                  ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: ShapeDecoration(
-                              color: accent.withValues(alpha: 0.16),
-                              shape: const StadiumBorder(),
-                            ),
-                            child: Text(
-                              prof != null
-                                  ? prof.protocol.toUpperCase()
-                                  : 'V2Ray / WARP',
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: accent,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                            ),
-                          ),
-                          if (prof != null && prof.latencyMs > 0)
-                            Text(
-                              '${prof.latencyMs}ms',
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: StatusColors.good,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        prof?.name ??
-                            (isFa
-                                ? 'انتخاب سرور (WARP / V2Ray / موزیلا)'
-                                : 'Select Server (WARP / V2Ray / Mozilla)'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: palette.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        prof != null
-                            ? '${ltr('${prof.server}:${prof.port}')} · ${ms.unifiedChangeServer}'
-                            : ms.unifiedChangeServer,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: palette.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(Icons.chevron_right_rounded, color: accent),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.registerWarp(activate: true),
-                ),
-                icon: const Icon(Icons.cloud_done_rounded, size: 17),
-                label: Text(isFa ? 'ساخت WARP رایگان' : 'Free WARP'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => showProfileImportDialog(
-                  context,
-                  core,
-                  activateOnImport: true,
-                ),
-                icon: const Icon(Icons.add_link_rounded, size: 17),
-                label: Text(isFa ? 'افزودن کانفیگ / ساب' : 'Import / Sub'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.pingProfiles(autoSelect: true),
-                ),
-                icon: const Icon(Icons.bolt_rounded, size: 17),
-                label: Text(isFa ? 'سریع‌ترین پینگ' : 'Fastest Ping'),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-
-    // Mozilla VPN active inside unified VPN mode: keep rich cards + quick server chips
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (status.totalAccounts > 0 && !compact) ...[
+        if (!isProfileEngine && status.totalAccounts > 0 && !compact) ...[
           _QuickLocationChips(
             core: core,
             settings: settings,
@@ -4234,9 +4090,11 @@ class _UnifiedVpnServerSection extends StatelessWidget {
           const SizedBox(height: 10),
           dataCard,
         ],
-        if (status.totalAccounts == 0) ...[
+        if ((isProfileEngine && prof == null) ||
+            (!isProfileEngine && status.totalAccounts == 0)) ...[
           const SizedBox(height: 10),
           Wrap(
+            alignment: WrapAlignment.center,
             spacing: 8,
             runSpacing: 8,
             children: [
@@ -4331,17 +4189,46 @@ class _TgProxyHomeCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: () => runShowingErrors(context, () async {
+              if (tg?.running == true && status.engineMode == 'tg_proxy') {
+                await core.setOn(false);
+              } else {
+                await ensureTgProxyAndGetLink(core);
+              }
+            }),
+            icon: Icon(
+              tg?.running == true
+                  ? Icons.power_off_rounded
+                  : Icons.power_settings_new_rounded,
+              size: 18,
+            ),
+            label: Text(
+              tg?.running == true
+                  ? (isFa ? 'قطع پروکسی تلگرام' : 'Disconnect Telegram Proxy')
+                  : (isFa ? 'اتصال پروکسی تلگرام' : 'Connect Telegram Proxy'),
+            ),
+          ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton.icon(
-                onPressed: () => openTelegramDeepLink(context, mtLink),
+              FilledButton.tonalIcon(
+                onPressed: () => runShowingErrors(context, () async {
+                  final link = await ensureTgProxyAndGetLink(core);
+                  if (!context.mounted) return;
+                  await openTelegramDeepLink(context, link.isNotEmpty ? link : mtLink);
+                }),
                 icon: const Icon(Icons.telegram, size: 18),
                 label: Text(ms.connectTelegramTap),
               ),
               OutlinedButton.icon(
-                onPressed: () => openTelegramDeepLink(context, socksLink),
+                onPressed: () => runShowingErrors(context, () async {
+                  final link = await ensureTgProxyAndGetLink(core, socks: true);
+                  if (!context.mounted) return;
+                  await openTelegramDeepLink(context, link.isNotEmpty ? link : socksLink);
+                }),
                 icon: const Icon(Icons.call_rounded, size: 16),
                 label: Text(ms.connectTelegramSocksTap),
               ),

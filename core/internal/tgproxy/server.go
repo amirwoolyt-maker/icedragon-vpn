@@ -321,12 +321,33 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 			if IsCooldownError(err) && s.pool != nil {
 				s.pool.MarkCooldown(host, 45*time.Second)
 			}
-			// Media Rescue fallback: try the canonical DC IP directly under TLS SNI.
-			if s.cfg.MediaRescue && sc.scheme == "wss" && targetIP != "" {
+			// Fallback 1: canonical WebSocket CDN Anycast IP under TLS SNI (bypassing poisoned ISP DNS).
+			if sc.scheme == "wss" && targetIP != "" {
 				opts.ConnectAddr = net.JoinHostPort(targetIP, sc.port)
+				opts.UseTLSSplit = true
 				if ws2, err2 := DialWS(ctx, opts); err2 == nil {
-					s.mediaRescueHits.Add(1)
+					if isMedia && s.cfg.MediaRescue {
+						s.mediaRescueHits.Add(1)
+					}
 					return ws2, host, nil
+				}
+			}
+			// Fallback 2: resolve host via DoH + HelloSplit if BaseDial isn't overridden in tests.
+			if s.cfg.BaseDial == nil && sc.scheme == "wss" {
+				if ips, derr := hellosplit.LookupA(ctx, host); derr == nil {
+					for _, ip := range ips {
+						if ip == targetIP {
+							continue
+						}
+						opts.ConnectAddr = net.JoinHostPort(ip, sc.port)
+						opts.UseTLSSplit = true
+						if ws3, err3 := DialWS(ctx, opts); err3 == nil {
+							if isMedia && s.cfg.MediaRescue {
+								s.mediaRescueHits.Add(1)
+							}
+							return ws3, host, nil
+						}
+					}
 				}
 			}
 		}

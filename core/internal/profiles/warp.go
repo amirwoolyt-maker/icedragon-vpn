@@ -140,9 +140,63 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 			Keepalive:      25,
 		},
 	}
+	if client == nil && strings.TrimSpace(baseURL) == "" {
+		p = selectReachableWARPEndpoint(ctx, p)
+	}
 	p.RawURI = BuildWireGuardShareURI(p)
 	p.ComputeID()
 	return p, nil
+}
+
+// selectReachableWARPEndpoint tests the registered WARP endpoint plus clean
+// Anycast IP/port fallbacks in parallel so filtered ISPs get a working port automatically.
+func selectReachableWARPEndpoint(ctx context.Context, base Profile) Profile {
+	cands := []struct {
+		host string
+		port int
+	}{
+		{base.Server, base.Port},
+		{base.Server, 500},
+		{base.Server, 4500},
+		{"162.159.192.9", 2408},
+		{"162.159.193.10", 500},
+		{"188.114.97.3", 4500},
+		{"188.114.96.3", 1701},
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	type res struct {
+		host string
+		port int
+		rtt  int
+	}
+	ch := make(chan res, len(cands))
+	for _, c := range cands {
+		cand := base
+		cand.Server = c.host
+		cand.Port = c.port
+		go func(h string, pt int, p Profile) {
+			rtt := PingProfile(probeCtx, p, "")
+			ch <- res{host: h, port: pt, rtt: rtt}
+		}(c.host, c.port, cand)
+	}
+	bestHost, bestPort, bestRTT := base.Server, base.Port, -1
+	for i := 0; i < len(cands); i++ {
+		select {
+		case r := <-ch:
+			if r.rtt > 0 && (bestRTT <= 0 || r.rtt < bestRTT) {
+				bestHost, bestPort, bestRTT = r.host, r.port, r.rtt
+			}
+		case <-probeCtx.Done():
+			i = len(cands)
+		}
+	}
+	if bestRTT > 0 {
+		base.Server = bestHost
+		base.Port = bestPort
+		base.LatencyMs = bestRTT
+	}
+	return base
 }
 
 type warpRegResult struct {

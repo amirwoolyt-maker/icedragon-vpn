@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -13,30 +12,61 @@ import '../platform.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
 
-/// Opens a Telegram proxy deep link cleanly on mobile (`tg://`) and converts it
-/// to Telegram's universal `https://t.me/...` link on Windows where the shell
-/// runner permits HTTP/HTTPS only, also copying the raw link to the clipboard.
+/// Opens a Telegram proxy deep link directly in Telegram (`tg://proxy` / `tg://socks`),
+/// copying the link first and falling back to `https://t.me/...` only if no Telegram
+/// desktop/mobile handler opens the `tg://` scheme.
 Future<void> openTelegramDeepLink(BuildContext context, String rawLink) async {
   if (rawLink.isEmpty) return;
   await Clipboard.setData(ClipboardData(text: rawLink));
-  var launchUrl = rawLink;
-  if (Platform.isWindows && launchUrl.startsWith('tg://')) {
-    launchUrl = launchUrl.replaceFirst('tg://', 'https://t.me/');
+  var ok = await openUrl(rawLink);
+  if (!ok && rawLink.startsWith('tg://')) {
+    ok = await openUrl(rawLink.replaceFirst('tg://', 'https://t.me/'));
   }
-  final ok = await openUrl(launchUrl);
   if (!context.mounted) return;
   final isFa = Localizations.localeOf(context).languageCode == 'fa';
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(
         ok
-            ? (isFa ? 'لینک در تلگرام باز و در کلیپ‌بورد کپی شد' : 'Opened Telegram & copied link')
-            : (isFa ? 'در کلیپ‌بورد کپی شد (تلگرام روی سیستم یافت نشد)' : 'Copied to clipboard'),
+            ? (isFa ? 'درخواست باز کردن تلگرام ارسال و لینک کپی شد' : 'Opened Telegram & copied link')
+            : (isFa ? 'لینک در کلیپ‌بورد کپی شد (تلگرام روی سیستم یافت نشد)' : 'Copied to clipboard'),
       ),
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 2),
     ),
   );
+}
+
+/// Ensures the built-in Telegram proxy is enabled and running cleanly before
+/// returning a fresh, ready-to-connect link (MTProto `tg://proxy` or SOCKS5).
+Future<String> ensureTgProxyAndGetLink(
+  CoreController core, {
+  bool socks = false,
+}) async {
+  var st = await core.tgProxyStatus();
+  if (!st.stats.running) {
+    final currentEngine = core.status?.engineMode ?? 'mozilla';
+    if (currentEngine == 'mozilla' || currentEngine == 'tg_proxy') {
+      await core.activateProfile('', engineMode: 'tg_proxy');
+    } else {
+      await core.editSettings((cfg) {
+        final tg = Map<String, Object?>.from(
+          (cfg['telegram_proxy'] as Map<String, Object?>?) ?? const {},
+        );
+        tg['enabled'] = true;
+        cfg['telegram_proxy'] = tg;
+      });
+    }
+    if (!(core.status?.proxyOn ?? false)) {
+      await core.setOn(true);
+    }
+    for (var i = 0; i < 12; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      st = await core.tgProxyStatus();
+      if (st.stats.running) break;
+    }
+  }
+  return socks ? st.stats.socksLink : st.stats.mtprotoLink;
 }
 
 /// Interactive Import Config / Link / Subscription dialog shared across Home & Settings.
@@ -120,10 +150,30 @@ class _ProfileImportDialogState extends State<_ProfileImportDialog> {
                     onPressed: _busy
                         ? null
                         : () async {
-                            final data = await Clipboard.getData('text/plain');
-                            if (data?.text != null && data!.text!.trim().isNotEmpty) {
-                              _inputCtrl.text = data.text!.trim();
+                            final data = await Clipboard.getData(Clipboard.kTextPlain);
+                            final text = data?.text?.trim() ?? '';
+                            if (!mounted) return;
+                            if (text.isEmpty) {
+                              setState(() {
+                                _errText = isFa
+                                    ? 'کلیپ‌بورد خالی است یا متن معتبری کپی نشده است.'
+                                    : 'Clipboard is empty.';
+                              });
+                              return;
                             }
+                            final lower = text.toLowerCase();
+                            final isSingleSub = !text.contains('\n') &&
+                                !text.contains('\r') &&
+                                (lower.startsWith('http://') || lower.startsWith('https://'));
+                            setState(() {
+                              _errText = null;
+                              if (isSingleSub) {
+                                _subCtrl.text = text;
+                                _inputCtrl.clear();
+                              } else {
+                                _inputCtrl.text = text;
+                              }
+                            });
                           },
                     icon: const Icon(Icons.content_paste_rounded, size: 16),
                     label: Text(isFa ? 'از کلیپ‌بورد' : 'Paste'),
@@ -212,9 +262,18 @@ class _ProfileImportDialogState extends State<_ProfileImportDialog> {
                     _errText = null;
                   });
                   try {
+                    final rawLower = raw.toLowerCase();
+                    final looksLikeSubUrl = !raw.contains('\n') &&
+                        !raw.contains('\r') &&
+                        (rawLower.startsWith('http://') || rawLower.startsWith('https://'));
                     if (sub.isNotEmpty) {
                       await widget.core.fetchSubscription(
                         sub,
+                        activate: widget.activateOnImport,
+                      );
+                    } else if (looksLikeSubUrl) {
+                      await widget.core.fetchSubscription(
+                        raw,
                         activate: widget.activateOnImport,
                       );
                     } else {
@@ -434,39 +493,101 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                 ],
               ),
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: (stats?.mtprotoLink.isNotEmpty ?? false)
-                        ? () => openTelegramDeepLink(context, stats!.mtprotoLink)
-                        : null,
-                    icon: const Icon(Icons.send_rounded, size: 18),
-                    label: Text(isFa ? 'اتصال یک‌کلیکی (MTProto)' : 'Connect MTProto'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: (stats?.socksLink.isNotEmpty ?? false)
-                        ? () => openTelegramDeepLink(context, stats!.socksLink)
-                        : null,
-                    icon: const Icon(Icons.call_rounded, size: 18),
-                    label: Text(isFa ? 'اتصال SOCKS5 (تماس)' : 'Connect SOCKS5'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: (stats?.mtprotoLink.isNotEmpty ?? false)
-                        ? () => showQrShareDialog(
+              Builder(
+                builder: (context) {
+                  final hostPort = _listenCtrl.text.trim().isNotEmpty
+                      ? _listenCtrl.text.trim()
+                      : '127.0.0.1:1443';
+                  final hp = hostPort.split(':');
+                  final host = hp.isNotEmpty && hp[0].isNotEmpty ? hp[0] : '127.0.0.1';
+                  final port = hp.length > 1 ? hp[1] : '1443';
+                  final fallbackMt = 'tg://proxy?server=$host&port=$port&secret=$secret';
+                  final sp = _socksCtrl.text.trim().split(':');
+                  final sHost = sp.isNotEmpty && sp[0].isNotEmpty ? sp[0] : '127.0.0.1';
+                  final sPort = sp.length > 1 ? sp[1] : '10808';
+                  final fallbackSocks = 'tg://socks?server=$sHost&port=$sPort';
+                  final effectiveMt = (stats?.mtprotoLink.isNotEmpty ?? false) ? stats!.mtprotoLink : fallbackMt;
+                  final effectiveSocks = (stats?.socksLink.isNotEmpty ?? false) ? stats!.socksLink : fallbackSocks;
+                  final running = stats?.running ?? false;
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () async {
+                          if (running && proxyOnly) {
+                            await widget.core.setOn(false);
+                          } else {
+                            await widget.core.activateProfile('', engineMode: 'tg_proxy');
+                            if (!(widget.core.status?.proxyOn ?? false)) {
+                              await widget.core.setOn(true);
+                            }
+                          }
+                          await _refresh();
+                        },
+                        icon: Icon(running ? Icons.power_off_rounded : Icons.power_settings_new_rounded, size: 18),
+                        label: Text(
+                          running
+                              ? (isFa ? 'قطع پروکسی تلگرام' : 'Disconnect Telegram Proxy')
+                              : (isFa ? 'اتصال پروکسی تلگرام' : 'Connect Telegram Proxy'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              final link = await ensureTgProxyAndGetLink(widget.core);
+                              await _refresh();
+                              if (!context.mounted) return;
+                              await openTelegramDeepLink(context, link.isNotEmpty ? link : effectiveMt);
+                            },
+                            icon: const Icon(Icons.send_rounded, size: 18),
+                            label: Text(isFa ? 'باز کردن در تلگرام (MTProto)' : 'Connect MTProto'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final link = await ensureTgProxyAndGetLink(widget.core, socks: true);
+                              await _refresh();
+                              if (!context.mounted) return;
+                              await openTelegramDeepLink(context, link.isNotEmpty ? link : effectiveSocks);
+                            },
+                            icon: const Icon(Icons.call_rounded, size: 18),
+                            label: Text(isFa ? 'اتصال SOCKS5 (تماس)' : 'Connect SOCKS5'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: effectiveMt));
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(isFa ? 'لینک پروکسی در کلیپ‌بورد کپی شد' : 'Proxy link copied'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            label: Text(isFa ? 'کپی لینک' : 'Copy'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => showQrShareDialog(
                               context,
                               title: isFa ? 'بارکد QR پروکسی تلگرام' : 'Telegram Proxy QR',
-                              payload: stats!.mtprotoLink,
+                              payload: effectiveMt,
                               subtitle: isFa
                                   ? 'با دوربین یا تلگرام گوشی دیگر اسکن کنید'
                                   : 'Scan with another phone to connect Telegram',
-                            )
-                        : null,
-                    icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                    label: Text(isFa ? 'نمایش QR' : 'QR Code'),
-                  ),
-                ],
+                            ),
+                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                            label: Text(isFa ? 'نمایش QR' : 'QR Code'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
               if (stats != null) ...[
                 const SizedBox(height: 10),
