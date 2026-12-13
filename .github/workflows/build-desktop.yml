@@ -233,10 +233,10 @@ jobs:
                       maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
                   }
               }
-          }
-          allprojects {
-              repositories {
-                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+              dependencyResolutionManagement {
+                  repositories {
+                      maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
+                  }
               }
           }
           EOF
