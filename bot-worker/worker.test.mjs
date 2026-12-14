@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import worker from "./worker.js";
+
+function makeMockKV() {
+  const store = new Map();
+  return {
+    async get(k) { return store.has(k) ? store.get(k) : null; },
+    async put(k, v) { store.set(k, String(v)); },
+    async delete(k) { store.delete(k); },
+    _store: store,
+  };
+}
+
+function makeEnv(tgCalls, kv = makeMockKV()) {
+  return {
+    BOT_KV: kv,
+    TG_BOT_TOKEN: "test-token",
+    ADMIN_ID: "6361415796",
+    WEBHOOK_SECRET: "",
+    _tgCalls: tgCalls,
+  };
+}
+
+async function runUpdate(update, env, fetchMock) {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = fetchMock;
+  try {
+    const promises = [];
+    const ctx = { waitUntil(p) { promises.push(p); } };
+    const req = new Request("https://bot.example/telegram/webhook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(update),
+    });
+    const res = await worker.fetch(req, env, ctx);
+    await Promise.all(promises);
+    return res;
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
+  it("handles full buyer flow: /start -> plan -> BNB live price -> screenshot -> admin approve -> /api/redeem & /api/status", async () => {
+    const tgCalls = [];
+    const env = makeEnv(tgCalls);
+    const mockFetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("coingecko.com")) {
+        return new Response(JSON.stringify({ binancecoin: { usd: 625 } }), { status: 200 });
+      }
+      if (u.includes("api.telegram.org")) {
+        tgCalls.push({ method: u.split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    // 1. Buyer sends /start
+    await runUpdate({ message: { chat: { id: 999 }, from: { id: 999, username: "buyer1" }, text: "/start" } }, env, mockFetch);
+    assert.equal(tgCalls.at(-1).method, "sendMessage");
+    assert.equal(tgCalls.at(-1).body.reply_markup.inline_keyboard.length, 3);
+
+    // 2. Buyer selects 1-month plan ($0.50)
+    await runUpdate({ callback_query: { id: "cq1", from: { id: 999 }, message: { chat: { id: 999 }, message_id: 101 }, data: "plan:1m" } }, env, mockFetch);
+    assert.equal(tgCalls.at(-1).method, "editMessageText");
+    assert.ok(tgCalls.at(-1).body.text.includes("0.5 USD"));
+
+    // 3. Buyer selects BNB -> computes 0.5 / 625 = 0.0008 BNB
+    await runUpdate({ callback_query: { id: "cq2", from: { id: 999 }, message: { chat: { id: 999 }, message_id: 101 }, data: "coin:1m:BNB" } }, env, mockFetch);
+    const invoiceText = tgCalls.at(-1).body.text;
+    assert.ok(invoiceText.includes("0.0008 BNB"), `Unexpected invoice: ${invoiceText}`);
+
+    // 4. Buyer sends screenshot photo -> forwarded to admin 6361415796 with Approve/Reject buttons
+    await runUpdate({
+      message: {
+        chat: { id: 999 },
+        from: { id: 999, username: "buyer1" },
+        photo: [{ file_id: "photo-file-1" }],
+      },
+    }, env, mockFetch);
+    const adminMsg = tgCalls.find((c) => c.method === "sendPhoto" && c.body.chat_id === "6361415796");
+    assert.ok(adminMsg, "Expected screenshot forwarded to admin");
+    const approveBtn = adminMsg.body.reply_markup.inline_keyboard[0][0].callback_data;
+    assert.ok(approveBtn.startsWith("ord_ok:ORD-"));
+
+    // 5. Admin clicks Approve -> generates ICE-PRO-XXXX-XXXX key & sends to buyer
+    await runUpdate({ callback_query: { id: "cq3", from: { id: 6361415796 }, message: { chat: { id: 6361415796 }, message_id: 202 }, data: approveBtn } }, env, mockFetch);
+    const buyerKeyMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === "999" && c.body.text.includes("ICE-PRO-"));
+    assert.ok(buyerKeyMsg, "Expected activation key delivered to buyer");
+    const codeMatch = buyerKeyMsg.body.text.match(/ICE-PRO-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+    assert.ok(codeMatch, "Expected valid ICE-PRO key format");
+    const code = codeMatch[0];
+
+    // 6. App /api/redeem up to 3 devices, 4th device rejected
+    for (const dev of ["d1", "d2", "d3"]) {
+      const r = await worker.fetch(new Request("https://bot.example/api/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, device_id: dev }),
+      }), env, { waitUntil() {} });
+      const j = await r.json();
+      assert.equal(r.status, 200);
+      assert.equal(j.ok, true);
+      assert.equal(j.days_left, 30);
+    }
+    const r4 = await worker.fetch(new Request("https://bot.example/api/redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, device_id: "d4" }),
+    }), env, { waitUntil() {} });
+    assert.equal(r4.status, 403);
+
+    // 7. App /api/status confirms active
+    const stRes = await worker.fetch(new Request(`https://bot.example/api/status?code=${code}&device_id=d1`), env, { waitUntil() {} });
+    const stJson = await stRes.json();
+    assert.equal(stJson.ok, true);
+    assert.equal(stJson.active, true);
+  });
+
+  it("supports admin wallet editing, manual key creation, and license toggle/extend", async () => {
+    const tgCalls = [];
+    const env = makeEnv(tgCalls);
+    const mockFetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("api.telegram.org")) {
+        tgCalls.push({ method: u.split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 300 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    // Admin opens /admin
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/admin" } }, env, mockFetch);
+    assert.ok(tgCalls.at(-1).body.text.includes("پنل مدیریت"));
+
+    // Admin edits TRX wallet
+    await runUpdate({ callback_query: { id: "a1", from: { id: 6361415796 }, message: { chat: { id: 6361415796 }, message_id: 300 }, data: "adm_wedit:TRX" } }, env, mockFetch);
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "TNewTronWalletAddress12345" } }, env, mockFetch);
+    assert.ok(tgCalls.some((c) => c.body.text?.includes("TNewTronWalletAddress12345")));
+
+    // Admin creates manual 12h key
+    await runUpdate({ callback_query: { id: "a2", from: { id: 6361415796 }, message: { chat: { id: 6361415796 }, message_id: 300 }, data: "adm_manual" } }, env, mockFetch);
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "12h" } }, env, mockFetch);
+    const manualMsg = tgCalls.find((c) => c.body.text?.includes("کد دستی جدید") && c.body.text?.includes("ICE-PRO-"));
+    assert.ok(manualMsg);
+  });
+});

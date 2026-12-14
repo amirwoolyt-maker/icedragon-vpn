@@ -1,0 +1,923 @@
+// IceDragon VIP Telegram Sales & Licensing Worker (Cloudflare Workers + KV)
+// Bindings required:
+//   KV: BOT_KV
+//   Env/Secrets: TG_BOT_TOKEN, ADMIN_ID (default "6361415796"), WEBHOOK_SECRET (optional)
+
+const DEFAULT_ADMIN_ID = "6361415796";
+
+const PLANS = [
+  { id: "1m", title: "پلن ماهانه (۱ ماهه)", button: "⭐ ۱ ماهه — 0.5 دلار (۳۰ روز)", usd: 0.5, hours: 30 * 24, lifetime: false },
+  { id: "1y", title: "پلن سالانه (۱ ساله)", button: "🌟 ۱ ساله — 2.0 دلار (۳۶۵ روز)", usd: 2.0, hours: 365 * 24, lifetime: false },
+  { id: "life", title: "پلن مادام‌العمر (دائمی)", button: "👑 مادام‌العمر (دائمی) — 4.0 دلار", usd: 4.0, hours: 0, lifetime: true },
+];
+
+const COINS = {
+  TRX: { code: "TRX", label: "🔴 ترون (TRX)", coingecko: "tron", binance: "TRXUSDT", decimals: 4 },
+  BNB: { code: "BNB", label: "🟡 بی ان بی (BNB - BEP20)", coingecko: "binancecoin", binance: "BNBUSDT", decimals: 4 },
+  TON: { code: "TON", label: "💎 تون (TON)", coingecko: "the-open-network", binance: "TONUSDT", decimals: 4 },
+};
+
+const DEFAULT_WALLETS = {
+  TRX: "TSTMx8Z9sHfCK7cBhvkFZP4hdW3BNX6TYt",
+  BNB: "0xbe236d596fC787be9F42E8a4966c5c6337211F2f",
+  TON: "UQCB8CM4ihJWboHve1X7urlC4AhNs1SpyjM_v4J5aJSElgZt",
+};
+
+const MAX_DEVICES = 3;
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders() });
+    }
+
+    // App Licensing API: POST /api/redeem
+    if (path === "/api/redeem" && request.method === "POST") {
+      return handleApiRedeem(request, env);
+    }
+
+    // App Licensing API: GET /api/status
+    if (path === "/api/status" && request.method === "GET") {
+      return handleApiStatus(url, env);
+    }
+
+    // One-click webhook setup helper
+    if (path === "/setup" && request.method === "GET") {
+      return handleSetupWebhook(url, env);
+    }
+
+    // Telegram Webhook
+    if ((path === "/telegram/webhook" || path === "/webhook") && request.method === "POST") {
+      const expectedSecret = (env.WEBHOOK_SECRET || "").trim();
+      if (expectedSecret) {
+        const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+        if (got !== expectedSecret) {
+          return new Response("Forbidden", { status: 403 });
+        }
+      }
+      const update = await request.json().catch(() => null);
+      if (update) {
+        ctx.waitUntil(handleTelegramUpdate(update, env));
+      }
+      return jsonResponse({ ok: true });
+    }
+
+    if (path === "/" && request.method === "GET") {
+      return jsonResponse({ ok: true, service: "icedragon-vip-bot", status: "running" });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
+
+function corsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Date": new Date().toUTCString(),
+      ...corsHeaders(),
+    },
+  });
+}
+
+function getAdminId(env) {
+  return String(env.ADMIN_ID || DEFAULT_ADMIN_ID).trim();
+}
+
+// ============================================================================
+// KV Storage Helpers
+// ============================================================================
+
+async function kvGetJson(env, key, fallback = null) {
+  const raw = await env.BOT_KV.get(key);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+async function kvPutJson(env, key, val) {
+  await env.BOT_KV.put(key, JSON.stringify(val));
+}
+
+async function getWallets(env) {
+  const saved = await kvGetJson(env, "config:wallets", null);
+  return { ...DEFAULT_WALLETS, ...(saved || {}) };
+}
+
+async function saveWallets(env, wallets) {
+  await kvPutJson(env, "config:wallets", wallets);
+}
+
+async function getUserState(env, userId) {
+  return kvGetJson(env, `state:${userId}`, { step: "idle" });
+}
+
+async function setUserState(env, userId, state) {
+  if (!state || state.step === "idle") {
+    await env.BOT_KV.delete(`state:${userId}`);
+  } else {
+    await kvPutJson(env, `state:${userId}`, state);
+  }
+}
+
+async function getLicense(env, code) {
+  return kvGetJson(env, `lic:${code.toUpperCase()}`, null);
+}
+
+async function saveLicense(env, lic) {
+  await kvPutJson(env, `lic:${lic.code}`, lic);
+  const recent = (await kvGetJson(env, "lic_recent", [])) || [];
+  const next = [lic.code, ...recent.filter((c) => c !== lic.code)].slice(0, 20);
+  await kvPutJson(env, "lic_recent", next);
+}
+
+async function getRecentLicenseCodes(env) {
+  return (await kvGetJson(env, "lic_recent", [])) || [];
+}
+
+async function getOrder(env, orderId) {
+  return kvGetJson(env, `ord:${orderId}`, null);
+}
+
+async function saveOrder(env, order) {
+  await kvPutJson(env, `ord:${order.id}`, order);
+}
+
+// ============================================================================
+// Crypto Price Engine (CoinGecko + Binance fallback, 60s cache)
+// ============================================================================
+
+export async function fetchUsdPrice(coinCode, env) {
+  const coin = COINS[coinCode];
+  if (!coin) throw new Error("Unsupported coin");
+
+  const cacheKey = `price:${coinCode}`;
+  const cached = await kvGetJson(env, cacheKey, null);
+  if (cached && Date.now() - cached.ts < 60_000 && cached.usd > 0) {
+    return cached.usd;
+  }
+
+  let usd = 0;
+  // 1. Try CoinGecko
+  try {
+    const r = await fetch(
+      `https://api.coingecko.com/api/v3/simple/price?ids=${coin.coingecko}&vs_currencies=usd`,
+      { headers: { "User-Agent": "IceDragonVIPBot/1.0" } }
+    );
+    if (r.ok) {
+      const j = await r.json();
+      usd = Number(j?.[coin.coingecko]?.usd || 0);
+    }
+  } catch {}
+
+  // 2. Fallback to Binance
+  if (!(usd > 0)) {
+    try {
+      const r = await fetch(
+        `https://api.binance.com/api/v3/ticker/price?symbol=${coin.binance}`
+      );
+      if (r.ok) {
+        const j = await r.json();
+        usd = Number(j?.price || 0);
+      }
+    } catch {}
+  }
+
+  if (usd > 0) {
+    await kvPutJson(env, cacheKey, { usd, ts: Date.now() });
+    return usd;
+  }
+
+  // Last resort: stale cache if available
+  if (cached && cached.usd > 0) return cached.usd;
+  throw new Error("Failed to fetch live crypto price");
+}
+
+// ============================================================================
+// License Generation & App API (/api/redeem, /api/status)
+// ============================================================================
+
+function randomChars(len) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+export function generateLicenseCode() {
+  return `ICE-PRO-${randomChars(4)}-${randomChars(4)}`;
+}
+
+function generateOrderId() {
+  const a = String(Math.floor(100000 + Math.random() * 900000));
+  const b = String(Math.floor(1000 + Math.random() * 9000));
+  return `ORD-${a}-${b}`;
+}
+
+function computeLicenseState(lic, nowMs = Date.now()) {
+  if (!lic || !lic.enabled) {
+    return { active: false, daysLeft: 0, expiresAt: "" };
+  }
+  if (lic.lifetime) {
+    return { active: true, daysLeft: 36500, expiresAt: "" };
+  }
+  if (!lic.activated_at) {
+    const days = Math.max(1, Math.ceil((lic.duration_hours || 720) / 24));
+    return { active: true, daysLeft: days, expiresAt: "" };
+  }
+  const expMs = lic.expires_at ? Date.parse(lic.expires_at) : 0;
+  const remMs = expMs - nowMs;
+  if (remMs <= 0) {
+    return { active: false, daysLeft: 0, expiresAt: lic.expires_at || "" };
+  }
+  return {
+    active: true,
+    daysLeft: Math.max(1, Math.ceil(remMs / 86_400_000)),
+    expiresAt: lic.expires_at || "",
+  };
+}
+
+async function handleApiRedeem(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const code = String(body.code || "").trim().toUpperCase();
+  const deviceId = String(body.device_id || "").trim();
+
+  if (!code) {
+    return jsonResponse({ ok: false, error: "کد لایسنس وارد نشده است." }, 400);
+  }
+  const lic = await getLicense(env, code);
+  if (!lic) {
+    return jsonResponse({ ok: false, error: "کد لایسنس نامعتبر است." }, 404);
+  }
+  if (!lic.enabled) {
+    return jsonResponse({ ok: false, error: "این لایسنس غیرفعال یا مسدود شده است." }, 403);
+  }
+
+  const nowMs = Date.now();
+  if (!lic.activated_at) {
+    lic.activated_at = new Date(nowMs).toISOString();
+    if (!lic.lifetime) {
+      const durMs = (lic.duration_hours || 720) * 3600_000;
+      lic.expires_at = new Date(nowMs + durMs).toISOString();
+    }
+  }
+
+  const state = computeLicenseState(lic, nowMs);
+  if (!state.active) {
+    await saveLicense(env, lic);
+    return jsonResponse({ ok: false, error: "مدت اعتبار این لایسنس به پایان رسیده است." }, 403);
+  }
+
+  lic.devices = Array.isArray(lic.devices) ? lic.devices : [];
+  if (deviceId && !lic.devices.includes(deviceId)) {
+    if (lic.devices.length >= (lic.max_devices || MAX_DEVICES)) {
+      return jsonResponse(
+        { ok: false, error: `سقف مجاز دستگاه‌ها (${lic.max_devices || MAX_DEVICES} دستگاه) پر شده است.` },
+        403
+      );
+    }
+    lic.devices.push(deviceId);
+  }
+  await saveLicense(env, lic);
+
+  return jsonResponse({
+    ok: true,
+    active: true,
+    plan: lic.plan_label || "VIP",
+    expires_at: state.expiresAt,
+    days_left: state.daysLeft,
+    is_lifetime: Boolean(lic.lifetime),
+  });
+}
+
+async function handleApiStatus(url, env) {
+  const code = (url.searchParams.get("code") || "").trim().toUpperCase();
+  const deviceId = (url.searchParams.get("device_id") || "").trim();
+  if (!code) {
+    return jsonResponse({ ok: false, active: false }, 400);
+  }
+  const lic = await getLicense(env, code);
+  if (!lic) {
+    return jsonResponse({ ok: false, active: false }, 404);
+  }
+  const state = computeLicenseState(lic, Date.now());
+  if (!state.active) {
+    return jsonResponse({ ok: false, active: false, plan: lic.plan_label || "VIP" });
+  }
+  if (deviceId && Array.isArray(lic.devices) && lic.devices.length > 0 && !lic.devices.includes(deviceId)) {
+    if (lic.devices.length >= (lic.max_devices || MAX_DEVICES)) {
+      return jsonResponse({ ok: false, active: false, error: "device_limit_reached" });
+    }
+  }
+  return jsonResponse({
+    ok: true,
+    active: true,
+    plan: lic.plan_label || "VIP",
+    expires_at: state.expiresAt,
+    days_left: state.daysLeft,
+    is_lifetime: Boolean(lic.lifetime),
+  });
+}
+
+// ============================================================================
+// Telegram API Helpers
+// ============================================================================
+
+async function tgCall(env, method, payload) {
+  const token = (env.TG_BOT_TOKEN || "").trim();
+  if (!token) throw new Error("Missing TG_BOT_TOKEN");
+  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+async function sendMessage(env, chatId, text, replyMarkup = null) {
+  const payload = { chat_id: chatId, text };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return tgCall(env, "sendMessage", payload);
+}
+
+async function editMessage(env, chatId, messageId, text, replyMarkup = null) {
+  const payload = { chat_id: chatId, message_id: messageId, text };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  return tgCall(env, "editMessageText", payload);
+}
+
+async function answerCallback(env, callbackQueryId, text = "") {
+  return tgCall(env, "answerCallbackQuery", { callback_query_id: callbackQueryId, text });
+}
+
+async function handleSetupWebhook(url, env) {
+  const webhookUrl = `${url.origin}/telegram/webhook`;
+  const payload = { url: webhookUrl };
+  const sec = (env.WEBHOOK_SECRET || "").trim();
+  if (sec) payload.secret_token = sec;
+  const out = await tgCall(env, "setWebhook", payload);
+  return jsonResponse({ webhook_url: webhookUrl, telegram: out });
+}
+
+// ============================================================================
+// Telegram Bot Handlers
+// ============================================================================
+
+async function handleTelegramUpdate(update, env) {
+  if (update.callback_query) {
+    return handleCallback(update.callback_query, env);
+  }
+  if (update.message) {
+    return handleMessage(update.message, env);
+  }
+}
+
+async function handleMessage(msg, env) {
+  const chatId = String(msg.chat?.id || "");
+  const userId = String(msg.from?.id || chatId);
+  const text = (msg.text || "").trim();
+  const isAdmin = userId === getAdminId(env);
+
+  if (text === "/start") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendPlansMenu(env, chatId);
+  }
+
+  if (text === "/admin" && isAdmin) {
+    await setUserState(env, userId, { step: "idle" });
+    return sendAdminMenu(env, chatId);
+  }
+
+  const state = await getUserState(env, userId);
+
+  // Admin interactive states
+  if (isAdmin && state.step && state.step.startsWith("admin_")) {
+    if (state.step === "admin_manual_duration") {
+      return handleAdminManualDuration(env, chatId, userId, text);
+    }
+    if (state.step === "admin_search_license") {
+      await setUserState(env, userId, { step: "idle" });
+      const lic = await getLicense(env, text.toUpperCase());
+      if (!lic) {
+        return sendMessage(env, chatId, `❌ لایسنسی با کد ${text} پیدا نشد.`, adminBackKeyboard());
+      }
+      return sendLicenseDetails(env, chatId, null, lic);
+    }
+    if (state.step === "admin_edit_wallet") {
+      const coin = state.coin;
+      if (!COINS[coin]) {
+        await setUserState(env, userId, { step: "idle" });
+        return sendAdminMenu(env, chatId);
+      }
+      const wallets = await getWallets(env);
+      wallets[coin] = text;
+      await saveWallets(env, wallets);
+      await setUserState(env, userId, { step: "idle" });
+      await sendMessage(env, chatId, `✅ آدرس ولت ${coin} با موفقیت به روز شد:\n${text}`);
+      return sendWalletsMenu(env, chatId);
+    }
+    if (state.step === "admin_reject_reason") {
+      const order = await getOrder(env, state.orderId);
+      await setUserState(env, userId, { step: "idle" });
+      if (!order) return sendMessage(env, chatId, "❌ سفارش پیدا نشد.");
+      order.status = "rejected";
+      order.reject_reason = text;
+      await saveOrder(env, order);
+      await sendMessage(
+        env,
+        order.user_id,
+        `❌ متأسفانه سفارش ${order.id} تایید نشد.\n📝 دلیل: ${text}\n\nمی‌توانید مجدداً اقدام کنید یا /start را بزنید.`
+      );
+      return sendMessage(env, chatId, `❌ سفارش ${order.id} رد شد و دلیل برای خریدار ارسال گردید.`);
+    }
+  }
+
+  // Buyer waiting for payment proof (screenshot photo OR transaction hash/link)
+  if (state.step === "awaiting_proof") {
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    const hasDoc = Boolean(msg.document);
+    if (!hasPhoto && !hasDoc && !text) {
+      return sendMessage(env, chatId, "لطفاً اسکرین‌شات واریز یا لینک/هش تراکنش را ارسال کنید.");
+    }
+    return handleBuyerProofSubmission(env, msg, state);
+  }
+
+  // Fallback prompt
+  return sendMessage(env, chatId, "🐉 لطفاً از دکمه‌های زیر برای انتخاب پلن استفاده کنید یا دستور /start را بفرستید.", {
+    inline_keyboard: [[{ text: "🚀 مشاهده پلن‌های VIP", callback_data: "show_plans" }]],
+  });
+}
+
+async function sendPlansMenu(env, chatId, messageId = null) {
+  const text =
+    "🐉 به ربات رسمی فعال‌سازی اشتراک IceDragon VIP خوش آمدید!\n\n" +
+    "⚡ با فعال‌سازی نسخه Pro از امکانات ویژه بهره‌مند می‌شوید:\n" +
+    "• اتصال به پرسرعت‌ترین سرورهای اختصاصی VIP\n" +
+    "• تست نامحدود پینگ DNS و انتخاب سریع‌ترین سرور\n" +
+    "• قابلیت Split DNS و پشتیبانی در اولویت\n\n" +
+    "👇 لطفاً پلن مورد نظر خود را انتخاب کنید:";
+
+  const markup = {
+    inline_keyboard: PLANS.map((p) => [{ text: p.button, callback_data: `plan:${p.id}` }]),
+  };
+  if (messageId) return editMessage(env, chatId, messageId, text, markup);
+  return sendMessage(env, chatId, text, markup);
+}
+
+async function sendCurrencyMenu(env, chatId, messageId, planId) {
+  const plan = PLANS.find((p) => p.id === planId);
+  if (!plan) return;
+  const text =
+    `💎 پلن انتخابی: ${plan.title}\n` +
+    `💰 مبلغ دلاری: ${plan.usd} USD\n\n` +
+    "🪙 لطفاً ارز دیجیتال مورد نظر برای پرداخت (با نرخ لحظه‌ای روز دنیا) را انتخاب کنید:";
+
+  const markup = {
+    inline_keyboard: [
+      ...Object.values(COINS).map((c) => [{ text: c.label, callback_data: `coin:${plan.id}:${c.code}` }]),
+      [{ text: "🔙 بازگشت به پلن‌ها", callback_data: "show_plans" }],
+    ],
+  };
+  return editMessage(env, chatId, messageId, text, markup);
+}
+
+async function sendInvoice(env, chatId, userId, messageId, planId, coinCode) {
+  const plan = PLANS.find((p) => p.id === planId);
+  const coin = COINS[coinCode];
+  if (!plan || !coin) return;
+
+  const wallets = await getWallets(env);
+  const walletAddr = (wallets[coinCode] || "").trim();
+  if (!walletAddr) {
+    return sendMessage(env, chatId, `⚠️ آدرس ولت ${coinCode} هنوز توسط ادمین تنظیم نشده است.`);
+  }
+
+  let priceUsd;
+  try {
+    priceUsd = await fetchUsdPrice(coinCode, env);
+  } catch {
+    return sendMessage(env, chatId, "⚠️ خطا در دریافت نرخ لحظه‌ای ارز. لطفاً چند لحظه دیگر تلاش کنید.");
+  }
+
+  const cryptoAmount = (plan.usd / priceUsd).toFixed(coin.decimals);
+  await setUserState(env, userId, {
+    step: "awaiting_proof",
+    planId: plan.id,
+    planTitle: plan.title,
+    usd: plan.usd,
+    coin: coinCode,
+    cryptoAmount,
+    walletAddr,
+  });
+
+  const text =
+    `💎 فاکتور پرداخت ${plan.title}\n\n` +
+    `💰 مبلغ دلاری: ${plan.usd} USD\n` +
+    `📈 نرخ لحظه‌ای ${coinCode}: $${priceUsd.toFixed(4)}\n` +
+    `🪙 مقدار دقیق واریزی: ${cryptoAmount} ${coinCode}\n\n` +
+    `📮 آدرس کیف‌پول جهت واریز:\n${walletAddr}\n\n` +
+    "⚠️ نکات مهم:\n" +
+    "۱. لطفاً دقیقاً به شبکه انتخابی واریز کنید.\n" +
+    "۲. پس از انجام تراکنش، اسکرین‌شات واریز یا لینک تراکنش (TxHash) را در همین چت ارسال نمایید.\n\n" +
+    "⏳ منتظر ارسال اسکرین‌شات یا لینک تراکنش شما هستیم...";
+
+  const markup = {
+    inline_keyboard: [[{ text: "🔙 بازگشت به انتخاب ارز", callback_data: `plan:${plan.id}` }]],
+  };
+  return editMessage(env, chatId, messageId, text, markup);
+}
+
+async function handleBuyerProofSubmission(env, msg, state) {
+  const chatId = String(msg.chat.id);
+  const userId = String(msg.from.id);
+  const username = msg.from?.username ? `@${msg.from.username}` : `ID:${userId}`;
+  const orderId = generateOrderId();
+
+  const order = {
+    id: orderId,
+    user_id: userId,
+    username,
+    plan_id: state.planId,
+    plan_title: state.planTitle,
+    usd: state.usd,
+    coin: state.coin,
+    crypto_amount: state.cryptoAmount,
+    proof_text: (msg.text || msg.caption || "").trim(),
+    status: "pending",
+    created_at: new Date().toISOString(),
+  };
+  await saveOrder(env, order);
+  await setUserState(env, userId, { step: "idle" });
+
+  await sendMessage(
+    env,
+    chatId,
+    `✅ رسید پرداخت شما دریافت شد!\n\n` +
+      `🧾 کد پیگیری: ${orderId}\n` +
+      "درخواست شما در صف بررسی ادمین قرار گرفت. به محض تأیید واریزی، کد فعال‌سازی VIP برای شما ارسال خواهد شد. 🐉"
+  );
+
+  // Forward proof + approve/reject buttons to Admin
+  const adminId = getAdminId(env);
+  const adminCaption =
+    `📥 سفارش جدید در انتظار تایید!\n\n` +
+    `🧾 کد سفارش: ${orderId}\n` +
+    `👤 کاربر: ${username} (${userId})\n` +
+    `📦 پلن: ${order.plan_title}\n` +
+    `🪙 مبلغ: ${order.crypto_amount} ${order.coin} ($${order.usd})` +
+    (order.proof_text ? `\n🔗 متن/لینک: ${order.proof_text}` : "");
+
+  const adminMarkup = {
+    inline_keyboard: [
+      [
+        { text: "✅ تایید و ارسال کلید", callback_data: `ord_ok:${orderId}` },
+        { text: "❌ رد سفارش", callback_data: `ord_no:${orderId}` },
+      ],
+    ],
+  };
+
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const fileId = msg.photo[msg.photo.length - 1].file_id;
+    await tgCall(env, "sendPhoto", {
+      chat_id: adminId,
+      photo: fileId,
+      caption: adminCaption,
+      reply_markup: adminMarkup,
+    });
+  } else if (msg.document) {
+    await tgCall(env, "sendDocument", {
+      chat_id: adminId,
+      document: msg.document.file_id,
+      caption: adminCaption,
+      reply_markup: adminMarkup,
+    });
+  } else {
+    await sendMessage(env, adminId, adminCaption, adminMarkup);
+  }
+}
+
+// ============================================================================
+// Callback Query Router
+// ============================================================================
+
+async function handleCallback(cq, env) {
+  const data = cq.data || "";
+  const chatId = String(cq.message?.chat?.id || cq.from.id);
+  const userId = String(cq.from.id);
+  const messageId = cq.message?.message_id;
+  const isAdmin = userId === getAdminId(env);
+
+  await answerCallback(env, cq.id).catch(() => {});
+
+  if (data === "show_plans") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendPlansMenu(env, chatId, messageId);
+  }
+  if (data.startsWith("plan:")) {
+    await setUserState(env, userId, { step: "idle" });
+    return sendCurrencyMenu(env, chatId, messageId, data.slice(5));
+  }
+  if (data.startsWith("coin:")) {
+    const [, planId, coinCode] = data.split(":");
+    return sendInvoice(env, chatId, userId, messageId, planId, coinCode);
+  }
+
+  if (!isAdmin) return;
+
+  // Admin order approval / rejection
+  if (data.startsWith("ord_ok:")) {
+    const orderId = data.slice(7);
+    const order = await getOrder(env, orderId);
+    if (!order) return sendMessage(env, chatId, "❌ سفارش پیدا نشد.");
+    if (order.status === "approved") {
+      return sendMessage(env, chatId, `ℹ️ سفارش ${orderId} قبلاً تایید شده (کلید: ${order.license_code}).`);
+    }
+    const plan = PLANS.find((p) => p.id === order.plan_id) || PLANS[0];
+    const code = generateLicenseCode();
+    const lic = {
+      code,
+      plan_label: plan.title,
+      duration_hours: plan.hours,
+      lifetime: plan.lifetime,
+      enabled: true,
+      max_devices: MAX_DEVICES,
+      devices: [],
+      created_at: new Date().toISOString(),
+      activated_at: "",
+      expires_at: "",
+      order_id: orderId,
+      buyer_id: order.user_id,
+    };
+    await saveLicense(env, lic);
+    order.status = "approved";
+    order.license_code = code;
+    await saveOrder(env, order);
+
+    await sendMessage(
+      env,
+      order.user_id,
+      `🎉 پرداخت شما تأیید شد و اشتراک VIP فعال گردید!\n\n` +
+        `📦 پلن: ${plan.title}\n` +
+        `🔑 کد فعال‌سازی شما:\n${code}\n\n` +
+        `📱 راهنمای فعال‌سازی در برنامه:\n` +
+        `۱. اپلیکیشن IceDragon VPN را باز کنید.\n` +
+        `۲. بالای صفحه آیکون تاج 👑 (Pro) را لمس کنید.\n` +
+        `۳. در پایین صفحه، کد بالا را در کادر «کد فعال‌سازی» وارد کرده و دکمه تأیید را بزنید.\n\n` +
+        `ممنون از اعتماد شما! 🐉`
+    );
+
+    return sendMessage(
+      env,
+      chatId,
+      `✅ سفارش ${orderId} تأیید شد.\n🔑 کد تولیدشده: ${code}\n👤 کاربر: ${order.username}\n📦 پلن: ${plan.title}`
+    );
+  }
+
+  if (data.startsWith("ord_no:")) {
+    const orderId = data.slice(7);
+    await setUserState(env, userId, { step: "admin_reject_reason", orderId });
+    return sendMessage(env, chatId, `❌ در حال رد سفارش ${orderId}\nلطفاً در پیام بعدی، دلیل رد شدن را تایپ و ارسال کنید:`);
+  }
+
+  // Admin panel navigation
+  if (data === "adm_home") return sendAdminMenu(env, chatId, messageId);
+  if (data === "adm_close") {
+    await setUserState(env, userId, { step: "idle" });
+    return editMessage(env, chatId, messageId, "✅ پنل ادمین بسته شد.");
+  }
+  if (data === "adm_manual") {
+    await setUserState(env, userId, { step: "admin_manual_duration" });
+    return editMessage(
+      env,
+      chatId,
+      messageId,
+      "✏️ تعیین مدت‌زمان دلخواه (ساعت یا روز):\n\n" +
+        "لطفاً مدت‌زمان را تایپ کنید. نمونه‌ها:\n" +
+        "• 2h (برای ۲ ساعت تست)\n" +
+        "• 12h (برای ۱۲ ساعت تست)\n" +
+        "• 3d (برای ۳ روز)\n" +
+        "• 30d (برای ۳۰ روز)\n" +
+        "• lifetime (برای دائمی)\n\n" +
+        "منتظر پیام شما هستم...",
+      adminBackKeyboard()
+    );
+  }
+  if (data === "adm_recent") return sendRecentLicenses(env, chatId, messageId);
+  if (data === "adm_search") {
+    await setUserState(env, userId, { step: "admin_search_license" });
+    return editMessage(
+      env,
+      chatId,
+      messageId,
+      "🔍 مدیریت لایسنس:\n\nکد لایسنس مورد نظر را ارسال کنید (مثلاً: ICE-PRO-XXXX-XXXX):",
+      adminBackKeyboard()
+    );
+  }
+  if (data === "adm_wallets") return sendWalletsMenu(env, chatId, messageId);
+  if (data.startsWith("adm_wedit:")) {
+    const coin = data.slice(10);
+    await setUserState(env, userId, { step: "admin_edit_wallet", coin });
+    return editMessage(
+      env,
+      chatId,
+      messageId,
+      `🪙 ویرایش آدرس ولت ${coin}:\nلطفاً آدرس جدید کیف‌پول ${coin} را تایپ و ارسال کنید:`,
+      { inline_keyboard: [[{ text: "🔙 بازگشت به ولت‌ها", callback_data: "adm_wallets" }]] }
+    );
+  }
+  if (data.startsWith("lic_view:")) {
+    const lic = await getLicense(env, data.slice(9));
+    if (!lic) return sendMessage(env, chatId, "❌ لایسنس پیدا نشد.");
+    return sendLicenseDetails(env, chatId, messageId, lic);
+  }
+  if (data.startsWith("lic_toggle:")) {
+    const lic = await getLicense(env, data.slice(11));
+    if (!lic) return;
+    lic.enabled = !lic.enabled;
+    await saveLicense(env, lic);
+    return sendLicenseDetails(env, chatId, messageId, lic);
+  }
+  if (data.startsWith("lic_add:")) {
+    const [, code, hoursStr] = data.split(":");
+    const lic = await getLicense(env, code);
+    if (!lic) return;
+    const addH = Number(hoursStr || 24);
+    lic.lifetime = false;
+    lic.duration_hours = (lic.duration_hours || 0) + addH;
+    if (lic.activated_at) {
+      const base = Math.max(Date.now(), Date.parse(lic.expires_at || "") || Date.now());
+      lic.expires_at = new Date(base + addH * 3600_000).toISOString();
+    }
+    await saveLicense(env, lic);
+    return sendLicenseDetails(env, chatId, messageId, lic);
+  }
+}
+
+function adminBackKeyboard() {
+  return { inline_keyboard: [[{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }]] };
+}
+
+async function sendAdminMenu(env, chatId, messageId = null) {
+  const text = "👑 پنل مدیریت مرکزی IceDragon VIP\n\nگزینه مورد نظر خود را انتخاب کنید:";
+  const markup = {
+    inline_keyboard: [
+      [
+        { text: "➕ ساخت کد دستی / تستی", callback_data: "adm_manual" },
+        { text: "📋 آخرین کدهای ساخته‌شده", callback_data: "adm_recent" },
+      ],
+      [
+        { text: "🔍 جستجو و مدیریت لایسنس", callback_data: "adm_search" },
+        { text: "⚙️ مدیریت ولت‌ها", callback_data: "adm_wallets" },
+      ],
+      [{ text: "❌ بستن پنل", callback_data: "adm_close" }],
+    ],
+  };
+  if (messageId) return editMessage(env, chatId, messageId, text, markup);
+  return sendMessage(env, chatId, text, markup);
+}
+
+async function sendWalletsMenu(env, chatId, messageId = null) {
+  const wallets = await getWallets(env);
+  const text =
+    "⚙️ مدیریت ولت‌های دریافت وجه:\n\n" +
+    `🔴 TRX:\n${wallets.TRX}\n\n` +
+    `🟡 BNB (BEP20):\n${wallets.BNB}\n\n` +
+    `💎 TON:\n${wallets.TON}\n\n` +
+    "برای تغییر هر آدرس روی دکمه مربوطه بزنید:";
+  const markup = {
+    inline_keyboard: [
+      [{ text: "✏️ تغییر ولت ترون (TRX)", callback_data: "adm_wedit:TRX" }],
+      [{ text: "✏️ تغییر ولت بی ان بی (BNB)", callback_data: "adm_wedit:BNB" }],
+      [{ text: "✏️ تغییر ولت تون (TON)", callback_data: "adm_wedit:TON" }],
+      [{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }],
+    ],
+  };
+  if (messageId) return editMessage(env, chatId, messageId, text, markup);
+  return sendMessage(env, chatId, text, markup);
+}
+
+async function handleAdminManualDuration(env, chatId, userId, raw) {
+  const s = raw.trim().toLowerCase();
+  let hours = 0;
+  let lifetime = false;
+  let label = "";
+
+  if (s === "lifetime" || s === "life" || s === "دائمی") {
+    lifetime = true;
+    label = "دائمی (مادام‌العمر)";
+  } else {
+    const m = s.match(/^(\d+)\s*([hd])$/);
+    if (!m) {
+      return sendMessage(env, chatId, "⚠️ فرمت اشتباه است. مثال: 2h یا 12h یا 1d یا 30d یا lifetime");
+    }
+    const n = Number(m[1]);
+    if (m[2] === "h") {
+      hours = n;
+      label = `${n} ساعته`;
+    } else {
+      hours = n * 24;
+      label = `${n} روزه`;
+    }
+  }
+
+  await setUserState(env, userId, { step: "idle" });
+  const code = generateLicenseCode();
+  const lic = {
+    code,
+    plan_label: label,
+    duration_hours: hours,
+    lifetime,
+    enabled: true,
+    max_devices: MAX_DEVICES,
+    devices: [],
+    created_at: new Date().toISOString(),
+    activated_at: "",
+    expires_at: "",
+  };
+  await saveLicense(env, lic);
+
+  return sendMessage(
+    env,
+    chatId,
+    `🎉 کد دستی جدید با موفقیت ساخته شد!\n\n` +
+      `🔑 کد: ${code}\n` +
+      `⏳ مدت اعتبار: ${label}\n` +
+      `📱 سقف مجاز: ${MAX_DEVICES} دستگاه\n\n` +
+      "می‌توانید این کد را کپی کرده و به کاربر ارائه دهید.",
+    adminBackKeyboard()
+  );
+}
+
+async function sendRecentLicenses(env, chatId, messageId) {
+  const codes = (await getRecentLicenseCodes(env)).slice(0, 10);
+  if (codes.length === 0) {
+    return editMessage(env, chatId, messageId, "📋 هنوز هیچ لایسنسی ثبت نشده است.", adminBackKeyboard());
+  }
+  const rows = [];
+  for (const c of codes) {
+    const lic = await getLicense(env, c);
+    if (!lic) continue;
+    const dot = lic.enabled ? "🟢" : "🔴";
+    rows.push([{ text: `${dot} ${lic.code} (${lic.plan_label})`, callback_data: `lic_view:${lic.code}` }]);
+  }
+  rows.push([{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }]);
+  return editMessage(
+    env,
+    chatId,
+    messageId,
+    "📋 آخرین ۱۰ کد ثبت‌شده در دیتابیس:\n(روی هر کد بزنید تا مدیریت کنید)",
+    { inline_keyboard: rows }
+  );
+}
+
+async function sendLicenseDetails(env, chatId, messageId, lic) {
+  const st = computeLicenseState(lic);
+  const statusStr = !lic.enabled ? "مسدود / غیرفعال 🔴" : st.active ? "فعال ✅" : "منقضی ⏳";
+  const expStr = lic.lifetime
+    ? "دائمی ♾️"
+    : !lic.activated_at
+    ? "هنوز مصرف نشده (با اولین ورود فعال می‌شود)"
+    : `${Math.max(0, Math.round((Date.parse(lic.expires_at) - Date.now()) / 3600_000))} ساعت دیگر`;
+
+  const text =
+    `🔑 جزئیات لایسنس: ${lic.code}\n\n` +
+    `📦 پلن: ${lic.plan_label}\n` +
+    `🟢 وضعیت: ${statusStr}\n` +
+    `📱 دستگاه‌های ثبت‌شده: ${(lic.devices || []).length} از ${lic.max_devices || MAX_DEVICES}\n` +
+    `⏳ انقضا: ${expStr}\n` +
+    `📅 تاریخ ایجاد: ${lic.created_at.slice(0, 10)}`;
+
+  const toggleText = lic.enabled ? "🚫 غیرفعال / مسدود کردن" : "✅ فعال کردن مجدد";
+  const markup = {
+    inline_keyboard: [
+      [{ text: toggleText, callback_data: `lic_toggle:${lic.code}` }],
+      [
+        { text: "+ ۲۴ ساعت (۱ روز)", callback_data: `lic_add:${lic.code}:24` },
+        { text: "+ ۱۶۸ ساعت (۷ روز)", callback_data: `lic_add:${lic.code}:168` },
+        { text: "+ ۳۰ روز", callback_data: `lic_add:${lic.code}:720` },
+      ],
+      [{ text: "🔙 بازگشت به لیست", callback_data: "adm_recent" }],
+    ],
+  };
+  if (messageId) return editMessage(env, chatId, messageId, text, markup);
+  return sendMessage(env, chatId, text, markup);
+}

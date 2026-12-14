@@ -27,7 +27,7 @@ const proPurchaseUrl = String.fromEnvironment(
 
 const proLicensingApi = String.fromEnvironment(
   'PRO_LICENSING_API',
-  defaultValue: 'https://icedragon.siricedragon.workers.dev/api',
+  defaultValue: 'https://icedragon-vip-bot.amirwoolyt.workers.dev/api',
 );
 
 const updateManifestUrl =
