@@ -10,6 +10,7 @@ import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
+import 'achaemenid_symbols.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
 
@@ -342,7 +343,13 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
     final mediaRescue = _tg['media_rescue'] != false;
     final port80 = _tg['allow_port80_fallback'] != false;
     final tlsSplit = _tg['use_tls_split'] != false;
-    final secret = (_tg['secret'] as String?) ?? 'dd00000000000000000000000000000000';
+    final liveSecret = (_view?.config['secret'] as String?)?.trim() ?? '';
+    final cfgSecret = (_tg['secret'] as String?)?.trim() ?? '';
+    final rawSecret = liveSecret.isNotEmpty ? liveSecret : cfgSecret;
+    final isPlaceholderSecret =
+        rawSecret.isEmpty ||
+        rawSecret.toLowerCase() == 'dd00000000000000000000000000000000';
+    final secret = isPlaceholderSecret ? '' : rawSecret;
     final isFakeTls = secret.toLowerCase().startsWith('ee');
     final stats = _view?.stats;
     final conflicts = _view?.portConflicts ?? const <PortConflictInfo>[];
@@ -352,6 +359,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
       children: [
         Panel(
           title: isFa ? 'پروکسی تلگرام (MTProto FakeTLS + SOCKS5)' : 'Telegram Proxy (MTProto & SOCKS5)',
+          symbol: AchaemenidSymbol.simurgh,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -420,6 +428,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
         const SizedBox(height: 16),
         Panel(
           title: isFa ? 'رمزگذاری Secret و لینک اتصال تلگرام' : 'FakeTLS Secret & One-Tap Connect',
+          symbol: AchaemenidSymbol.cuneiform,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -448,6 +457,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                   OutlinedButton(
                     onPressed: () async {
                       await widget.core.generateTgSecret('ee', tlsDomain: _sniCtrl.text.trim());
+                      await widget.core.refresh();
                       await _refresh();
                     },
                     child: Text(isFa ? 'ساخت ee' : 'Gen ee'),
@@ -455,6 +465,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                   OutlinedButton(
                     onPressed: () async {
                       await widget.core.generateTgSecret('dd');
+                      await widget.core.refresh();
                       await _refresh();
                     },
                     child: Text(isFa ? 'ساخت dd' : 'Gen dd'),
@@ -464,24 +475,54 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
               const SizedBox(height: 14),
               Builder(
                 builder: (context) {
+                  String normalizeHost(String h) {
+                    final t = h.trim();
+                    if (t.isEmpty || t == '0.0.0.0' || t == '::' || t == '[::]') {
+                      return '127.0.0.1';
+                    }
+                    return t;
+                  }
                   final hostPort = _listenCtrl.text.trim().isNotEmpty
                       ? _listenCtrl.text.trim()
                       : '127.0.0.1:1443';
                   final hp = hostPort.split(':');
-                  final host = hp.isNotEmpty && hp[0].isNotEmpty ? hp[0] : '127.0.0.1';
+                  final host = normalizeHost(hp.isNotEmpty ? hp[0] : '127.0.0.1');
                   final port = hp.length > 1 ? hp[1] : '1443';
-                  final fallbackMt = 'tg://proxy?server=$host&port=$port&secret=$secret';
+                  final fallbackMt = secret.isNotEmpty
+                      ? 'tg://proxy?server=$host&port=$port&secret=$secret'
+                      : '';
                   final sp = _socksCtrl.text.trim().split(':');
-                  final sHost = sp.isNotEmpty && sp[0].isNotEmpty ? sp[0] : '127.0.0.1';
+                  final sHost = normalizeHost(sp.isNotEmpty ? sp[0] : '127.0.0.1');
                   final sPort = sp.length > 1 ? sp[1] : '10808';
                   final fallbackSocks = 'tg://socks?server=$sHost&port=$sPort';
                   final effectiveMt = (stats?.mtprotoLink.isNotEmpty ?? false) ? stats!.mtprotoLink : fallbackMt;
+                  final effectiveTme = (stats?.tmeLink.isNotEmpty ?? false)
+                      ? stats!.tmeLink
+                      : (effectiveMt.startsWith('tg://')
+                            ? effectiveMt.replaceFirst('tg://', 'https://t.me/')
+                            : '');
                   final effectiveSocks = (stats?.socksLink.isNotEmpty ?? false) ? stats!.socksLink : fallbackSocks;
                   final running = stats?.running ?? false;
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (effectiveMt.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Theme.of(context).colorScheme.outline),
+                          ),
+                          child: SelectableText(
+                            effectiveMt,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       OutlinedButton.icon(
                         onPressed: () async {
                           await widget.onSaveConfig({
@@ -517,7 +558,9 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                         runSpacing: 8,
                         children: [
                           FilledButton.tonalIcon(
-                            onPressed: () async {
+                            onPressed: effectiveMt.isEmpty
+                                ? null
+                                : () async {
                               if (!running) {
                                 await Clipboard.setData(ClipboardData(text: effectiveMt));
                                 if (!context.mounted) return;
@@ -538,6 +581,25 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                             icon: const Icon(Icons.send_rounded, size: 18),
                             label: Text(isFa ? 'باز کردن در تلگرام (MTProto)' : 'Connect MTProto'),
                           ),
+                          if (effectiveTme.isNotEmpty)
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await Clipboard.setData(ClipboardData(text: effectiveTme));
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'لینک قابل کلیک https://t.me/proxy کپی شد'
+                                          : 'Copied https://t.me/proxy link',
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.link_rounded, size: 18),
+                              label: Text(isFa ? 'کپی لینک t.me' : 'Copy t.me Link'),
+                            ),
                           OutlinedButton.icon(
                             onPressed: () async {
                               if (!running) {
@@ -600,6 +662,15 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                       : 'Status: ${stats.running ? "Running" : "Stopped"} · Total Conns: ${stats.totalConns} · Media Rescue Hits: ${stats.mediaRescueHits}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                if (stats.lastError.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    stats.lastError,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
@@ -607,6 +678,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
         const SizedBox(height: 16),
         Panel(
           title: isFa ? 'پورت‌ها، Cloudflare Worker و اسکن تداخل' : 'Ports, Worker Uplink & Conflict Check',
+          symbol: AchaemenidSymbol.column,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -639,7 +711,9 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
               TextField(
                 controller: _workerUrlCtrl,
                 decoration: InputDecoration(
-                  labelText: isFa ? 'آدرس Cloudflare Worker (اختیاری برای تماس SOCKS5)' : 'Cloudflare Worker URL (Optional)',
+                  labelText: isFa
+                      ? 'آدرس Cloudflare Worker (اختیاری برای MTProto و تماس SOCKS5)'
+                      : 'Cloudflare Worker URL (Optional for MTProto & SOCKS5)',
                   hintText: 'https://my-worker.workers.dev',
                   isDense: true,
                   border: const OutlineInputBorder(),

@@ -16,6 +16,8 @@ import '../mobile/dns_leak_page.dart';
 import '../mobile/mobile_strings.dart';
 import '../mobile/network_time_machine_page.dart';
 import '../platform.dart';
+import 'achaemenid_symbols.dart';
+import 'persian_theme_widgets.dart';
 import 'widgets.dart';
 
 class ProPage extends StatefulWidget {
@@ -121,12 +123,13 @@ class _ProPageState extends State<ProPage> {
         }
 
         _codeController.clear();
+        final p = PersianColors.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: const Color(0xFF00E676),
+            backgroundColor: p.emeraldActive,
             content: Text(
               strings.proActivatedSuccess,
-              style: const TextStyle(color: Color(0xFF051C0F), fontWeight: FontWeight.w700),
+              style: const TextStyle(color: Color(0xFFF6EFE0), fontWeight: FontWeight.w700),
             ),
           ),
         );
@@ -249,6 +252,11 @@ class _ProPageState extends State<ProPage> {
       ),
     ];
 
+    final p = PersianColors.of(context);
+    final heroAccent = isPro ? p.emeraldActive : p.goldAccent;
+    final featureAccent = isPro ? p.lapisAccent : p.goldAccent;
+    final badgeAccent = isPro ? p.emeraldActive : p.goldAccent;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Center(
@@ -260,31 +268,38 @@ class _ProPageState extends State<ProPage> {
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isPro ? const Color(0x9900E676) : const Color(0x99FFB300),
+                  color: Color.alphaBlend(
+                    heroAccent.withValues(alpha: p.isDark ? 0.14 : 0.11),
+                    p.stoneSurface,
                   ),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: isPro
-                        ? const [Color(0x550C3820), Color(0x33081E12), Color(0x44061F13)]
-                        : const [Color(0x553D2E13), Color(0x33201912), Color(0x44221609)],
+                  borderRadius: BorderRadius.circular(p.isAchaemenid ? 12 : 16),
+                  border: Border.all(
+                    color: heroAccent.withValues(alpha: 0.62),
+                    width: 1.2,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: isPro ? const Color(0x3300E676) : const Color(0x33FF9800),
-                      blurRadius: 22,
+                      color: heroAccent.withValues(alpha: p.isDark ? 0.14 : 0.08),
+                      blurRadius: 16,
                     ),
                   ],
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      isPro ? Icons.verified_rounded : Icons.workspace_premium_rounded,
-                      size: 42,
-                      color: isPro ? const Color(0xFF00E676) : const Color(0xFFFFC247),
-                    ),
+                    if (p.isAchaemenid)
+                      AchaemenidSymbolBadge(
+                        symbol: isPro ? AchaemenidSymbol.shirdal : AchaemenidSymbol.derafsh,
+                        size: 48,
+                        color: heroAccent,
+                        backgroundColor: heroAccent.withValues(alpha: 0.14),
+                        borderColor: heroAccent.withValues(alpha: 0.55),
+                      )
+                    else
+                      Icon(
+                        isPro ? Icons.verified_rounded : Icons.workspace_premium_rounded,
+                        size: 42,
+                        color: heroAccent,
+                      ),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(
@@ -293,7 +308,7 @@ class _ProPageState extends State<ProPage> {
                           Text(
                             isPro ? 'IceDragon VIP' : strings.proTitle,
                             style: theme.textTheme.headlineSmall?.copyWith(
-                              color: isPro ? const Color(0xFF69F0AE) : const Color(0xFFFFD16A),
+                              color: heroAccent,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -301,7 +316,7 @@ class _ProPageState extends State<ProPage> {
                           Text(
                             isPro ? strings.proActiveStatus : strings.proSubtitle,
                             style: theme.textTheme.bodyMedium?.copyWith(
-                              color: isPro ? const Color(0xFFC8E6C9) : null,
+                              color: p.textPrimary,
                             ),
                           ),
                         ],
@@ -342,15 +357,12 @@ class _ProPageState extends State<ProPage> {
                         );
                       }
                     },
-                    leading: Icon(
-                      icon,
-                      color: isPro ? const Color(0xFF00D2FF) : const Color(0xFFFFC247),
-                    ),
+                    leading: Icon(icon, color: featureAccent),
                     title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFF94A3B8))),
+                    subtitle: Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: p.textMuted)),
                     trailing: _ProBadge(
                       label: isPro ? 'VIP' : 'PRO',
-                      color: isPro ? const Color(0xFF00E5A3) : const Color(0xFFFFC247),
+                      color: badgeAccent,
                     ),
                   ),
                 ),
@@ -440,7 +452,7 @@ class _ProPageState extends State<ProPage> {
                     decoration: InputDecoration(
                       labelText: strings.proRedeem,
                       hintText: strings.proCodeHint,
-                      prefixIcon: const Icon(Icons.key_rounded, color: Color(0xFFFFD16A)),
+                      prefixIcon: Icon(Icons.key_rounded, color: p.goldAccent),
                       border: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -454,18 +466,18 @@ class _ProPageState extends State<ProPage> {
                   child: FilledButton.icon(
                     onPressed: _submitting ? null : _redeemCode,
                     icon: _submitting
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: p.textPrimary),
                           )
                         : const Icon(Icons.verified_rounded),
                     label: Text(strings.proActivateButton),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(48),
-                      backgroundColor: const Color(0x33816BFF),
-                      foregroundColor: const Color(0xFF00D2FF),
-                      side: const BorderSide(color: Color(0x6600D2FF)),
+                      backgroundColor: p.lapisAccent.withValues(alpha: 0.20),
+                      foregroundColor: p.isDark ? p.textPrimary : p.lapisAccent,
+                      side: BorderSide(color: p.lapisAccent.withValues(alpha: 0.55)),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -507,34 +519,23 @@ class _ActiveProGlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final p = PersianColors.of(context);
     final days = settings.proDaysLeft;
     final isLifetime = settings.proIsLifetime;
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0x3312172D),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x4D816BFF), width: 1.2),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0x33816BFF),
-            Color(0x1F12172D),
-            Color(0x2800D2FF),
-          ],
+        color: Color.alphaBlend(
+          p.goldAccent.withValues(alpha: p.isDark ? 0.10 : 0.08),
+          p.stoneSurface,
         ),
-        boxShadow: const [
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 12 : 14),
+        border: Border.all(color: p.goldAccent.withValues(alpha: 0.55), width: 1.2),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x20000000),
-            blurRadius: 16,
-            spreadRadius: 0,
-          ),
-          BoxShadow(
-            color: Color(0x1A816BFF),
-            blurRadius: 24,
-            spreadRadius: -2,
+            color: Colors.black.withValues(alpha: p.isDark ? 0.24 : 0.06),
+            blurRadius: 14,
           ),
         ],
       ),
@@ -543,26 +544,29 @@ class _ActiveProGlassCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0x26FFD56A),
-                  border: Border.all(color: const Color(0x66FFD56A)),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x22FFD56A),
-                      blurRadius: 12,
-                    ),
-                  ],
+              if (p.isAchaemenid)
+                AchaemenidSymbolBadge(
+                  symbol: AchaemenidSymbol.derafsh,
+                  size: 44,
+                  color: p.goldAccent,
+                  backgroundColor: p.goldAccent.withValues(alpha: 0.14),
+                  borderColor: p.goldAccent.withValues(alpha: 0.50),
+                )
+              else
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: p.goldAccent.withValues(alpha: 0.16),
+                    border: Border.all(color: p.goldAccent.withValues(alpha: 0.5)),
+                  ),
+                  child: Icon(
+                    Icons.workspace_premium_rounded,
+                    color: p.goldAccent,
+                    size: 26,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.workspace_premium_rounded,
-                  color: Color(0xFFFFD56A),
-                  size: 26,
-                ),
-              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -572,7 +576,7 @@ class _ActiveProGlassCard extends StatelessWidget {
                       strings.proActiveStatus,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: p.textPrimary,
                         letterSpacing: 0.2,
                       ),
                     ),
@@ -580,7 +584,7 @@ class _ActiveProGlassCard extends StatelessWidget {
                     Text(
                       settings.proPlanName.isNotEmpty ? settings.proPlanName : 'IceDragon VIP',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: const Color(0xFFFFD56A),
+                        color: p.goldAccent,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -590,9 +594,9 @@ class _ActiveProGlassCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: ShapeDecoration(
-                  color: const Color(0x2600E5A3),
-                  shape: const StadiumBorder(
-                    side: BorderSide(color: Color(0x5500E5A3)),
+                  color: p.emeraldActive.withValues(alpha: 0.16),
+                  shape: StadiumBorder(
+                    side: BorderSide(color: p.emeraldActive.withValues(alpha: 0.55)),
                   ),
                 ),
                 child: Row(
@@ -601,16 +605,16 @@ class _ActiveProGlassCard extends StatelessWidget {
                     Container(
                       width: 6,
                       height: 6,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: Color(0xFF00E5A3),
+                        color: p.emeraldActive,
                       ),
                     ),
                     const SizedBox(width: 6),
                     Text(
                       'VIP ACTIVE',
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: const Color(0xFF00E5A3),
+                        color: p.emeraldActive,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 0.6,
                       ),
@@ -621,11 +625,11 @@ class _ActiveProGlassCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          const Divider(color: Color(0x2E816BFF), height: 1),
+          Divider(color: p.stoneBorder.withValues(alpha: 0.6), height: 1),
           const SizedBox(height: 14),
           Row(
             children: [
-              const Icon(Icons.schedule_rounded, size: 18, color: Color(0xFF00D2FF)),
+              Icon(Icons.schedule_rounded, size: 18, color: p.lapisAccent),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -633,7 +637,7 @@ class _ActiveProGlassCard extends StatelessWidget {
                       ? strings.proLifetimeActive
                       : '${strings.proDaysRemaining} $days روز باقی مانده است',
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: const Color(0xFFE2E8F0),
+                    color: p.textPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -645,20 +649,20 @@ class _ActiveProGlassCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: const Color(0x22000000),
+                color: p.stoneElevated.withValues(alpha: 0.72),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0x22FFFFFF)),
+                border: Border.all(color: p.stoneBorder),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.key_rounded, size: 15, color: Color(0xFFFFD56A)),
+                  Icon(Icons.key_rounded, size: 15, color: p.goldAccent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'کد لایسنس: ',
                       textDirection: TextDirection.ltr,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: const Color(0xCCFFFFFF),
+                        color: p.textPrimary,
                         fontFamily: 'monospace',
                         letterSpacing: 0.5,
                       ),
@@ -674,9 +678,9 @@ class _ActiveProGlassCard extends StatelessWidget {
                         ),
                       );
                     },
-                    child: const Padding(
-                      padding: EdgeInsets.all(4),
-                      child: Icon(Icons.copy_rounded, size: 15, color: Color(0xAAFFFFFF)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.copy_rounded, size: 15, color: p.textMuted),
                     ),
                   ),
                 ],
@@ -692,28 +696,31 @@ class _ActiveProGlassCard extends StatelessWidget {
 class _ProBadge extends StatelessWidget {
   const _ProBadge({
     this.label = 'PRO',
-    this.color = const Color(0xFFFFC247),
+    this.color,
   });
 
   final String label;
-  final Color color;
+  final Color? color;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.16),
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(color: color.withValues(alpha: 0.5)),
-    ),
-    child: Text(
-      label,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w800,
+  Widget build(BuildContext context) {
+    final c = color ?? PersianColors.of(context).goldAccent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.withValues(alpha: 0.5)),
       ),
-    ),
-  );
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: c,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
 }
 
 class _PlanCard extends StatelessWidget {
@@ -736,26 +743,26 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final p = PersianColors.of(context);
     final border = expanded
-        ? const Color(0xCCFFC247)
-        : const Color(0x6675CFFF);
+        ? p.goldAccent
+        : p.stoneBorder;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       height: 164,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: border),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: expanded
-              ? const [Color(0x442C281E), Color(0x33202131)]
-              : const [Color(0x332B3245), Color(0x22161924)],
-        ),
+        color: expanded
+            ? Color.alphaBlend(
+                p.goldAccent.withValues(alpha: p.isDark ? 0.12 : 0.10),
+                p.stoneSurface,
+              )
+            : p.stoneSurface,
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
+        border: Border.all(color: border, width: expanded ? 1.5 : 1.0),
         boxShadow: [
           BoxShadow(
-            color: border.withValues(alpha: expanded ? 0.2 : 0.08),
-            blurRadius: expanded ? 16 : 8,
+            color: border.withValues(alpha: expanded ? 0.16 : 0.06),
+            blurRadius: expanded ? 12 : 6,
           ),
         ],
       ),
@@ -763,7 +770,7 @@ class _PlanCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -774,7 +781,7 @@ class _PlanCard extends StatelessWidget {
                     alignment: Alignment.topCenter,
                     child: badge.isEmpty
                         ? const SizedBox.shrink()
-                        : _ProBadge(label: badge),
+                        : _ProBadge(label: badge, color: p.goldAccent),
                   ),
                 ),
                 Text(
@@ -791,7 +798,7 @@ class _PlanCard extends StatelessWidget {
                   price,
                   textDirection: TextDirection.ltr,
                   style: theme.textTheme.headlineSmall?.copyWith(
-                    color: const Color(0xFFFFD16A),
+                    color: p.goldAccent,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -801,7 +808,7 @@ class _PlanCard extends StatelessWidget {
                   duration: const Duration(milliseconds: 220),
                   child: Icon(
                     Icons.expand_more_rounded,
-                    color: expanded ? const Color(0xFFFFD16A) : null,
+                    color: expanded ? p.goldAccent : p.textMuted,
                   ),
                 ),
               ],
@@ -819,15 +826,17 @@ class _GlassActionSurface extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: const Color(0x223B4962),
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: const Color(0x4475CFFF)),
-      boxShadow: const [BoxShadow(color: Color(0x1175CFFF), blurRadius: 12)],
-    ),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final p = PersianColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.stoneSurface,
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
+        border: Border.all(color: p.stoneBorder),
+      ),
+      child: child,
+    );
+  }
 }
 
 class _ProBuyButton extends StatelessWidget {
@@ -837,25 +846,37 @@ class _ProBuyButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(8),
-      gradient: const LinearGradient(
-        colors: [Color(0xFFFFD56A), Color(0xFFFF9F43)],
+  Widget build(BuildContext context) {
+    final p = PersianColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
+        gradient: LinearGradient(
+          colors: p.isAchaemenid
+              ? [p.goldAccent, p.bronzeAccent]
+              : [p.goldAccent, p.lapisAccent],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: p.goldAccent.withValues(alpha: 0.22),
+            blurRadius: 12,
+          ),
+        ],
       ),
-      boxShadow: const [BoxShadow(color: Color(0x55FF9F43), blurRadius: 16)],
-    ),
-    child: FilledButton.icon(
-      onPressed: onPressed,
-      icon: const Icon(Icons.open_in_new_rounded),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(50),
-        backgroundColor: Colors.transparent,
-        foregroundColor: const Color(0xFF24170A),
-        shadowColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.open_in_new_rounded),
+        label: Text(label),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(50),
+          backgroundColor: Colors.transparent,
+          foregroundColor: p.isDark ? const Color(0xFF1A150E) : const Color(0xFFF6EFE0),
+          shadowColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

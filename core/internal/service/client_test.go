@@ -13,7 +13,7 @@ import (
 
 func TestLocalClientReadsStatusThroughToken(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "client-token"
+	d.setLocalToken("client-token")
 	server := httptest.NewServer(newDashboardServer(d).handler())
 	defer server.Close()
 
@@ -27,7 +27,7 @@ func TestLocalClientReadsStatusThroughToken(t *testing.T) {
 	if _, err := client.Status(ctx); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("without a token file: got %v", err)
 	}
-	if err := os.WriteFile(d.paths.LocalToken, []byte(d.localToken), 0o600); err != nil {
+	if err := os.WriteFile(d.paths.LocalToken, []byte(d.getLocalToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d.setState(PhaseWaiting, "Add an account", time.Time{})

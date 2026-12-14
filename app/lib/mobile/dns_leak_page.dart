@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
 import '../core/core_controller.dart';
+import '../ui/achaemenid_symbols.dart';
+import '../ui/persian_theme_widgets.dart';
 import 'mobile_strings.dart';
 import 'mobile_theme.dart';
 
@@ -104,40 +106,52 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
     final strings = MobileStrings.of(context);
     final isFa = widget.settings.language == 'fa';
 
+    final p = PersianColors.of(context);
     if (!widget.settings.proActive) {
       return Scaffold(
-        backgroundColor: DarkGlassPalette.bgTop,
         appBar: AppBar(
           title: Text(strings.dnsLeakTitle),
           backgroundColor: Colors.transparent,
           elevation: 0,
         ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.workspace_premium_rounded, size: 64, color: Color(0xFFFFB547)),
-                const SizedBox(height: 16),
-                Text(
-                  isFa ? 'این قابلیت مختص کاربران VIP است' : 'VIP Feature Only',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isFa
-                      ? 'برای استفاده از تست نشت DNS و هویت شبکه، اشتراک VIP را فعال کنید.'
-                      : 'An active VIP license is required to use DNS Leak Test.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF94A3B8)),
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(isFa ? 'بازگشت' : 'Go Back'),
-                ),
-              ],
+        body: AchaemenidBackdrop(
+          enabled: p.isAchaemenid,
+          watermark: AchaemenidSymbol.arash,
+          secondaryWatermark: AchaemenidSymbol.derafsh,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (p.isAchaemenid)
+                    AchaemenidSymbolBadge(
+                      symbol: AchaemenidSymbol.derafsh,
+                      size: 64,
+                      color: p.goldAccent,
+                    )
+                  else
+                    Icon(Icons.workspace_premium_rounded, size: 64, color: p.goldAccent),
+                  const SizedBox(height: 16),
+                  Text(
+                    isFa ? 'این قابلیت مختص کاربران VIP است' : 'VIP Feature Only',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: p.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isFa
+                        ? 'برای استفاده از تست نشت DNS و هویت شبکه، اشتراک VIP را فعال کنید.'
+                        : 'An active VIP license is required to use DNS Leak Test.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: p.textMuted),
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(isFa ? 'بازگشت' : 'Go Back'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -145,13 +159,16 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
     }
 
     return Scaffold(
-      backgroundColor: DarkGlassPalette.bgTop,
       appBar: AppBar(
         title: Text(strings.dnsLeakTitle),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
-      body: SingleChildScrollView(
+      body: AchaemenidBackdrop(
+        enabled: p.isAchaemenid,
+        watermark: AchaemenidSymbol.arash,
+        secondaryWatermark: AchaemenidSymbol.immortalShield,
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -291,6 +308,7 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

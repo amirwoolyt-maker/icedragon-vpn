@@ -75,6 +75,26 @@ func newDashboardServer(d *Daemon) *dashboardServer {
 	return &dashboardServer{d: d, signedOut: make(map[string]time.Time), links: make(map[string]time.Time)}
 }
 
+func (s *dashboardServer) addr() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	ln := s.listener
+	s.mu.Unlock()
+	if ln == nil {
+		return ""
+	}
+	return ln.Addr().String()
+}
+
+func (d *Daemon) dashboardAddr() string {
+	d.mu.Lock()
+	dash := d.dashboard
+	d.mu.Unlock()
+	return dash.addr()
+}
+
 // sessionToken signs a session for cfg's login that ends at expiry.
 func (s *dashboardServer) sessionToken(cfg config.Dashboard, expiry time.Time) string {
 	stamp := strconv.FormatInt(expiry.Unix(), 10)

@@ -3,8 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:icedragon_vpn/app_settings.dart';
 import 'package:icedragon_vpn/core/core_controller.dart';
 import 'package:icedragon_vpn/mobile/dns_catalog.dart';
+import 'package:icedragon_vpn/ui/achaemenid_symbols.dart';
 import 'package:icedragon_vpn/ui/app.dart';
+import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
 import 'package:icedragon_vpn/ui/persian_theme_widgets.dart';
+import 'package:icedragon_vpn/ui/pro_page.dart';
 
 import 'widget_test.dart' show FakeApi, stillMotion;
 
@@ -353,6 +356,150 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('disconnect_first_banner')), findsOneWidget);
       expect(api.browserProxyArmed, isFalse);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'Achaemenid 2500y design is default with all Shahnameh/Persian symbols and switches cleanly to Original IceDragon design and back',
+    (tester) async {
+      stillMotion(tester);
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final api = FakeApi()..on = false;
+      final settings = AppSettings();
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+
+      expect(settings.designTheme, AppDesignTheme.achaemenid);
+
+      await tester.pumpWidget(VpnApp(core: core, settings: settings));
+      core.start();
+      await tester.pumpAndSettle();
+
+      final orb = find.byKey(const Key('power_orb_area'));
+      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
+
+      // Toggle to Original IceDragon design via top bar button
+      await tester.tap(find.byKey(const Key('util_design_btn')));
+      await tester.pumpAndSettle();
+      expect(settings.designTheme, AppDesignTheme.original);
+      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
+      expect(tester.takeException(), isNull);
+
+      // Toggle back to Ancient Persia 2500y design
+      await tester.tap(find.byKey(const Key('util_design_btn')));
+      await tester.pumpAndSettle();
+      expect(settings.designTheme, AppDesignTheme.achaemenid);
+      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
+      expect(tester.takeException(), isNull);
+
+      // Verify Telegram Proxy card exposes direct Open in Telegram, t.me copy & key rotation buttons
+      await tester.tap(find.byKey(const Key('scroll_tab_proxy')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tg_open_direct_btn')), findsOneWidget);
+      expect(find.byKey(const Key('tg_copy_tme_btn')), findsOneWidget);
+      expect(find.byKey(const Key('tg_regen_dd_btn')), findsOneWidget);
+      expect(find.byKey(const Key('tg_regen_ee_btn')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Verify Settings index -> General renders cleanly with design switcher & Achaemenid emblems
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'General'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('design_theme_choice')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Verify all 10 curated Achaemenid & Shahnameh vector symbols paint cleanly
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AchaemenidBackdrop(
+              child: Wrap(
+                children: [
+                  for (final sym in AchaemenidSymbol.values)
+                    AchaemenidSymbolBadge(symbol: sym),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AchaemenidSymbolBadge), findsNWidgets(AchaemenidSymbol.values.length));
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'ProPage renders eye-comfort Achaemenid emblems & TelegramProxySettingsPanel hides legacy placeholder fallback',
+    (tester) async {
+      stillMotion(tester);
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final settings = AppSettings()
+        ..designTheme = AppDesignTheme.achaemenid
+        ..themeMode = ThemeMode.light;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light().copyWith(
+            extensions: const [PersianColors.sunlit],
+          ),
+          home: Scaffold(body: ProPage(settings: settings)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AchaemenidSymbolBadge), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // TelegramProxySettingsPanel should never fabricate a fallback link from
+      // the legacy all-zero placeholder secret when core stats haven't provided one.
+      final api = FakeApi();
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark().copyWith(
+            extensions: const [PersianColors.obsidian],
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: TelegramProxySettingsPanel(
+                core: core,
+                config: const {
+                  'telegram_proxy': {
+                    'listen': '127.0.0.1:1443',
+                    'socks_listen': '127.0.0.1:10808',
+                    'secret': 'dd00000000000000000000000000000000',
+                  },
+                },
+                onSaveConfig: (_) async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('dd00000000000000000000000000000000'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

@@ -694,7 +694,7 @@ func TestNetworkURLsNameTheComputersAddresses(t *testing.T) {
 
 func TestSignInProxyOnlyForTheApp(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "local-token-fixture"
+	d.setLocalToken("local-token-fixture")
 	t.Cleanup(d.signInProxy.close)
 	handler := newDashboardServer(d).handler()
 	call := func(method, token string) *httptest.ResponseRecorder {
@@ -717,7 +717,7 @@ func TestSignInProxyOnlyForTheApp(t *testing.T) {
 		t.Fatalf("with a wrong token: %d %s, want 403", rec.Code, rec.Body)
 	}
 
-	rec := call(http.MethodPost, d.localToken)
+	rec := call(http.MethodPost, d.getLocalToken())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("open: %d %s", rec.Code, rec.Body)
 	}
@@ -726,10 +726,10 @@ func TestSignInProxyOnlyForTheApp(t *testing.T) {
 		t.Fatalf("address %q, want loopback", first)
 	}
 	// Opened again (the page shown again): the same proxy.
-	if again := decodeBody[map[string]string](t, call(http.MethodPost, d.localToken))["address"]; again != first {
+	if again := decodeBody[map[string]string](t, call(http.MethodPost, d.getLocalToken()))["address"]; again != first {
 		t.Fatalf("second open gave %q, want %q", again, first)
 	}
-	if rec := call(http.MethodDelete, d.localToken); rec.Code != http.StatusOK {
+	if rec := call(http.MethodDelete, d.getLocalToken()); rec.Code != http.StatusOK {
 		t.Fatalf("close: %d %s", rec.Code, rec.Body)
 	}
 }

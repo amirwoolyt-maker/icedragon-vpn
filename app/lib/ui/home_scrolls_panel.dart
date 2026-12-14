@@ -10,6 +10,7 @@ import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/dns_catalog.dart';
+import 'achaemenid_symbols.dart';
 import 'country_names.dart';
 import 'local_country_names.dart';
 import 'multi_engine_sections.dart';
@@ -260,6 +261,9 @@ class StagingOrchestrator {
     settings.update(homeDnsEnabled: false);
     final sub = settings.stagedProxySubMode;
     if (sub == 'telegram') {
+      if (Platform.isAndroid) {
+        await AndroidCore.setMode('proxy');
+      }
       await core.activateProfile('', engineMode: 'tg_proxy');
       await core.setOn(true, browserProxy: false);
       return;
@@ -338,6 +342,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
   bool _probingAuto = false;
   bool _loadingProfiles = false;
   bool _loadingTg = false;
+  bool _rotatingTgSecret = false;
   ProfileList? _profileList;
   LocationList? _locationList;
   TgProxyStatusView? _tgStatus;
@@ -347,22 +352,63 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
   @override
   void initState() {
     super.initState();
+    widget.core.addListener(_onCoreChanged);
     _loadData();
   }
 
   @override
   void didUpdateWidget(covariant HomeScrollContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.core != widget.core) {
+      oldWidget.core.removeListener(_onCoreChanged);
+      widget.core.addListener(_onCoreChanged);
+    }
     if (oldWidget.tab != widget.tab) {
       _loadData();
     }
   }
 
+  void _onCoreChanged() {
+    if (!mounted) return;
+    if (widget.tab == PersianScrollTab.proxy &&
+        _tgStatus == null &&
+        !_loadingTg &&
+        widget.core.status != null) {
+      unawaited(_loadData());
+    } else if (widget.tab == PersianScrollTab.vpn &&
+        _profileList == null &&
+        !_loadingProfiles &&
+        widget.core.status != null) {
+      unawaited(_loadData());
+    }
+  }
+
   @override
   void dispose() {
+    widget.core.removeListener(_onCoreChanged);
     _customDnsNameCtrl.dispose();
     _customDnsServersCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _rotateTgSecret(String type) async {
+    if (_rotatingTgSecret) return;
+    setState(() => _rotatingTgSecret = true);
+    try {
+      await widget.core.generateTgSecret(
+        type,
+        tlsDomain: 'web.telegram.org',
+      );
+      final tg = await widget.core.tgProxyStatus();
+      if (mounted) {
+        setState(() => _tgStatus = tg);
+      }
+      await widget.core.refresh();
+    } on Exception catch (e) {
+      widget.onNotify?.call('$e');
+    } finally {
+      if (mounted) setState(() => _rotatingTgSecret = false);
+    }
   }
 
   Future<void> _probeAutoOnly() async {
@@ -1322,7 +1368,14 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
     final stagedSub = widget.settings.stagedProxySubMode;
 
     final tgStats = status?.telegramProxy ?? _tgStatus?.stats;
+    final tgRunning = (tgStats?.running ?? false) || isTgConnected;
     final mtprotoLink = tgStats?.mtprotoLink ?? '';
+    final tmeLink = (tgStats?.tmeLink.isNotEmpty ?? false)
+        ? tgStats!.tmeLink
+        : (mtprotoLink.startsWith('tg://')
+              ? mtprotoLink.replaceFirst('tg://', 'https://t.me/')
+              : '');
+    final socksLink = tgStats?.socksLink ?? '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1346,7 +1399,16 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.language_rounded, color: c.crimsonAccent),
+                  if (c.isAchaemenid)
+                    AchaemenidSymbolBadge(
+                      symbol: AchaemenidSymbol.immortalShield,
+                      size: 30,
+                      color: c.crimsonAccent,
+                      backgroundColor: c.crimsonAccent.withValues(alpha: 0.12),
+                      borderColor: c.stoneBorder,
+                    )
+                  else
+                    Icon(Icons.language_rounded, color: c.crimsonAccent),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1427,7 +1489,16 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.send_rounded, color: c.crimsonAccent),
+                  if (c.isAchaemenid)
+                    AchaemenidSymbolBadge(
+                      symbol: AchaemenidSymbol.simurgh,
+                      size: 30,
+                      color: c.crimsonAccent,
+                      backgroundColor: c.crimsonAccent.withValues(alpha: 0.12),
+                      borderColor: c.stoneBorder,
+                    )
+                  else
+                    Icon(Icons.send_rounded, color: c.crimsonAccent),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1449,27 +1520,173 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               const SizedBox(height: 6),
               Text(
                 isFa
-                    ? 'این کارت فقط حالت تلگرام را انتخاب می‌کند؛ برای شروع یا توقف، دکمه خاموش/روشن بالا را بزنید.'
-                    : 'Select to stage Telegram Proxy mode cleanly. Use the main Power button to turn MTProto & SOCKS5 listeners on or off.',
+                    ? 'ابتدا این کارت را انتخاب و دکمه خاموش/روشن بالا را بزنید، سپس با دکمه «باز کردن در تلگرام» مستقیماً پروکسی را در تلگرام فعال کنید.'
+                    : 'Select to stage Telegram Proxy, press the top Power button to start the listener, then tap Open in Telegram to add it directly.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
               Text(
                 'MTProto: ${tgStats?.listenAddr.isNotEmpty == true ? tgStats!.listenAddr : "127.0.0.1:1443"} · '
-                'SOCKS5: ${tgStats?.socksListenAddr.isNotEmpty == true ? tgStats!.socksListenAddr : "127.0.0.1:10808"}',
+                'SOCKS5: ${tgStats?.socksListenAddr.isNotEmpty == true ? tgStats!.socksListenAddr : "127.0.0.1:10808"} · '
+                '${tgRunning ? (isFa ? "روشن" : "Active") : (isFa ? "خاموش" : "Stopped")}',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: c.goldAccent,
+                  color: tgRunning ? c.emeraldActive : c.goldAccent,
                 ),
               ),
+              if (tgStats != null && tgStats.lastError.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  tgStats.lastError,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: c.crimsonAccent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
               if (mtprotoLink.isNotEmpty) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.stoneElevated.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: c.stoneBorder.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Text(
+                    mtprotoLink,
+                    textDirection: TextDirection.ltr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
+                    FilledButton.icon(
+                      key: const Key('tg_open_direct_btn'),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: () async {
+                        if (!tgRunning) {
+                          await Clipboard.setData(
+                            ClipboardData(text: mtprotoLink),
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isFa
+                                    ? 'لینک کپی شد. ابتدا دکمه پاور بالا را بزنید تا سرور پروکسی تلگرام روشن شود، سپس مستقیم وارد تلگرام شوید.'
+                                    : 'Link copied. Press the top Power button to start Telegram Proxy first, then open directly in Telegram.',
+                              ),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          return;
+                        }
+                        await openTelegramDeepLink(context, mtprotoLink);
+                      },
+                      icon: const Icon(Icons.send_rounded, size: 14),
+                      label: Text(
+                        isFa ? 'باز کردن در تلگرام' : 'Open in Telegram',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    if (tmeLink.isNotEmpty)
+                      OutlinedButton.icon(
+                        key: const Key('tg_copy_tme_btn'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                        ),
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: tmeLink));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isFa
+                                    ? 'لینک قابل کلیک t.me/proxy کپی شد'
+                                    : 'Copied clickable https://t.me/proxy link',
+                              ),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.link_rounded, size: 14),
+                        label: const Text(
+                          't.me',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (socksLink.isNotEmpty)
+                      OutlinedButton.icon(
+                        key: const Key('tg_open_socks_btn'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                        ),
+                        onPressed: () async {
+                          if (!tgRunning) {
+                            await Clipboard.setData(
+                              ClipboardData(text: socksLink),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isFa
+                                      ? 'لینک SOCKS5 کپی شد. ابتدا پروکسی تلگرام را با دکمه پاور روشن کنید.'
+                                      : 'SOCKS5 link copied. Turn on Telegram Proxy via the Power button first.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                            return;
+                          }
+                          await openTelegramDeepLink(context, socksLink);
+                        },
+                        icon: const Icon(Icons.call_rounded, size: 14),
+                        label: Text(
+                          isFa ? 'SOCKS5' : 'SOCKS5',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
                     OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                      ),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: mtprotoLink));
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -1478,24 +1695,108 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.copy_rounded, size: 15),
-                      label: Text(isFa ? 'کپی لینک MTProto' : 'Copy Link'),
+                      icon: const Icon(Icons.copy_rounded, size: 14),
+                      label: Text(
+                        isFa ? 'کپی' : 'Copy',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                     OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                      ),
                       onPressed: () => showQrShareDialog(
                         context,
                         title: isFa ? 'کد QR تلگرام' : 'Telegram Proxy QR',
                         payload: mtprotoLink,
                       ),
-                      icon: const Icon(Icons.qr_code_2_rounded, size: 15),
-                      label: const Text('QR'),
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 14),
+                      label: const Text('QR', style: TextStyle(fontSize: 12)),
                     ),
-                    if (isTgConnected)
-                      FilledButton.icon(
-                        onPressed: () => showLink(context, mtprotoLink),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                        label: Text(isFa ? 'باز کردن در تلگرام' : 'Open in Telegram'),
+                    OutlinedButton.icon(
+                      key: const Key('tg_regen_dd_btn'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
                       ),
+                      onPressed: _rotatingTgSecret
+                          ? null
+                          : () => _rotateTgSecret('dd'),
+                      icon: const Icon(Icons.refresh_rounded, size: 14),
+                      label: Text(
+                        isFa ? 'کلید dd' : 'New dd',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('tg_regen_ee_btn'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: _rotatingTgSecret
+                          ? null
+                          : () => _rotateTgSecret('ee'),
+                      icon: const Icon(Icons.shield_outlined, size: 14),
+                      label: Text(
+                        isFa ? 'کلید ee' : 'FakeTLS ee',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('tg_regen_dd_btn'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: _rotatingTgSecret
+                          ? null
+                          : () => _rotateTgSecret('dd'),
+                      icon: const Icon(Icons.refresh_rounded, size: 14),
+                      label: Text(
+                        isFa ? 'ساخت کلید dd' : 'Generate dd',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('tg_regen_ee_btn'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: _rotatingTgSecret
+                          ? null
+                          : () => _rotateTgSecret('ee'),
+                      icon: const Icon(Icons.shield_outlined, size: 14),
+                      label: Text(
+                        isFa ? 'ساخت FakeTLS ee' : 'Generate ee',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                 ),
               ],

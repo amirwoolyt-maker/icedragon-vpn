@@ -55,6 +55,7 @@ type Stats struct {
 	MediaRescue     bool   `json:"media_rescue"`
 	FakeTLSActive   bool   `json:"faketls_active"`
 	MTProtoLink     string `json:"mtproto_link,omitempty"`
+	TMeLink         string `json:"tme_link,omitempty"`
 	SocksLink       string `json:"socks_link,omitempty"`
 	LastError       string `json:"last_error,omitempty"`
 }
@@ -62,6 +63,7 @@ type Stats struct {
 // Server serves local Telegram MTProto (FakeTLS/dd) and optional SOCKS5 relay.
 type Server struct {
 	cfg        Config
+	secretMu   sync.RWMutex
 	secret     ParsedSecret
 	pool       *WsPool
 	mtListener net.Listener
@@ -88,9 +90,11 @@ func Start(parent context.Context, cfg Config) (*Server, error) {
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = "127.0.0.1:1443"
 	}
-	if cfg.Secret == "" {
-		cfg.Secret = DefaultSecretHex
+	realSecret, _, err := EnsureRealSecret(cfg.Secret)
+	if err != nil {
+		return nil, err
 	}
+	cfg.Secret = realSecret
 	parsedSecret, err := ParseSecret(cfg.Secret)
 	if err != nil {
 		return nil, err
@@ -181,11 +185,33 @@ func (s *Server) Stop() {
 	s.wg.Wait()
 }
 
+// CurrentSecret returns the active MTProto secret in a thread-safe manner.
+func (s *Server) CurrentSecret() ParsedSecret {
+	if s == nil {
+		return ParsedSecret{}
+	}
+	s.secretMu.RLock()
+	defer s.secretMu.RUnlock()
+	return s.secret
+}
+
+// SetSecret atomically updates the active MTProto secret for new client
+// handshakes and generated deep links without dropping the listening socket.
+func (s *Server) SetSecret(parsed ParsedSecret) {
+	if s == nil {
+		return
+	}
+	s.secretMu.Lock()
+	s.secret = parsed
+	s.secretMu.Unlock()
+}
+
 // Stats returns a snapshot of current counters and one-tap connect deep links.
 func (s *Server) Stats() Stats {
 	if s == nil {
 		return Stats{}
 	}
+	sec := s.CurrentSecret()
 	st := Stats{
 		Running:         s.ctx.Err() == nil,
 		ListenAddr:      s.MTProtoAddr(),
@@ -199,12 +225,13 @@ func (s *Server) Stats() Stats {
 		MediaRescueHits: s.mediaRescueHits.Load(),
 		BadConns:        s.badConns.Load(),
 		MediaRescue:     s.cfg.MediaRescue,
-		FakeTLSActive:   s.secret.Type == SecretFakeTLS,
+		FakeTLSActive:   sec.Type == SecretFakeTLS,
 		LastError:       s.lastError(),
 	}
 	if h, pStr, err := net.SplitHostPort(st.ListenAddr); err == nil {
 		if p, err := strconv.Atoi(pStr); err == nil {
-			st.MTProtoLink = BuildTGProxyLink(h, p, s.secret.Hex)
+			st.MTProtoLink = BuildTGProxyLink(h, p, sec.Hex)
+			st.TMeLink = BuildTMeProxyLink(h, p, sec.Hex)
 		}
 	}
 	if st.SocksListenAddr != "" {
@@ -270,6 +297,18 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 		return ws, rawURL, err
 	}
 
+	if workerURL := strings.TrimSpace(s.cfg.CFWorkerURL); workerURL != "" {
+		directIP := DefaultDirectDCIP(dc, isMedia)
+		if ws, err := s.dialWorkerRelay(workerURL, directIP, 443); err == nil {
+			if isMedia && s.cfg.MediaRescue {
+				s.mediaRescueHits.Add(1)
+			}
+			return ws, workerURL, nil
+		} else {
+			s.setLastError(err)
+		}
+	}
+
 	domains := s.candidateHosts(dc, isMedia)
 	schemes := []struct {
 		scheme string
@@ -292,17 +331,8 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 		}
 		for _, sc := range schemes {
 			rawURL := fmt.Sprintf("%s://%s/apiws", sc.scheme, host)
-			// Only override IP with Telegram's direct DC IP when connecting directly to
-			// web.telegram.org is unwanted or custom gateway hosts are omitted. Using
-			// host resolution by default allows CDN / Cloudflare Edge routing cleanly,
-			// while Media Rescue also tries direct DC IP as a second attempt.
-			connectOverride := ""
-			if strings.HasSuffix(host, ".web.telegram.org") && isMedia && s.cfg.MediaRescue {
-				connectOverride = ""
-			}
 			opts := WSDialOptions{
 				RawURL:       rawURL,
-				ConnectAddr:  connectOverride,
 				Subprotocols: []string{"binary"},
 				UseTLSSplit:  sc.scheme == "wss" && s.cfg.UseTLSSplit,
 				TLSSplitMode: s.cfg.TLSSplitMode,
@@ -409,11 +439,13 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 	var extraInitial []byte
 	isFakeTLS := false
 
+	sec := s.CurrentSecret()
+
 	if IsTLSHandshake(initial5[:]) {
 		isFakeTLS = true
 		var hmacSecret []byte
-		if s.secret.Type == SecretFakeTLS {
-			hmacSecret = s.secret.Raw
+		if sec.Type == SecretFakeTLS {
+			hmacSecret = sec.Raw
 		}
 		if err := HandleFakeTLSHandshake(conn, initial5[:], hmacSecret); err != nil {
 			s.badConns.Add(1)
@@ -448,7 +480,7 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 		return
 	}
 
-	cltDec, cltEnc, proto, dc, isMedia, err := ParseClientHandshake(handshake, s.secret.Raw)
+	cltDec, cltEnc, proto, dc, isMedia, err := ParseClientHandshake(handshake, sec.Raw)
 	if err != nil {
 		s.badConns.Add(1)
 		s.setLastError(err)

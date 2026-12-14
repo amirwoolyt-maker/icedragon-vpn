@@ -49,11 +49,28 @@ func TestSecretParseGenerateAndLinks(t *testing.T) {
 		t.Fatalf("base64 secret mismatch: got %+v err=%v", b64Parsed, err)
 	}
 
-	if got := BuildTGProxyLink("127.0.0.1", 1443, DefaultSecretHex); !strings.HasPrefix(got, "tg://proxy?") || !strings.Contains(got, "port=1443") {
-		t.Fatalf("unexpected tg://proxy link: %s", got)
+	if got := BuildTGProxyLink("127.0.0.1", 1443, eeHex); got != "tg://proxy?server=127.0.0.1&port=1443&secret="+eeHex {
+		t.Fatalf("expected canonical tg://proxy?server=...&port=...&secret=..., got: %s", got)
 	}
-	if got := BuildTGSocksLink("127.0.0.1", 10808, "", ""); !strings.HasPrefix(got, "tg://socks?") || !strings.Contains(got, "port=10808") {
+	if got := BuildTGProxyLink("0.0.0.0", 1443, eeHex); got != "tg://proxy?server=127.0.0.1&port=1443&secret="+eeHex {
+		t.Fatalf("expected 0.0.0.0 normalization in tg://proxy link, got: %s", got)
+	}
+	if got := BuildTMeProxyLink("127.0.0.1", 1443, eeHex); got != "https://t.me/proxy?server=127.0.0.1&port=1443&secret="+eeHex {
+		t.Fatalf("unexpected t.me/proxy link: %s", got)
+	}
+	if got := BuildTGSocksLink("127.0.0.1", 10808, "", ""); got != "tg://socks?server=127.0.0.1&port=10808" {
 		t.Fatalf("unexpected tg://socks link: %s", got)
+	}
+	if !IsPlaceholderSecret("") || !IsPlaceholderSecret(DefaultSecretHex) {
+		t.Fatal("expected empty and DefaultSecretHex to be treated as placeholder secrets")
+	}
+	realSec, replaced, err := EnsureRealSecret(DefaultSecretHex)
+	if err != nil || !replaced || IsPlaceholderSecret(realSec) {
+		t.Fatalf("EnsureRealSecret failed to replace placeholder: sec=%q replaced=%v err=%v", realSec, replaced, err)
+	}
+	sameSec, replaced2, err := EnsureRealSecret(realSec)
+	if err != nil || replaced2 || sameSec != realSec {
+		t.Fatalf("EnsureRealSecret should keep valid real secret unchanged: got=%q replaced=%v err=%v", sameSec, replaced2, err)
 	}
 }
 
@@ -513,7 +530,7 @@ func TestDDPaddedModeAndHTTPReject(t *testing.T) {
 	defer mockGW.Close()
 	wsBase := "ws://" + strings.TrimPrefix(mockGW.URL, "http://")
 
-	parsedDD, _ := ParseSecret(DefaultSecretHex)
+	// Start must automatically replace legacy all-zero DefaultSecretHex with a real secret.
 	srv, err := Start(context.Background(), Config{
 		ListenAddr:    "127.0.0.1:0",
 		Secret:        DefaultSecretHex,
@@ -525,10 +542,27 @@ func TestDDPaddedModeAndHTTPReject(t *testing.T) {
 	}
 	defer srv.Stop()
 
-	// Verify Media Rescue puts -1 shard first
+	liveSec := srv.CurrentSecret()
+	if IsPlaceholderSecret(liveSec.Hex) || liveSec.Type != SecretPadded {
+		t.Fatalf("Start should replace DefaultSecretHex with a real dd secret, got %+v", liveSec)
+	}
+	if strings.Contains(srv.Stats().MTProtoLink, DefaultSecretHex) {
+		t.Fatalf("Stats().MTProtoLink must never emit placeholder secret: %s", srv.Stats().MTProtoLink)
+	}
+
+	// Verify Media Rescue puts -1 shard first and per-DC Anycast/Direct IPs are accurate.
 	domains := DefaultDCDomains(2, true)
 	if len(domains) < 2 || domains[0] != "kws2-1.web.telegram.org" {
 		t.Fatalf("expected Media Rescue to prioritize -1 domain, got %v", domains)
+	}
+	if DefaultDCTargetIP(1, false) != "149.154.174.100" ||
+		DefaultDCTargetIP(2, false) != "149.154.167.99" ||
+		DefaultDCTargetIP(5, false) != "149.154.170.100" {
+		t.Fatalf("unexpected DefaultDCTargetIP mapping: dc1=%s dc2=%s dc5=%s",
+			DefaultDCTargetIP(1, false), DefaultDCTargetIP(2, false), DefaultDCTargetIP(5, false))
+	}
+	if DefaultDirectDCIP(2, false) != "149.154.167.51" || DefaultDirectDCIP(4, false) != "149.154.167.91" {
+		t.Fatalf("unexpected DefaultDirectDCIP mapping")
 	}
 
 	// Plain dd obfuscated2 roundtrip (Abridged packet: 8B len=2 => header 0x02 + 8 bytes)
@@ -536,7 +570,7 @@ func TestDDPaddedModeAndHTTPReject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	init64, cltEnc, cltDec := buildClientObfs2Handshake(parsedDD.Raw, 2, ProtoAbridged)
+	init64, cltEnc, cltDec := buildClientObfs2Handshake(liveSec.Raw, 2, ProtoAbridged)
 	_, _ = c.Write(init64[:])
 
 	pkt := append([]byte{0x02}, []byte("PINGPING")...)
@@ -553,5 +587,113 @@ func TestDDPaddedModeAndHTTPReject(t *testing.T) {
 	cltDec.XORKeyStream(got, got)
 	if !bytes.Equal(got, pkt) {
 		t.Fatalf("dd obfuscated2 roundtrip mismatch: got %x want %x", got, pkt)
+	}
+
+	// Verify live atomic secret rotation (SetSecret) takes effect immediately without restart.
+	rotatedHex, err := GenerateSecret(SecretPadded, "")
+	if err != nil {
+		t.Fatalf("GenerateSecret: %v", err)
+	}
+	rotatedParsed, err := ParseSecret(rotatedHex)
+	if err != nil {
+		t.Fatalf("ParseSecret: %v", err)
+	}
+	srv.SetSecret(rotatedParsed)
+	if !strings.Contains(srv.Stats().MTProtoLink, rotatedHex) {
+		t.Fatalf("expected MTProtoLink to reflect rotated secret immediately, got %s", srv.Stats().MTProtoLink)
+	}
+
+	c2, err := net.DialTimeout("tcp", srv.MTProtoAddr(), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial after SetSecret failed: %v", err)
+	}
+	init64b, cltEnc2, cltDec2 := buildClientObfs2Handshake(rotatedParsed.Raw, 2, ProtoAbridged)
+	_, _ = c2.Write(init64b[:])
+	enc2 := make([]byte, len(pkt))
+	cltEnc2.XORKeyStream(enc2, pkt)
+	_, _ = c2.Write(enc2)
+	got2 := make([]byte, len(pkt))
+	if _, err := io.ReadFull(c2, got2); err != nil {
+		_ = c2.Close()
+		t.Fatalf("read echoed packet after SetSecret failed: %v", err)
+	}
+	_ = c2.Close()
+	cltDec2.XORKeyStream(got2, got2)
+	if !bytes.Equal(got2, pkt) {
+		t.Fatalf("post-rotation roundtrip mismatch: got %x want %x", got2, pkt)
+	}
+}
+
+func TestMTProtoUsesConfiguredCFWorkerURL(t *testing.T) {
+	var seenDst, seenPort, seenToken string
+	workerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenDst = r.URL.Query().Get("dst")
+		seenPort = r.URL.Query().Get("port")
+		seenToken = r.Header.Get("X-Mirrly-Token")
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
+		}
+		conn, br, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		secKey := r.Header.Get("Sec-WebSocket-Key")
+		h := sha1.New()
+		h.Write([]byte(secKey))
+		h.Write([]byte(wsGUID))
+		accept := base64.StdEncoding.EncodeToString(h.Sum(nil))
+		_, _ = io.WriteString(conn,
+			"HTTP/1.1 101 Switching Protocols\r\n"+
+				"Upgrade: websocket\r\n"+
+				"Connection: Upgrade\r\n"+
+				"Sec-WebSocket-Accept: "+accept+"\r\n\r\n")
+		serveMTProtoMockWS(conn, br.Reader)
+	}))
+	defer workerSrv.Close()
+
+	ddHex, err := GenerateSecret(SecretPadded, "")
+	if err != nil {
+		t.Fatalf("GenerateSecret: %v", err)
+	}
+	parsedDD, _ := ParseSecret(ddHex)
+
+	srv, err := Start(context.Background(), Config{
+		ListenAddr:    "127.0.0.1:0",
+		Secret:        ddHex,
+		CFWorkerURL:   workerSrv.URL,
+		CFWorkerToken: "persian-tok",
+	})
+	if err != nil {
+		t.Fatalf("Start worker-backed tgproxy failed: %v", err)
+	}
+	defer srv.Stop()
+
+	c, err := net.DialTimeout("tcp", srv.MTProtoAddr(), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	init64, cltEnc, cltDec := buildClientObfs2Handshake(parsedDD.Raw, 2, ProtoAbridged)
+	_, _ = c.Write(init64[:])
+	pkt := append([]byte{0x02}, []byte("WORKERTG")...)
+	enc := make([]byte, len(pkt))
+	cltEnc.XORKeyStream(enc, pkt)
+	_, _ = c.Write(enc)
+
+	got := make([]byte, len(pkt))
+	if _, err := io.ReadFull(c, got); err != nil {
+		_ = c.Close()
+		t.Fatalf("read echoed worker MTProto packet failed: %v", err)
+	}
+	_ = c.Close()
+	cltDec.XORKeyStream(got, got)
+	if !bytes.Equal(got, pkt) {
+		t.Fatalf("worker MTProto roundtrip mismatch: got %x want %x", got, pkt)
+	}
+	if seenDst != "149.154.167.51" || seenPort != "443" || seenToken != "persian-tok" {
+		t.Fatalf("unexpected worker dial params: dst=%q port=%q token=%q", seenDst, seenPort, seenToken)
 	}
 }

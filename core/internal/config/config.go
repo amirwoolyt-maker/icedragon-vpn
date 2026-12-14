@@ -397,7 +397,7 @@ func Default() Config {
 		TelegramProxy: TelegramProxy{
 			Listen:              DefaultTGProxyListen,
 			SocksListen:         DefaultTGSocksListen,
-			Secret:              tgproxy.DefaultSecretHex,
+			Secret:              "",
 			MediaRescue:         true,
 			AllowPort80Fallback: true,
 			UseTLSSplit:         true,

@@ -85,7 +85,11 @@ func TestExtensionSyncSSEProxyReadyAndBrowserProxyLifecycle(t *testing.T) {
 			if strings.HasPrefix(line, "data: ") {
 				var sv StatusView
 				if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &sv) == nil {
-					events <- sv
+					select {
+					case events <- sv:
+					case <-sseCtx.Done():
+						return
+					}
 				}
 			}
 		}
@@ -112,8 +116,10 @@ func TestExtensionSyncSSEProxyReadyAndBrowserProxyLifecycle(t *testing.T) {
 		t.Fatalf("expected proxy_ready=false & browser_proxy_armed=false initially, got %+v", first)
 	}
 
+	tok := waitLocalToken(t, d)
+
 	// Turn ON via /api/power with browser_proxy=true
-	rec := apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/power", map[string]any{
+	rec := apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/power", map[string]any{
 		"on":            true,
 		"browser_proxy": true,
 	})
@@ -129,7 +135,7 @@ func TestExtensionSyncSSEProxyReadyAndBrowserProxyLifecycle(t *testing.T) {
 	}
 
 	// Switching to tg_proxy must immediately clear proxy_ready and browser_proxy_armed
-	rec = apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/profiles/activate", map[string]any{
+	rec = apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/profiles/activate", map[string]any{
 		"engine_mode": config.EngineModeTGProxy,
 	})
 	if rec.Code != http.StatusOK {
@@ -140,21 +146,30 @@ func TestExtensionSyncSSEProxyReadyAndBrowserProxyLifecycle(t *testing.T) {
 	})
 
 	// Power back to profiles+browser_proxy then power OFF -> must clear immediately
-	_ = apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/profiles/activate", map[string]any{
+	rec = apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/profiles/activate", map[string]any{
 		"id":          "p-test",
 		"engine_mode": config.EngineModeProfiles,
 	})
-	_ = apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/power", map[string]any{
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reactivate profiles failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/power", map[string]any{
 		"on":            true,
 		"browser_proxy": true,
 	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/power re-arm failed: %d %s", rec.Code, rec.Body.String())
+	}
 	waitEvent("re-armed browser proxy", func(sv StatusView) bool {
 		return sv.ProxyReady && sv.BrowserProxyArmed && sv.BrowserProxySeq >= 2
 	})
 
-	_ = apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/power", map[string]any{
+	rec = apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/power", map[string]any{
 		"on": false,
 	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/power off failed: %d %s", rec.Code, rec.Body.String())
+	}
 	waitEvent("power off clears proxy_ready & browser_proxy_armed", func(sv StatusView) bool {
 		return !sv.ProxyReady && !sv.BrowserProxyArmed
 	})
@@ -303,6 +318,8 @@ func TestSystemDNSAutoProbeFailoverForwarderAndFallback(t *testing.T) {
 
 
 func TestSystemDNSForwarderSwitchAndServFailAndStopsProxy(t *testing.T) {
+	t.Cleanup(func() { resolver.Set(nil) })
+
 	// 1. SERVFAIL reply from dnsForwarder when all upstreams fail
 	ephemeralUDP, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -381,12 +398,18 @@ func TestSystemDNSForwarderSwitchAndServFailAndStopsProxy(t *testing.T) {
 		<-done
 	}()
 
+	tok := waitLocalToken(t, d)
+
 	srv := newDashboardServer(d)
 	d.SetOn(true)
 	d.SetBrowserProxyArmed(true)
 	if !d.IsOn() {
 		t.Fatal("expected daemon proxy ON before /api/dns/system")
 	}
+	waitForCondition(t, 4*time.Second, func() bool {
+		sv, err := d.StatusView()
+		return err == nil && sv.State.Phase == PhaseRunning && sv.ProxyReady && sv.BrowserProxyArmed
+	})
 
 	// Simulate live bound53 forwarder reuse on preset switch
 	mockUDP, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -399,7 +422,7 @@ func TestSystemDNSForwarderSwitchAndServFailAndStopsProxy(t *testing.T) {
 	d.sysDNS.fwd = reusableFwd
 	d.sysDNS.mu.Unlock()
 
-	rec := apiJSON(t, srv.handler(), d.localToken, http.MethodPost, "/api/dns/system", map[string]any{
+	rec := apiJSON(t, srv.handler(), tok, http.MethodPost, "/api/dns/system", map[string]any{
 		"active":    true,
 		"preset_id": "cloudflare",
 	})
@@ -409,12 +432,16 @@ func TestSystemDNSForwarderSwitchAndServFailAndStopsProxy(t *testing.T) {
 	if d.IsOn() {
 		t.Fatal("expected active proxy daemon to stop when standalone System DNS turns on")
 	}
+	waitForCondition(t, 4*time.Second, func() bool {
+		sv, err := d.StatusView()
+		return err == nil && !sv.ProxyReady && !sv.BrowserProxyArmed && sv.State.Phase == PhaseOff
+	})
 	st, err := d.StatusView()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.BrowserProxyArmed {
-		t.Fatal("expected browser_proxy_armed=false after enabling standalone System DNS")
+	if st.BrowserProxyArmed || st.ProxyReady {
+		t.Fatalf("expected browser_proxy_armed=false & proxy_ready=false after enabling standalone System DNS, got %+v", st)
 	}
 
 	// Switching preset while bound53=true must reuse forwarder and update specs cleanly

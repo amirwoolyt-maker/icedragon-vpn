@@ -33,9 +33,47 @@ type ParsedSecret struct {
 	TLSDomain string
 }
 
-// DefaultSecretHex matches Mirrly's default deterministic "dd" secret when
-// the user has not generated a custom secret yet.
+// DefaultSecretHex is the legacy placeholder "dd" secret (all-zero key) used by
+// older configs. Production daemons must replace it via EnsureRealSecret before
+// starting listeners or building Telegram deep links.
 const DefaultSecretHex = "dd00000000000000000000000000000000"
+
+// IsPlaceholderSecret reports whether input is empty, invalid, or an all-zero
+// placeholder key (such as DefaultSecretHex) that Telegram clients or users
+// should never receive as a real proxy secret.
+func IsPlaceholderSecret(input string) bool {
+	s := strings.TrimSpace(input)
+	if s == "" || strings.EqualFold(s, DefaultSecretHex) {
+		return true
+	}
+	parsed, err := ParseSecret(s)
+	if err != nil {
+		return true
+	}
+	for _, b := range parsed.Raw {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// EnsureRealSecret returns input unchanged if it is a valid non-placeholder
+// MTProto secret; otherwise it generates a fresh cryptographically random
+// padded ("dd") secret and reports replaced=true.
+func EnsureRealSecret(input string) (secret string, replaced bool, err error) {
+	if !IsPlaceholderSecret(input) {
+		parsed, parseErr := ParseSecret(input)
+		if parseErr == nil {
+			return parsed.Hex, false, nil
+		}
+	}
+	gen, err := GenerateSecret(SecretPadded, "")
+	if err != nil {
+		return "", false, err
+	}
+	return gen, true, nil
+}
 
 // ParseSecret decodes a hex or base64 MTProto secret into its 16-byte key,
 // type prefix (plain/dd/ee), and optional FakeTLS SNI domain.
@@ -121,33 +159,47 @@ func GenerateSecret(secretType SecretType, tlsDomain string) (string, error) {
 	}
 }
 
-// BuildTGProxyLink returns a one-tap tg://proxy deep link.
-func BuildTGProxyLink(host string, port int, secret string) string {
-	if host == "" {
-		host = "127.0.0.1"
+func normalizeLinkHost(host string) string {
+	h := strings.TrimSpace(host)
+	if h == "" || h == "0.0.0.0" || h == "::" || h == "[::]" {
+		return "127.0.0.1"
 	}
-	q := url.Values{}
-	q.Set("server", host)
-	q.Set("port", strconv.Itoa(port))
-	q.Set("secret", secret)
-	return "tg://proxy?" + q.Encode()
+	if ip := net.ParseIP(h); ip != nil && ip.IsUnspecified() {
+		return "127.0.0.1"
+	}
+	return h
 }
 
-// BuildTGSocksLink returns a one-tap tg://socks deep link.
+// BuildTGProxyLink returns a canonical one-tap tg://proxy deep link with
+// parameter order server, port, secret (matching Telegram's link spec).
+func BuildTGProxyLink(host string, port int, secret string) string {
+	host = normalizeLinkHost(host)
+	return fmt.Sprintf("tg://proxy?server=%s&port=%d&secret=%s",
+		url.QueryEscape(host), port, url.QueryEscape(strings.TrimSpace(secret)))
+}
+
+// BuildTMeProxyLink returns an HTTPS https://t.me/proxy link with the same
+// canonical server, port, secret parameters for browsers / fallback launch.
+func BuildTMeProxyLink(host string, port int, secret string) string {
+	host = normalizeLinkHost(host)
+	return fmt.Sprintf("https://t.me/proxy?server=%s&port=%d&secret=%s",
+		url.QueryEscape(host), port, url.QueryEscape(strings.TrimSpace(secret)))
+}
+
+// BuildTGSocksLink returns a canonical one-tap tg://socks deep link.
 func BuildTGSocksLink(host string, port int, user, pass string) string {
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	q := url.Values{}
-	q.Set("server", host)
-	q.Set("port", strconv.Itoa(port))
+	host = normalizeLinkHost(host)
+	var b strings.Builder
+	fmt.Fprintf(&b, "tg://socks?server=%s&port=%d", url.QueryEscape(host), port)
 	if user != "" {
-		q.Set("user", user)
+		b.WriteString("&user=")
+		b.WriteString(url.QueryEscape(user))
 	}
 	if pass != "" {
-		q.Set("pass", pass)
+		b.WriteString("&pass=")
+		b.WriteString(url.QueryEscape(pass))
 	}
-	return "tg://socks?" + q.Encode()
+	return b.String()
 }
 
 // PortConflict describes a local TCP port check result.

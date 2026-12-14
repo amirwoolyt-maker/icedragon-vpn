@@ -49,8 +49,8 @@ func startTGProxyServer(cfg config.Config) (*tgproxy.Server, error) {
 		socksListen = config.DefaultTGSocksListen
 	}
 	secret := strings.TrimSpace(tgCfg.Secret)
-	if secret == "" {
-		secret = tgproxy.DefaultSecretHex
+	if realSec, _, err := tgproxy.EnsureRealSecret(secret); err == nil {
+		secret = realSec
 	}
 	splitMode := cfg.Network.HelloSplit
 	useSplit := tgCfg.UseTLSSplit || (splitMode != "" && splitMode != hellosplit.Off)
@@ -124,6 +124,9 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 	var stats tgproxy.Stats
 	if eng != nil && eng.tgSrv != nil {
 		stats = eng.tgSrv.Stats()
+		if liveHex := eng.tgSrv.CurrentSecret().Hex; liveHex != "" {
+			cfg.TelegramProxy.Secret = liveHex
+		}
 	} else {
 		listen := cfg.TelegramProxy.Listen
 		if listen == "" {
@@ -134,8 +137,12 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 			socksListen = config.DefaultTGSocksListen
 		}
 		sec := cfg.TelegramProxy.Secret
-		if sec == "" {
-			sec = tgproxy.DefaultSecretHex
+		if realSec, replaced, err := tgproxy.EnsureRealSecret(sec); err == nil {
+			sec = realSec
+			if replaced {
+				cfg.TelegramProxy.Secret = sec
+				_, _ = s.d.updateSettings(cfg, nil)
+			}
 		}
 		parsed, _ := tgproxy.ParseSecret(sec)
 		stats = tgproxy.Stats{
@@ -151,6 +158,7 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 					h = "127.0.0.1"
 				}
 				stats.MTProtoLink = tgproxy.BuildTGProxyLink(h, p, sec)
+				stats.TMeLink = tgproxy.BuildTMeProxyLink(h, p, sec)
 			}
 		}
 		if h, pStr, err := net.SplitHostPort(socksListen); err == nil {
@@ -194,7 +202,38 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "type": secType})
+	var mtLink, tmeLink, socksLink string
+	if eng := s.d.currentEngine(); eng != nil && eng.tgSrv != nil {
+		st := eng.tgSrv.Stats()
+		mtLink, tmeLink, socksLink = st.MTProtoLink, st.TMeLink, st.SocksLink
+	} else {
+		listen := strings.TrimSpace(cfg.TelegramProxy.Listen)
+		if listen == "" {
+			listen = config.DefaultTGProxyListen
+		}
+		if h, pStr, err := net.SplitHostPort(listen); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil {
+				mtLink = tgproxy.BuildTGProxyLink(h, p, secret)
+				tmeLink = tgproxy.BuildTMeProxyLink(h, p, secret)
+			}
+		}
+		socksListen := strings.TrimSpace(cfg.TelegramProxy.SocksListen)
+		if socksListen == "" {
+			socksListen = config.DefaultTGSocksListen
+		}
+		if h, pStr, err := net.SplitHostPort(socksListen); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil {
+				socksLink = tgproxy.BuildTGSocksLink(h, p, "", "")
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":       secret,
+		"type":         secType,
+		"mtproto_link": mtLink,
+		"tme_link":     tmeLink,
+		"socks_link":   socksLink,
+	})
 }
 
 func (s *dashboardServer) handleProfilesList(w http.ResponseWriter, r *http.Request) {
@@ -428,8 +467,8 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 	if cfg.EngineMode == config.EngineModeTGProxy {
 		s.d.SetBrowserProxyArmed(false)
 		cfg.TelegramProxy.Enabled = true
-		if strings.TrimSpace(cfg.TelegramProxy.Secret) == "" {
-			if sec, err := tgproxy.GenerateSecret(tgproxy.SecretFakeTLS, "web.telegram.org"); err == nil {
+		if tgproxy.IsPlaceholderSecret(cfg.TelegramProxy.Secret) {
+			if sec, err := tgproxy.GenerateSecret(tgproxy.SecretPadded, ""); err == nil {
 				cfg.TelegramProxy.Secret = sec
 			}
 		}

@@ -18,11 +18,13 @@ import '../mobile/connection_doctor.dart';
 import '../mobile/dns_catalog.dart';
 import '../mobile/mobile_strings.dart';
 import '../platform.dart';
+import 'achaemenid_symbols.dart';
 import 'bypass_apps_page.dart';
 import 'connection_mode.dart';
 import 'feature_guide_page.dart';
 import 'format.dart';
 import 'multi_engine_sections.dart';
+import 'persian_theme_widgets.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'welcome_page.dart';
@@ -220,7 +222,27 @@ List<(String, List<SettingsEntry>)> settingsGroups(
   ];
 }
 
-/// A group in a list of settings: its title over a card of its rows.
+/// Maps each Settings section to its curated 2,500-year Achaemenid / Shahnameh emblem.
+AchaemenidSymbol symbolForSettingsSection(SettingsSection section) =>
+    switch (section) {
+      SettingsSection.general => AchaemenidSymbol.faravahar,
+      SettingsSection.protocols => AchaemenidSymbol.derafsh,
+      SettingsSection.telegramProxy => AchaemenidSymbol.simurgh,
+      SettingsSection.connection => AchaemenidSymbol.column,
+      SettingsSection.relay => AchaemenidSymbol.shirdal,
+      SettingsSection.upstreamProxy => AchaemenidSymbol.immortalShield,
+      SettingsSection.fragment => AchaemenidSymbol.zahhak,
+      SettingsSection.autoPilot => AchaemenidSymbol.simurgh,
+      SettingsSection.dns => AchaemenidSymbol.arash,
+      SettingsSection.routing => AchaemenidSymbol.arash,
+      SettingsSection.tun => AchaemenidSymbol.immortalShield,
+      SettingsSection.extension => AchaemenidSymbol.lotusRosette,
+      SettingsSection.advanced => AchaemenidSymbol.cuneiform,
+      SettingsSection.guide => AchaemenidSymbol.cuneiform,
+    };
+
+/// A group in a list of settings: its title over a carved Persepolis stone tablet
+/// (in Achaemenid mode) or crisp card (in Original IceDragon mode).
 class SettingsGroup extends StatelessWidget {
   const SettingsGroup({super.key, required this.title, required this.tiles});
 
@@ -230,16 +252,36 @@ class SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final p = PersianColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(8, 20, 8, 8),
-          child: Text(
-            title,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.primary,
-            ),
+          child: Row(
+            children: [
+              if (p.isAchaemenid) ...[
+                AchaemenidSymbolIcon(
+                  symbol: AchaemenidSymbol.lotusRosette,
+                  size: 16,
+                  color: p.goldAccent,
+                  accentColor: p.bronzeAccent,
+                ),
+                const SizedBox(width: 7),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: p.isAchaemenid
+                        ? p.goldAccent
+                        : theme.colorScheme.primary,
+                    fontWeight: p.isAchaemenid ? FontWeight.w700 : null,
+                    letterSpacing: p.isAchaemenid ? 0.5 : null,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         Card(
@@ -247,8 +289,26 @@ class SettingsGroup extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
+              if (p.isAchaemenid)
+                SizedBox(
+                  height: 5,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: PersepolisMerlonFriezePainter(
+                      color: p.goldAccent.withValues(alpha: 0.30),
+                      inverted: true,
+                    ),
+                  ),
+                ),
               for (var i = 0; i < tiles.length; i++) ...[
-                if (i > 0) const Divider(height: 1, indent: 56),
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    indent: p.isAchaemenid ? 64 : 56,
+                    color: p.isAchaemenid
+                        ? p.stoneBorder.withValues(alpha: 0.5)
+                        : null,
+                  ),
                 tiles[i],
               ],
             ],
@@ -475,14 +535,24 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (context, _) {
         if (open == null) {
           final onOpenLogs = widget.onOpenLogs;
+          final p = PersianColors.of(context);
           Widget row(
             IconData icon,
             String name,
             VoidCallback onTap, {
             bool isNew = false,
+            AchaemenidSymbol? symbol,
           }) =>
               ListTile(
-                leading: Icon(icon),
+                leading: p.isAchaemenid && symbol != null
+                    ? AchaemenidSymbolBadge(
+                        symbol: symbol,
+                        size: 36,
+                        color: p.goldAccent,
+                        backgroundColor: p.goldAccent.withValues(alpha: 0.11),
+                        borderColor: p.stoneBorder,
+                      )
+                    : Icon(icon),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -500,7 +570,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
                 // Mirrors itself in right-to-left languages.
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: Icon(
+                  Icons.chevron_right_rounded,
+                  color: p.isAchaemenid ? p.bronzeAccent : null,
+                ),
                 onTap: onTap,
               );
           return ListView(
@@ -517,21 +590,46 @@ class _SettingsPageState extends State<SettingsPage> {
                         name,
                         () => setState(() => _open = section),
                         isNew: section == SettingsSection.extension,
+                        symbol: symbolForSettingsSection(section),
                       ),
                     if (onOpenLogs != null &&
                         entries.last.$1 == SettingsSection.advanced)
-                      row(Icons.receipt_long_outlined, l.navLogs, onOpenLogs),
+                      row(
+                        Icons.receipt_long_outlined,
+                        l.navLogs,
+                        onOpenLogs,
+                        symbol: AchaemenidSymbol.cuneiform,
+                      ),
                   ],
                 ),
               Padding(
                 padding: const EdgeInsetsDirectional.fromSTEB(8, 20, 8, 8),
-                child: Text(
-                  isFa
-                      ? 'ابزارهای چندپروتکلی و تلگرام'
-                      : 'Multi-Protocol & Telegram Tools',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.primary,
-                  ),
+                child: Row(
+                  children: [
+                    if (p.isAchaemenid) ...[
+                      AchaemenidSymbolIcon(
+                        symbol: AchaemenidSymbol.lotusRosette,
+                        size: 16,
+                        color: p.goldAccent,
+                        accentColor: p.bronzeAccent,
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    Expanded(
+                      child: Text(
+                        isFa
+                            ? 'ابزارهای چندپروتکلی و تلگرام'
+                            : 'Multi-Protocol & Telegram Tools',
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: p.isAchaemenid
+                              ? p.goldAccent
+                              : Theme.of(context).colorScheme.primary,
+                          fontWeight: p.isAchaemenid ? FontWeight.w700 : null,
+                          letterSpacing: p.isAchaemenid ? 0.5 : null,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Card(
@@ -539,12 +637,31 @@ class _SettingsPageState extends State<SettingsPage> {
                 clipBehavior: Clip.antiAlias,
                 child: Column(
                   children: [
+                    if (p.isAchaemenid)
+                      SizedBox(
+                        height: 5,
+                        width: double.infinity,
+                        child: CustomPaint(
+                          painter: PersepolisMerlonFriezePainter(
+                            color: p.goldAccent.withValues(alpha: 0.30),
+                            inverted: true,
+                          ),
+                        ),
+                      ),
                     for (var i = 0; i < extraEntries.length; i++) ...[
-                      if (i > 0) const Divider(height: 1, indent: 56),
+                      if (i > 0)
+                        Divider(
+                          height: 1,
+                          indent: p.isAchaemenid ? 64 : 56,
+                          color: p.isAchaemenid
+                              ? p.stoneBorder.withValues(alpha: 0.5)
+                              : null,
+                        ),
                       row(
                         extraEntries[i].$2,
                         extraEntries[i].$3,
                         () => setState(() => _open = extraEntries[i].$1),
+                        symbol: symbolForSettingsSection(extraEntries[i].$1),
                       ),
                     ],
                   ],
@@ -647,42 +764,84 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _general(AppLocalizations l, AppSettings s) => Panel(
-    title: l.sectionGeneral,
-    icon: Icons.tune_rounded,
-    child: Column(
-      children: [
-        _Choice<String>(
-          icon: Icons.translate_rounded,
-          title: l.language,
-          value: s.language,
-          onChanged: _pickLanguage,
-          options: [
-            ('', l.languageSystem, null),
-            for (final code in AppSettings.supportedLanguages)
-              (code, languageNames[code]!, languageStyle(code)),
-          ],
-        ),
-        _Choice<AppThemeStyle>(
-          icon: Icons.palette_outlined,
-          title: MobileStrings.of(context).themeStyleTitle,
-          value: s.themeStyle,
-          onChanged: (v) {
-            s.update(
-              themeStyle: v,
-              themeMode: switch (v) {
-                AppThemeStyle.aurora => ThemeMode.dark,
-                AppThemeStyle.dark => ThemeMode.dark,
-                AppThemeStyle.light => ThemeMode.light,
-              },
-            );
-          },
-          options: [
-            (AppThemeStyle.aurora, MobileStrings.of(context).themeAurora, null),
-            (AppThemeStyle.dark, MobileStrings.of(context).themeClassicDark, null),
-            (AppThemeStyle.light, MobileStrings.of(context).themeCrispLight, null),
-          ],
-        ),
+  Widget _general(AppLocalizations l, AppSettings s) {
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    return Panel(
+      title: l.sectionGeneral,
+      icon: Icons.tune_rounded,
+      symbol: AchaemenidSymbol.faravahar,
+      child: Column(
+        children: [
+          _Choice<String>(
+            icon: Icons.translate_rounded,
+            title: l.language,
+            value: s.language,
+            onChanged: _pickLanguage,
+            options: [
+              ('', l.languageSystem, null),
+              for (final code in AppSettings.supportedLanguages)
+                (code, languageNames[code]!, languageStyle(code)),
+            ],
+          ),
+          _Choice<AppDesignTheme>(
+            key: const Key('design_theme_choice'),
+            icon: Icons.account_balance_outlined,
+            title: isFa ? 'سبک طراحی برنامه' : 'Visual Design Style',
+            value: s.designTheme,
+            onChanged: (v) => s.update(designTheme: v),
+            options: [
+              (
+                AppDesignTheme.achaemenid,
+                isFa
+                    ? 'ایران باستان و شاهنامه — ۲۵۰۰ سال پیش (پیش‌فرض)'
+                    : 'Ancient Persia & Shahnameh — 2,500y (Default)',
+                null,
+              ),
+              (
+                AppDesignTheme.original,
+                isFa ? 'طرح اصلی و اولیه IceDragon' : 'Original IceDragon Classic',
+                null,
+              ),
+            ],
+          ),
+          _Choice<AppThemeStyle>(
+            icon: Icons.palette_outlined,
+            title: MobileStrings.of(context).themeStyleTitle,
+            value: s.themeStyle,
+            onChanged: (v) {
+              s.update(
+                themeStyle: v,
+                themeMode: switch (v) {
+                  AppThemeStyle.aurora => ThemeMode.dark,
+                  AppThemeStyle.dark => ThemeMode.dark,
+                  AppThemeStyle.light => ThemeMode.light,
+                },
+              );
+            },
+            options: [
+              (
+                AppThemeStyle.aurora,
+                s.designTheme == AppDesignTheme.achaemenid
+                    ? (isFa ? 'بازالت شب تخت‌جمشید (آرامش چشم)' : 'Persepolis Night Basalt')
+                    : MobileStrings.of(context).themeAurora,
+                null,
+              ),
+              (
+                AppThemeStyle.dark,
+                s.designTheme == AppDesignTheme.achaemenid
+                    ? (isFa ? 'سنگ تیره پاسارگاد' : 'Pasargadae Deep Stone')
+                    : MobileStrings.of(context).themeClassicDark,
+                null,
+              ),
+              (
+                AppThemeStyle.light,
+                s.designTheme == AppDesignTheme.achaemenid
+                    ? (isFa ? 'تراورتن مات روز (ضدخستگی)' : 'Warm Matte Travertine')
+                    : MobileStrings.of(context).themeCrispLight,
+                null,
+              ),
+            ],
+          ),
         _Choice<ThemeMode>(
           icon: Icons.brightness_6_outlined,
           title: l.theme,
@@ -778,6 +937,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     ),
   );
+  }
 
   Widget _connection(AppLocalizations l) {
     final status = _core.status;
@@ -1083,41 +1243,55 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           if (enabled) ...[
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0x1400E5FF),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0x3300E5FF)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.bolt_rounded, color: Color(0xFF00E5FF), size: 24),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${isFa ? "سقف سرعت انتخابی:" : "Active Limit:"} $activeLabel',
-                          style: const TextStyle(
-                            color: Color(0xFF00E5FF),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                        Text(
-                          activeDesc,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+            Builder(
+              builder: (context) {
+                final p = PersianColors.of(context);
+                final accent = p.isAchaemenid ? p.goldAccent : p.lapisAccent;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(p.isAchaemenid ? 10 : 12),
+                    border: Border.all(color: accent.withValues(alpha: 0.35)),
                   ),
-                ],
-              ),
+                  child: Row(
+                    children: [
+                      if (p.isAchaemenid)
+                        AchaemenidSymbolIcon(
+                          symbol: AchaemenidSymbol.arash,
+                          size: 22,
+                          color: accent,
+                          accentColor: p.bronzeAccent,
+                        )
+                      else
+                        Icon(Icons.bolt_rounded, color: accent, size: 24),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${isFa ? "سقف سرعت انتخابی:" : "Active Limit:"} $activeLabel',
+                              style: TextStyle(
+                                color: accent,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
+                            ),
+                            Text(
+                              activeDesc,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 14),
             Row(
@@ -1842,12 +2016,21 @@ class _SettingsPageState extends State<SettingsPage> {
         !widget.settings.proActive &&
         widget.settings.customDnsProviders.isNotEmpty) {
       final isFa = widget.settings.language == 'fa';
+      final p = PersianColors.of(context);
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.workspace_premium_rounded, color: Color(0xFFFFD56A)),
+              if (p.isAchaemenid)
+                AchaemenidSymbolIcon(
+                  symbol: AchaemenidSymbol.derafsh,
+                  size: 22,
+                  color: p.goldAccent,
+                  accentColor: p.bronzeAccent,
+                )
+              else
+                Icon(Icons.workspace_premium_rounded, color: p.goldAccent),
               const SizedBox(width: 8),
               Text(isFa ? 'محدودیت نسخه عادی' : 'Free Version Limit'),
             ],
@@ -1863,17 +2046,18 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Text(isFa ? 'متوجه شدم' : 'Dismiss'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFFD56A),
-                foregroundColor: const Color(0xFF1E293B),
-              ),
               onPressed: () {
                 Navigator.pop(ctx);
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => Scaffold(
                       appBar: AppBar(title: const Text('IceDragon Pro')),
-                      body: SafeArea(child: ProPage(settings: widget.settings)),
+                      body: AchaemenidBackdrop(
+                        enabled: p.isAchaemenid,
+                        watermark: AchaemenidSymbol.derafsh,
+                        secondaryWatermark: AchaemenidSymbol.shirdal,
+                        child: SafeArea(child: ProPage(settings: widget.settings)),
+                      ),
                     ),
                   ),
                 );
@@ -2329,6 +2513,7 @@ class _ProgramRow extends StatelessWidget {
 /// control), one radio button each.
 class _Choice<T> extends StatelessWidget {
   const _Choice({
+    super.key,
     required this.icon,
     required this.title,
     required this.value,
@@ -4024,29 +4209,29 @@ class _NewBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = PersianColors.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0066FF), Color(0xFF00D2FF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(6),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF00D2FF).withValues(alpha: 0.4),
-            blurRadius: 6,
-            offset: const Offset(0, 1),
-          ),
-        ],
+        color: p.isAchaemenid ? p.goldAccent.withValues(alpha: 0.22) : null,
+        gradient: p.isAchaemenid
+            ? null
+            : LinearGradient(
+                colors: [p.goldAccent, p.lapisAccent],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 5 : 6),
+        border: p.isAchaemenid
+            ? Border.all(color: p.goldAccent.withValues(alpha: 0.65))
+            : null,
       ),
-      child: const Text(
+      child: Text(
         'NEW',
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w900,
-          color: Colors.white,
+          color: p.isAchaemenid ? p.goldAccent : Colors.white,
           letterSpacing: 0.6,
           height: 1.1,
         ),

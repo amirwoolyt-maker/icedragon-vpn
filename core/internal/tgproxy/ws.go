@@ -155,7 +155,17 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 	if len(opts.Subprotocols) > 0 {
 		fmt.Fprintf(&req, "Sec-WebSocket-Protocol: %s\r\n", strings.Join(opts.Subprotocols, ", "))
 	}
-	req.WriteString("User-Agent: Mozilla/5.0\r\n")
+	hasOrigin := false
+	for k := range opts.Headers {
+		if strings.EqualFold(k, "Origin") {
+			hasOrigin = true
+			break
+		}
+	}
+	if !hasOrigin && strings.HasSuffix(strings.ToLower(host), ".web.telegram.org") {
+		req.WriteString("Origin: https://web.telegram.org\r\n")
+	}
+	req.WriteString("User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n")
 	for k, v := range opts.Headers {
 		if k != "" && v != "" {
 			fmt.Fprintf(&req, "%s: %s\r\n", k, v)

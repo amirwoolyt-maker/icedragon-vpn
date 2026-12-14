@@ -13,7 +13,7 @@ import (
 
 func TestLocalTokenBypassesHostCheckAndLogin(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "local-token-for-test"
+	d.setLocalToken("local-token-for-test")
 	d.mu.Lock()
 	d.cfg.Dashboard.Username = "admin"
 	d.cfg.Dashboard.PasswordHash = "unused"
@@ -36,7 +36,7 @@ func TestLocalTokenBypassesHostCheckAndLogin(t *testing.T) {
 	if code := send("wrong", "127.0.0.1:10820"); code != http.StatusUnauthorized {
 		t.Fatalf("wrong token: got %d, want 401", code)
 	}
-	if code := send(d.localToken, "rebind.example:10820"); code != http.StatusOK {
+	if code := send(d.getLocalToken(), "rebind.example:10820"); code != http.StatusOK {
 		t.Fatalf("local token: got %d, want 200", code)
 	}
 
@@ -66,10 +66,13 @@ func TestDaemonShutdownStopsDashboardAndPublishesToken(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if len(token) != 64 || token != d.localToken {
+	if len(token) != 64 || token != d.getLocalToken() {
 		t.Fatalf("published token %q does not match the daemon's", token)
 	}
-	addr := d.dashboard.listener.Addr().String()
+	addr := d.dashboardAddr()
+	if addr == "" {
+		t.Fatal("dashboard listener address is empty")
+	}
 
 	d.Shutdown()
 	select {
@@ -110,7 +113,7 @@ func TestRequireDashboardRefusesDisabledDashboard(t *testing.T) {
 
 func TestAppExitNeedsLocalTokenAndHost(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "exit-token"
+	d.setLocalToken("exit-token")
 	handler := newDashboardServer(d).handler()
 	send := func(token string) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/app/exit", strings.NewReader("{}"))
@@ -126,12 +129,12 @@ func TestAppExitNeedsLocalTokenAndHost(t *testing.T) {
 	if code := send(""); code != http.StatusForbidden {
 		t.Fatalf("browser request: got %d, want 403", code)
 	}
-	if code := send(d.localToken); code != http.StatusConflict {
+	if code := send(d.getLocalToken()); code != http.StatusConflict {
 		t.Fatalf("service without an exit hook: got %d, want 409", code)
 	}
 	exited := make(chan struct{})
 	d.ExitApp = func() { close(exited) }
-	if code := send(d.localToken); code != http.StatusOK {
+	if code := send(d.getLocalToken()); code != http.StatusOK {
 		t.Fatalf("with the exit hook: got %d, want 200", code)
 	}
 	select {
@@ -148,7 +151,7 @@ func TestAppExitNeedsLocalTokenAndHost(t *testing.T) {
 // or the one asked for; the new login works and ends the old sessions.
 func TestSetDashboardLogin(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "set-token"
+	d.setLocalToken("set-token")
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	forgotten := "forgotten password"
@@ -170,7 +173,7 @@ func TestSetDashboardLogin(t *testing.T) {
 	if rec := set("", "{}"); rec.Code == http.StatusOK {
 		t.Fatal("a browser must not set the login")
 	}
-	rec := set(d.localToken, "{}")
+	rec := set(d.getLocalToken(), "{}")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("random: %d %s", rec.Code, rec.Body.String())
 	}
@@ -186,10 +189,10 @@ func TestSetDashboardLogin(t *testing.T) {
 	}
 
 	// The user's own; a short password is refused.
-	if rec := set(d.localToken, `{"username":"me","password":"short"}`); rec.Code != http.StatusBadRequest {
+	if rec := set(d.getLocalToken(), `{"username":"me","password":"short"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("a five-character password: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = set(d.localToken, `{"username":"me","password":"secret12"}`)
+	rec = set(d.getLocalToken(), `{"username":"me","password":"secret12"}`)
 	if login := decodeBody[map[string]string](t, rec); rec.Code != http.StatusOK || login["username"] != "me" || login["password"] != "secret12" {
 		t.Fatalf("own login: %d %+v", rec.Code, login)
 	}

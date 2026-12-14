@@ -5,9 +5,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Visual theme preset: `aurora` (redesigned cyber-cyan/emerald obsidian glass),
-/// `dark` (calm high-contrast charcoal slate), or `light` (crisp daylight).
+/// Visual theme preset: `aurora` (deep carved obsidian/sapphire night),
+/// `dark` (calm charcoal basalt/carbon), or `light` (warm travertine stone / crisp daylight).
 enum AppThemeStyle { aurora, dark, light }
+
+/// Overall visual design era:
+/// - `achaemenid` (Default): 2,500-year-old Achaemenid Persepolis & Shahnameh aesthetic.
+/// - `original`: Original IceDragon VPN classic cyber-slate design.
+enum AppDesignTheme { achaemenid, original }
 
 /// What the window's close button does.
 enum CloseAction { ask, tray, quit }
@@ -29,6 +34,7 @@ class AppSettings extends ChangeNotifier {
   String language = '';
   ThemeMode themeMode = ThemeMode.system;
   AppThemeStyle themeStyle = AppThemeStyle.aurora;
+  AppDesignTheme designTheme = AppDesignTheme.achaemenid;
   CloseAction closeAction = CloseAction.ask;
 
   /// True until the user finished the welcome page.
@@ -245,6 +251,9 @@ class AppSettings extends ChangeNotifier {
         s.themeStyle =
             AppThemeStyle.values.asNameMap()[j['theme_style']] ??
             AppThemeStyle.aurora;
+        s.designTheme =
+            AppDesignTheme.values.asNameMap()[j['design_theme']] ??
+            AppDesignTheme.achaemenid;
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
@@ -432,6 +441,7 @@ class AppSettings extends ChangeNotifier {
     String? language,
     ThemeMode? themeMode,
     AppThemeStyle? themeStyle,
+    AppDesignTheme? designTheme,
     CloseAction? closeAction,
     SignInMethod? signInMethod,
     bool? firstRun,
@@ -560,6 +570,7 @@ class AppSettings extends ChangeNotifier {
     this.language = language ?? this.language;
     this.themeMode = themeMode ?? this.themeMode;
     this.themeStyle = themeStyle ?? this.themeStyle;
+    this.designTheme = designTheme ?? this.designTheme;
     this.closeAction = closeAction ?? this.closeAction;
     this.signInMethod = signInMethod ?? this.signInMethod;
     notifyListeners();
@@ -579,6 +590,7 @@ class AppSettings extends ChangeNotifier {
           'language': language,
           'theme': themeMode.name,
           'theme_style': themeStyle.name,
+          'design_theme': designTheme.name,
           'close': closeAction.name,
           'signin_method': signInMethod.name,
           'welcome_done': !firstRun,

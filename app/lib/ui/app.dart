@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'achaemenid_symbols.dart';
 import 'home_scrolls_panel.dart';
 import 'persian_theme_widgets.dart';
 import 'package:flutter/services.dart';
@@ -30,22 +31,32 @@ import 'settings_page.dart';
 import 'welcome_page.dart';
 import 'widgets.dart';
 
-ThemeData _theme(Brightness brightness, AppThemeStyle style, Locale locale) {
+ThemeData _theme(
+  Brightness brightness,
+  AppThemeStyle style,
+  AppDesignTheme designTheme,
+  Locale locale,
+) {
   final dark = brightness == Brightness.dark;
   // Bundled Inter for English, Vazirmatn for Persian and Arabic, and the
   // platform's typography for the remaining languages.
   final font = languageFont(locale.languageCode);
   final theme = !dark
-      ? buildCrispLightTheme(font)
+      ? buildCrispLightTheme(font, designTheme: designTheme)
       : style == AppThemeStyle.dark
-      ? buildClassicDarkTheme(font)
-      : buildAuroraTheme(font);
+      ? buildClassicDarkTheme(font, designTheme: designTheme)
+      : buildAuroraTheme(font, designTheme: designTheme);
   final scheme = theme.colorScheme;
+  final isOriginal = designTheme == AppDesignTheme.original;
   final navBg = !dark
-      ? const Color(0xFFEDF2F8)
+      ? (isOriginal
+            ? const Color(0xFFEDF2F8)
+            : PersianColors.sunlit.stoneSurface)
       : style == AppThemeStyle.dark
-      ? ClassicDarkPalette.bgMid
-      : DarkGlassPalette.bgMid;
+      ? (isOriginal
+            ? OriginalIceDragonPalette.classicBgMid
+            : ClassicDarkPalette.bgMid)
+      : (isOriginal ? OriginalIceDragonPalette.bgMid : DarkGlassPalette.bgMid);
   return theme.copyWith(
     navigationRailTheme: NavigationRailThemeData(
       backgroundColor: navBg,
@@ -114,6 +125,7 @@ class VpnApp extends StatelessWidget {
         final effectiveTheme = _theme(
           dark ? Brightness.dark : Brightness.light,
           settings.themeStyle,
+          settings.designTheme,
           locale,
         );
         return Theme(
@@ -385,67 +397,138 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           child: Column(
             children: [
               if (page != _Page.overview)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: PersianColors.of(context).stoneSurface,
-                    border: Border(
-                      bottom: BorderSide(
-                        color: PersianColors.of(context).stoneBorder,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => setState(() {
-                          _page = _Page.overview;
-                          _settingsOpening = null;
-                        }),
-                        icon: const Icon(Icons.arrow_back_rounded, size: 17),
-                        label: Text(l.navOverview),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          items[pages.indexOf(page)].$3,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      for (final target in [
-                        _Page.accounts,
-                        _Page.logs,
-                        _Page.settings,
-                        _Page.about,
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: IconButton(
-                            tooltip: items[pages.indexOf(target)].$3,
-                            isSelected: page == target,
-                            onPressed: () => select(pages.indexOf(target)),
-                            icon: page == target
-                                ? items[pages.indexOf(target)].$2
-                                : items[pages.indexOf(target)].$1,
+                Builder(
+                  builder: (context) {
+                    final p = PersianColors.of(context);
+                    AchaemenidSymbol symbolFor(_Page pg) => switch (pg) {
+                      _Page.servers => AchaemenidSymbol.derafsh,
+                      _Page.accounts => AchaemenidSymbol.shirdal,
+                      _Page.settings => AchaemenidSymbol.lotusRosette,
+                      _Page.logs => AchaemenidSymbol.cuneiform,
+                      _Page.about => AchaemenidSymbol.faravahar,
+                      _ => AchaemenidSymbol.simurgh,
+                    };
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.stoneSurface,
+                            border: Border(
+                              bottom: BorderSide(color: p.stoneBorder),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () => setState(() {
+                                  _page = _Page.overview;
+                                  _settingsOpening = null;
+                                }),
+                                icon: const Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 17,
+                                ),
+                                label: Text(l.navOverview),
+                              ),
+                              const SizedBox(width: 12),
+                              if (p.isAchaemenid) ...[
+                                AchaemenidSymbolBadge(
+                                  symbol: symbolFor(page),
+                                  size: 28,
+                                  color: p.goldAccent,
+                                  backgroundColor: p.goldAccent.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  borderColor: p.stoneBorder,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  items[pages.indexOf(page)].$3,
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              for (final target in [
+                                _Page.accounts,
+                                _Page.logs,
+                                _Page.settings,
+                                _Page.about,
+                              ])
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: IconButton(
+                                    tooltip: items[pages.indexOf(target)].$3,
+                                    isSelected: page == target,
+                                    onPressed: () =>
+                                        select(pages.indexOf(target)),
+                                    icon: p.isAchaemenid
+                                        ? AchaemenidSymbolIcon(
+                                            symbol: symbolFor(target),
+                                            size: 19,
+                                            color: page == target
+                                                ? p.goldAccent
+                                                : p.textMuted,
+                                            accentColor: p.bronzeAccent,
+                                          )
+                                        : (page == target
+                                              ? items[pages.indexOf(target)].$2
+                                              : items[pages.indexOf(target)]
+                                                    .$1),
+                                  ),
+                                ),
+                              const SizedBox(width: 8),
+                              _TrafficPanel(traffic: status?.traffic),
+                            ],
                           ),
                         ),
-                      const SizedBox(width: 8),
-                      _TrafficPanel(traffic: status?.traffic),
-                    ],
-                  ),
+                        if (p.isAchaemenid)
+                          SizedBox(
+                            height: 5,
+                            width: double.infinity,
+                            child: CustomPaint(
+                              painter: PersepolisMerlonFriezePainter(
+                                color: p.goldAccent.withValues(alpha: 0.30),
+                                inverted: true,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               Expanded(
                 child: page == _Page.overview || status == null
                     ? content
-                    : Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1000),
-                          child: content,
+                    : AchaemenidBackdrop(
+                        enabled:
+                            widget.settings.designTheme ==
+                            AppDesignTheme.achaemenid,
+                        watermark: switch (page) {
+                          _Page.servers => AchaemenidSymbol.derafsh,
+                          _Page.accounts => AchaemenidSymbol.shirdal,
+                          _Page.settings => AchaemenidSymbol.arash,
+                          _Page.logs => AchaemenidSymbol.cuneiform,
+                          _Page.about => AchaemenidSymbol.faravahar,
+                          _ => AchaemenidSymbol.simurgh,
+                        },
+                        secondaryWatermark: switch (page) {
+                          _Page.settings => AchaemenidSymbol.zahhak,
+                          _Page.servers => AchaemenidSymbol.simurgh,
+                          _ => AchaemenidSymbol.lotusRosette,
+                        },
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1000),
+                            child: content,
+                          ),
                         ),
                       ),
               ),

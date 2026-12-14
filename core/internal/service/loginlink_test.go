@@ -13,7 +13,7 @@ import (
 // password, within its lifetime; after that it shows the expired page.
 func TestLoginLink(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "link-token"
+	d.setLocalToken("link-token")
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "a long password"
@@ -119,7 +119,7 @@ func TestLoginLink(t *testing.T) {
 // a browser the app signed in, also without a dashboard login.
 func TestTokenOnlyAPI(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "phone-token"
+	d.setLocalToken("phone-token")
 	d.RequireLocalToken()
 	srv := newDashboardServer(d)
 	handler := srv.handler()

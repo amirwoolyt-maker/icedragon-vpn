@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'achaemenid_symbols.dart';
 import 'home_scrolls_panel.dart';
 import 'persian_theme_widgets.dart';
 import 'package:flutter/material.dart';
@@ -389,7 +390,46 @@ class _DesktopHome extends StatelessWidget {
   Widget build(BuildContext context) {
     SpeedHistory.record(status);
     final base = Theme.of(context);
-    final p = _HomePalette.resolve(base.brightness, settings.themeStyle);
+    final p = _HomePalette.resolve(
+      base.brightness,
+      settings.themeStyle,
+      settings.designTheme,
+    );
+    final isAchaemenid = settings.designTheme == AppDesignTheme.achaemenid;
+    final selectedTab = StagingOrchestrator.selectedScrollTab(settings);
+    final mainWatermark = switch (selectedTab) {
+      PersianScrollTab.vpn => AchaemenidSymbol.shirdal,
+      PersianScrollTab.dns => AchaemenidSymbol.arash,
+      PersianScrollTab.proxy => AchaemenidSymbol.simurgh,
+    };
+    final secondWatermark = switch (selectedTab) {
+      PersianScrollTab.vpn => AchaemenidSymbol.derafsh,
+      PersianScrollTab.dns => AchaemenidSymbol.faravahar,
+      PersianScrollTab.proxy => AchaemenidSymbol.zahhak,
+    };
+    final scrollBody = LayoutBuilder(
+      builder: (context, viewport) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: viewport.maxWidth >= 820 ? 980 : 620,
+            ),
+            child: _content(context, p, wide: viewport.maxWidth >= 740),
+          ),
+        ),
+      ),
+    );
+    if (isAchaemenid) {
+      return AchaemenidBackdrop(
+        watermark: mainWatermark,
+        secondaryWatermark: secondWatermark,
+        topColor: p.top,
+        bottomColor: p.bottom,
+        accentColor: _accent(p),
+        child: scrollBody,
+      );
+    }
     final page = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -427,21 +467,7 @@ class _DesktopHome extends StatelessWidget {
               alpha: p.dark ? 0.10 : 0.10,
             ),
           ),
-          Positioned.fill(
-            child: LayoutBuilder(
-              builder: (context, viewport) => SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: viewport.maxWidth >= 820 ? 980 : 620,
-                    ),
-                    child: _content(context, p, wide: viewport.maxWidth >= 740),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          Positioned.fill(child: scrollBody),
         ],
       ),
     );
@@ -533,14 +559,16 @@ class _DesktopHome extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CustomPaint(
-                    size: const Size(28, 14),
-                    painter: SimurghCrestPainter(
-                      goldColor: PersianColors.of(context).goldAccent,
-                      lapisColor: PersianColors.of(context).lapisAccent,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
+                  if (settings.designTheme == AppDesignTheme.achaemenid)
+                    AchaemenidSymbolIcon(
+                      symbol: AchaemenidSymbol.shirdal,
+                      size: 24,
+                      color: PersianColors.of(context).goldAccent,
+                      accentColor: PersianColors.of(context).lapisAccent,
+                    )
+                  else
+                    const AppLogo(size: 22),
+                  const SizedBox(width: 7),
                   Text(
                     l.appTitle,
                     style: theme.textTheme.labelLarge?.copyWith(
@@ -648,34 +676,81 @@ class _DesktopHome extends StatelessWidget {
             key: const Key('util_accounts_btn'),
             tooltip: l.navAccounts,
             onPressed: onOpenAccounts,
-            icon: Icon(Icons.people_outline_rounded, size: 19, color: p.muted),
+            icon: settings.designTheme == AppDesignTheme.achaemenid
+                ? AchaemenidSymbolIcon(
+                    symbol: AchaemenidSymbol.shirdal,
+                    size: 19,
+                    color: p.muted,
+                    accentColor: PersianColors.of(context).goldAccent,
+                  )
+                : Icon(Icons.people_outline_rounded, size: 19, color: p.muted),
           ),
         if (onOpenLogs != null)
           IconButton(
             key: const Key('util_logs_btn'),
             tooltip: l.navLogs,
             onPressed: onOpenLogs,
-            icon: Icon(Icons.receipt_long_outlined, size: 19, color: p.muted),
+            icon: settings.designTheme == AppDesignTheme.achaemenid
+                ? AchaemenidSymbolIcon(
+                    symbol: AchaemenidSymbol.cuneiform,
+                    size: 19,
+                    color: p.muted,
+                    accentColor: PersianColors.of(context).goldAccent,
+                  )
+                : Icon(Icons.receipt_long_outlined, size: 19, color: p.muted),
           ),
         if (onOpenSettings != null)
           IconButton(
             key: const Key('util_settings_btn'),
             tooltip: l.navSettings,
             onPressed: onOpenSettings,
-            icon: Icon(Icons.settings_outlined, size: 19, color: p.muted),
+            icon: settings.designTheme == AppDesignTheme.achaemenid
+                ? AchaemenidSymbolIcon(
+                    symbol: AchaemenidSymbol.lotusRosette,
+                    size: 19,
+                    color: PersianColors.of(context).goldAccent,
+                    accentColor: PersianColors.of(context).bronzeAccent,
+                  )
+                : Icon(Icons.settings_outlined, size: 19, color: p.muted),
           ),
         if (onOpenAbout != null)
           IconButton(
             key: const Key('util_about_btn'),
             tooltip: l.navAbout,
             onPressed: onOpenAbout,
-            icon: Icon(Icons.info_outline_rounded, size: 19, color: p.muted),
+            icon: settings.designTheme == AppDesignTheme.achaemenid
+                ? AchaemenidSymbolIcon(
+                    symbol: AchaemenidSymbol.faravahar,
+                    size: 19,
+                    color: p.muted,
+                    accentColor: PersianColors.of(context).goldAccent,
+                  )
+                : Icon(Icons.info_outline_rounded, size: 19, color: p.muted),
           ),
+        IconButton(
+          key: const Key('util_design_btn'),
+          tooltip: settings.designTheme == AppDesignTheme.achaemenid
+              ? (isFa ? 'تغییر به طرح اصلی IceDragon' : 'Switch to Original IceDragon Design')
+              : (isFa ? 'تغییر به طرح هخامنشی ۲۵۰۰ ساله' : 'Switch to Ancient Persia Design'),
+          onPressed: () {
+            final next = settings.designTheme == AppDesignTheme.achaemenid
+                ? AppDesignTheme.original
+                : AppDesignTheme.achaemenid;
+            settings.update(designTheme: next);
+          },
+          icon: settings.designTheme == AppDesignTheme.achaemenid
+              ? Icon(Icons.auto_awesome_outlined, size: 19, color: p.muted)
+              : AchaemenidSymbolIcon(
+                  symbol: AchaemenidSymbol.faravahar,
+                  size: 19,
+                  color: PersianColors.of(context).goldAccent,
+                ),
+        ),
         IconButton(
           key: const Key('util_theme_btn'),
           tooltip: settings.themeMode == ThemeMode.light
-              ? 'Obsidian Night Basalt'
-              : 'Sunlit Parchment',
+              ? 'Persepolis Night Basalt'
+              : 'Warm Matte Travertine',
           onPressed: () {
             final isLight = Theme.of(context).brightness == Brightness.light;
             settings.update(
@@ -1148,26 +1223,41 @@ class _ProPill extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: MobileStrings.of(context).proTitle,
-    child: Material(
-      color: palette.card,
-      shape: const StadiumBorder(side: BorderSide(color: Color(0x88FFB300))),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          child: Icon(
-            Icons.workspace_premium_rounded,
-            size: 19,
-            color: Color(0xFFFFC247),
-            shadows: [Shadow(color: Color(0x99FF9800), blurRadius: 9)],
+  Widget build(BuildContext context) {
+    final c = PersianColors.of(context);
+    return Tooltip(
+      message: MobileStrings.of(context).proTitle,
+      child: Material(
+        color: palette.card,
+        shape: c.isAchaemenid
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: c.goldAccent.withValues(alpha: 0.65)),
+              )
+            : const StadiumBorder(side: BorderSide(color: Color(0x88FFB300))),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            child: c.isAchaemenid
+                ? AchaemenidSymbolIcon(
+                    symbol: AchaemenidSymbol.derafsh,
+                    size: 19,
+                    color: c.goldAccent,
+                    accentColor: c.bronzeAccent,
+                  )
+                : const Icon(
+                    Icons.workspace_premium_rounded,
+                    size: 19,
+                    color: Color(0xFFFFC247),
+                    shadows: [Shadow(color: Color(0x99FF9800), blurRadius: 9)],
+                  ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// A small frosted pill on the home background.
@@ -1526,59 +1616,121 @@ class _HomePalette {
 
   static const night = _HomePalette(
     dark: true,
-    top: Color(0xFF171310),
-    bottom: Color(0xFF12100E),
-    text: Color(0xFFF3E9D8),
-    muted: Color(0xFFB7AA96),
-    card: Color(0xEB1C1815),
-    cardBorder: Color(0xFF4A3D2B),
-    idle: Color(0xFFD4AF37),
-    connected: Color(0xFF3E9C73),
-    busy: Color(0xFFD99B26),
-    error: Color(0xFFA82C2E),
-    second: Color(0xFF2855A8),
-    third: Color(0xFFB08D57),
-    discOff: [Color(0xFF28221D), Color(0xFF171310)],
-    discOffEdge: Color(0x66D4AF37),
+    top: Color(0xFF1A1714),
+    bottom: Color(0xFF161412),
+    text: Color(0xFFE6DEC8),
+    muted: Color(0xFFA39886),
+    card: Color(0xEB1F1C19),
+    cardBorder: Color(0xFF473D31),
+    idle: Color(0xFFC4A462),
+    connected: Color(0xFF4D9A7A),
+    busy: Color(0xFFC69447),
+    error: Color(0xFFB55852),
+    second: Color(0xFF4C73AD),
+    third: Color(0xFF9B7E52),
+    discOff: [Color(0xFF28231E), Color(0xFF1A1714)],
+    discOffEdge: Color(0x66C4A462),
   );
 
   static const classicDark = _HomePalette(
     dark: true,
-    top: Color(0xFF14110F),
-    bottom: Color(0xFF0C0A09),
-    text: Color(0xFFF3E9D8),
-    muted: Color(0xFFB7AA96),
-    card: Color(0xEB1A1613),
-    cardBorder: Color(0xFF3E3324),
-    idle: Color(0xFFD4AF37),
-    connected: Color(0xFF3E9C73),
-    busy: Color(0xFFD99B26),
-    error: Color(0xFFA82C2E),
-    second: Color(0xFF2855A8),
-    third: Color(0xFFB08D57),
-    discOff: [Color(0xFF241E19), Color(0xFF120F0D)],
-    discOffEdge: Color(0x55D4AF37),
+    top: Color(0xFF141210),
+    bottom: Color(0xFF0E0D0B),
+    text: Color(0xFFE6DEC8),
+    muted: Color(0xFFA39886),
+    card: Color(0xEB1A1714),
+    cardBorder: Color(0xFF3E352A),
+    idle: Color(0xFFC4A462),
+    connected: Color(0xFF4D9A7A),
+    busy: Color(0xFFC69447),
+    error: Color(0xFFB55852),
+    second: Color(0xFF4C73AD),
+    third: Color(0xFF9B7E52),
+    discOff: [Color(0xFF231F1A), Color(0xFF13110F)],
+    discOffEdge: Color(0x55C4A462),
   );
 
   static const day = _HomePalette(
     dark: false,
-    top: Color(0xFFF4EAD5),
-    bottom: Color(0xFFEDE0C6),
-    text: Color(0xFF1F1D1A),
-    muted: Color(0xFF5F5342),
-    card: Color(0xF8FAF3E3),
-    cardBorder: Color(0xFFC5AB80),
-    idle: Color(0xFF9C721E),
-    connected: Color(0xFF1D7A52),
-    busy: Color(0xFFB4690E),
-    error: Color(0xFF7B1113),
-    second: Color(0xFF122B6B),
-    third: Color(0xFF7C5926),
-    discOff: [Color(0xFFFAF3E3), Color(0xFFE7D4AC)],
-    discOffEdge: Color(0x559C721E),
+    top: Color(0xFFDDD3C0),
+    bottom: Color(0xFFD5C9B4),
+    text: Color(0xFF24201B),
+    muted: Color(0xFF5A5042),
+    card: Color(0xF8E6DEC9),
+    cardBorder: Color(0xFFAC9B81),
+    idle: Color(0xFF866424),
+    connected: Color(0xFF256F52),
+    busy: Color(0xFFA1691A),
+    error: Color(0xFF872B29),
+    second: Color(0xFF234782),
+    third: Color(0xFF6E5028),
+    discOff: [Color(0xFFE6DEC9), Color(0xFFD4C6AD)],
+    discOffEdge: Color(0x55866424),
   );
 
-  static _HomePalette resolve(Brightness brightness, AppThemeStyle style) {
+  static const originalNight = _HomePalette(
+    dark: true,
+    top: Color(0xFF070A10),
+    bottom: Color(0xFF05070C),
+    text: Color(0xFFF8FAFC),
+    muted: Color(0xFF94A3B8),
+    card: Color(0xEB101726),
+    cardBorder: Color(0xFF1E293B),
+    idle: Color(0xFF3B82F6),
+    connected: Color(0xFF10B981),
+    busy: Color(0xFFF59E0B),
+    error: Color(0xFFF43F5E),
+    second: Color(0xFF2DD4BF),
+    third: Color(0xFF8C7AFF),
+    discOff: [Color(0xFF162238), Color(0xFF0B1120)],
+    discOffEdge: Color(0x5560A5FA),
+  );
+
+  static const originalClassicDark = _HomePalette(
+    dark: true,
+    top: Color(0xFF090B0E),
+    bottom: Color(0xFF000000),
+    text: Color(0xFFF1F5F9),
+    muted: Color(0xFF94A3B8),
+    card: Color(0xEB11141B),
+    cardBorder: Color(0xFF232733),
+    idle: Color(0xFF60A5FA),
+    connected: Color(0xFF34D399),
+    busy: Color(0xFFF59E0B),
+    error: Color(0xFFF43F5E),
+    second: Color(0xFF2DD4BF),
+    third: Color(0xFF818CF8),
+    discOff: [Color(0xFF19202D), Color(0xFF0D1017)],
+    discOffEdge: Color(0x5560A5FA),
+  );
+
+  static const originalDay = _HomePalette(
+    dark: false,
+    top: Color(0xFFF4F7FB),
+    bottom: Color(0xFFE9EFF8),
+    text: Color(0xFF0F172A),
+    muted: Color(0xFF475569),
+    card: Color(0xF8FFFFFF),
+    cardBorder: Color(0xFFD5DFEE),
+    idle: Color(0xFF2563EB),
+    connected: Color(0xFF059669),
+    busy: Color(0xFFD97706),
+    error: Color(0xFFE11D48),
+    second: Color(0xFF0D9488),
+    third: Color(0xFF6366F1),
+    discOff: [Color(0xFFFFFFFF), Color(0xFFE6EDF7)],
+    discOffEdge: Color(0x442563EB),
+  );
+
+  static _HomePalette resolve(
+    Brightness brightness,
+    AppThemeStyle style, [
+    AppDesignTheme designTheme = AppDesignTheme.achaemenid,
+  ]) {
+    if (designTheme == AppDesignTheme.original) {
+      if (brightness == Brightness.light) return originalDay;
+      return style == AppThemeStyle.dark ? originalClassicDark : originalNight;
+    }
     if (brightness == Brightness.light) return day;
     return style == AppThemeStyle.dark ? classicDark : night;
   }
@@ -1652,7 +1804,21 @@ class _PhoneHome extends StatelessWidget {
   Widget build(BuildContext context) {
     SpeedHistory.record(status);
     final base = Theme.of(context);
-    final p = _HomePalette.resolve(base.brightness, settings.themeStyle);
+    final p = _HomePalette.resolve(
+      base.brightness,
+      settings.themeStyle,
+      settings.designTheme,
+    );
+    final isAchaemenid = settings.designTheme == AppDesignTheme.achaemenid;
+    final selectedTab = StagingOrchestrator.selectedScrollTab(settings);
+    final body = LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: _content(context, p, box),
+        ),
+      ),
+    );
     final page = AnnotatedRegion<SystemUiOverlayStyle>(
       value: (p.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
           .copyWith(
@@ -1663,23 +1829,33 @@ class _PhoneHome extends StatelessWidget {
                 p.dark ? Brightness.light : Brightness.dark,
             systemNavigationBarContrastEnforced: false,
           ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [p.top, p.bottom],
-          ),
-        ),
-        child: LayoutBuilder(
-          builder: (context, box) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: _content(context, p, box),
+      child: isAchaemenid
+          ? AchaemenidBackdrop(
+              watermark: switch (selectedTab) {
+                PersianScrollTab.vpn => AchaemenidSymbol.shirdal,
+                PersianScrollTab.dns => AchaemenidSymbol.arash,
+                PersianScrollTab.proxy => AchaemenidSymbol.simurgh,
+              },
+              secondaryWatermark: switch (selectedTab) {
+                PersianScrollTab.vpn => AchaemenidSymbol.derafsh,
+                PersianScrollTab.dns => AchaemenidSymbol.faravahar,
+                PersianScrollTab.proxy => AchaemenidSymbol.zahhak,
+              },
+              topColor: p.top,
+              bottomColor: p.bottom,
+              accentColor: p.idle,
+              child: body,
+            )
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [p.top, p.bottom],
+                ),
+              ),
+              child: body,
             ),
-          ),
-        ),
-      ),
     );
     return page;
   }
@@ -1807,23 +1983,26 @@ class _PhoneHome extends StatelessWidget {
         ? status.activeProfile!.protocol.toUpperCase()
         : 'MOZILLA';
 
+    final isAchaemenid = settings.designTheme == AppDesignTheme.achaemenid;
     return Stack(
       children: [
-        Positioned(
-          top: -120,
-          left: -100,
-          child: _Glow(color: accent, size: 320, alpha: p.dark ? 0.22 : 0.16),
-        ),
-        Positioned(
-          top: 160,
-          right: -140,
-          child: _Glow(color: p.second, size: 300, alpha: p.dark ? 0.14 : 0.14),
-        ),
-        Positioned(
-          bottom: -80,
-          left: -60,
-          child: _Glow(color: p.third, size: 280, alpha: p.dark ? 0.12 : 0.12),
-        ),
+        if (!isAchaemenid) ...[
+          Positioned(
+            top: -120,
+            left: -100,
+            child: _Glow(color: accent, size: 320, alpha: p.dark ? 0.22 : 0.16),
+          ),
+          Positioned(
+            top: 160,
+            right: -140,
+            child: _Glow(color: p.second, size: 300, alpha: p.dark ? 0.14 : 0.14),
+          ),
+          Positioned(
+            bottom: -80,
+            left: -60,
+            child: _Glow(color: p.third, size: 280, alpha: p.dark ? 0.12 : 0.12),
+          ),
+        ],
         Padding(
           padding: EdgeInsets.fromLTRB(side, top + 12, side, 20),
           child: Column(
@@ -1831,13 +2010,15 @@ class _PhoneHome extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  CustomPaint(
-                    size: const Size(32, 16),
-                    painter: SimurghCrestPainter(
-                      goldColor: PersianColors.of(context).goldAccent,
-                      lapisColor: PersianColors.of(context).lapisAccent,
-                    ),
-                  ),
+                  if (isAchaemenid)
+                    AchaemenidSymbolIcon(
+                      symbol: AchaemenidSymbol.shirdal,
+                      size: 24,
+                      color: PersianColors.of(context).goldAccent,
+                      accentColor: PersianColors.of(context).lapisAccent,
+                    )
+                  else
+                    const AppLogo(size: 22),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FittedBox(
@@ -1859,11 +2040,18 @@ class _PhoneHome extends StatelessWidget {
                       tooltip: l.navAccounts,
                       visualDensity: VisualDensity.compact,
                       onPressed: onOpenAccounts,
-                      icon: Icon(
-                        Icons.people_outline_rounded,
-                        size: 20,
-                        color: p.muted,
-                      ),
+                      icon: isAchaemenid
+                          ? AchaemenidSymbolIcon(
+                              symbol: AchaemenidSymbol.shirdal,
+                              size: 19,
+                              color: p.muted,
+                              accentColor: PersianColors.of(context).goldAccent,
+                            )
+                          : Icon(
+                              Icons.people_outline_rounded,
+                              size: 20,
+                              color: p.muted,
+                            ),
                     ),
                   if (onOpenLogs != null)
                     IconButton(
@@ -1871,17 +2059,45 @@ class _PhoneHome extends StatelessWidget {
                       tooltip: l.navLogs,
                       visualDensity: VisualDensity.compact,
                       onPressed: onOpenLogs,
-                      icon: Icon(
-                        Icons.receipt_long_outlined,
-                        size: 20,
-                        color: p.muted,
-                      ),
+                      icon: isAchaemenid
+                          ? AchaemenidSymbolIcon(
+                              symbol: AchaemenidSymbol.cuneiform,
+                              size: 19,
+                              color: p.muted,
+                              accentColor: PersianColors.of(context).goldAccent,
+                            )
+                          : Icon(
+                              Icons.receipt_long_outlined,
+                              size: 20,
+                              color: p.muted,
+                            ),
                     ),
+                  IconButton(
+                    key: const Key('util_design_btn'),
+                    tooltip: isAchaemenid
+                        ? (isFa ? 'طرح اصلی IceDragon' : 'Original IceDragon Design')
+                        : (isFa ? 'طرح هخامنشی ۲۵۰۰ ساله' : 'Ancient Persia Design'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      settings.update(
+                        designTheme: isAchaemenid
+                            ? AppDesignTheme.original
+                            : AppDesignTheme.achaemenid,
+                      );
+                    },
+                    icon: isAchaemenid
+                        ? Icon(Icons.auto_awesome_outlined, size: 19, color: p.muted)
+                        : AchaemenidSymbolIcon(
+                            symbol: AchaemenidSymbol.faravahar,
+                            size: 19,
+                            color: PersianColors.of(context).goldAccent,
+                          ),
+                  ),
                   IconButton(
                     key: const Key('util_theme_btn'),
                     tooltip: Theme.of(context).brightness == Brightness.light
-                        ? 'Obsidian Night Basalt'
-                        : 'Sunlit Parchment',
+                        ? 'Persepolis Night Basalt'
+                        : 'Warm Matte Travertine',
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       final isLight =
@@ -1907,11 +2123,19 @@ class _PhoneHome extends StatelessWidget {
                       tooltip: l.navSettings,
                       visualDensity: VisualDensity.compact,
                       onPressed: onOpenSettings,
-                      icon: Icon(
-                        Icons.settings_outlined,
-                        size: 20,
-                        color: p.muted,
-                      ),
+                      icon: isAchaemenid
+                          ? AchaemenidSymbolIcon(
+                              symbol: AchaemenidSymbol.lotusRosette,
+                              size: 19,
+                              color: PersianColors.of(context).goldAccent,
+                              accentColor:
+                                  PersianColors.of(context).bronzeAccent,
+                            )
+                          : Icon(
+                              Icons.settings_outlined,
+                              size: 20,
+                              color: p.muted,
+                            ),
                     ),
                 ],
               ),
@@ -2573,33 +2797,36 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // 12-petal Achaemenid Persepolis Lotus Rosette behind the HUD bezel.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: LotusRosettePainter(
-                    ringColor: accent,
-                    goldColor: persian.goldAccent,
-                    active: activeOrb,
-                    connecting: widget.busy || widget.confirming,
+            // 12-petal Achaemenid Persepolis Lotus Rosette behind the seal (Achaemenid mode).
+            if (persian.isAchaemenid)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: LotusRosettePainter(
+                      ringColor: accent,
+                      goldColor: persian.goldAccent,
+                      active: activeOrb,
+                      connecting: widget.busy || widget.confirming,
+                    ),
                   ),
                 ),
               ),
-            ),
-            // Precision architectural radar bezel and coordinate ticks.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _OrbitalHudPainter(
-                    color: accent,
-                    muted: p.muted,
-                    ringRadius: ring / 2,
-                    active: activeOrb,
-                    dark: p.dark,
+            // Precision architectural radar bezel only in Original IceDragon mode;
+            // Achaemenid mode showcases the 12-petal Persepolis Lotus Rosette cleanly.
+            if (!persian.isAchaemenid)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _OrbitalHudPainter(
+                      color: accent,
+                      muted: p.muted,
+                      ringRadius: ring / 2,
+                      active: activeOrb,
+                      dark: p.dark,
+                    ),
                   ),
                 ),
               ),
-            ),
             // Animated breathing aura + expanding concentric pulse rings.
             AnimatedBuilder(
               animation: Listenable.merge([_pulseCtrl, _spinCtrl]),
@@ -2617,6 +2844,7 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                       connecting: widget.busy || widget.confirming,
                       ringRadius: ring / 2,
                       dark: p.dark,
+                      achaemenid: persian.isAchaemenid,
                     ),
                   ),
                 );
@@ -2651,10 +2879,16 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                 boxShadow: [
                   BoxShadow(
                     color: activeOrb
-                        ? accent.withValues(alpha: on ? 0.52 : 0.34)
+                        ? accent.withValues(
+                            alpha: persian.isAchaemenid
+                                ? (on ? 0.34 : 0.22)
+                                : (on ? 0.52 : 0.34),
+                          )
                         : (p.dark ? Colors.black : const Color(0xFF1E293B))
                               .withValues(alpha: p.dark ? 0.50 : 0.12),
-                    blurRadius: activeOrb ? 36 : 22,
+                    blurRadius: persian.isAchaemenid
+                        ? (activeOrb ? 26 : 16)
+                        : (activeOrb ? 36 : 22),
                     offset: const Offset(0, 10),
                   ),
                 ],
@@ -2671,15 +2905,44 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(
-                        on
-                            ? Icons.shield_rounded
-                            : activeOrb
-                            ? Icons.sync_rounded
-                            : Icons.power_settings_new_rounded,
-                        size: 50 * scale,
-                        color: on ? Colors.white : (p.dark ? p.muted : p.idle),
-                      ),
+                      if (persian.isAchaemenid) ...[
+                        AchaemenidSymbolIcon(
+                          symbol: on
+                              ? AchaemenidSymbol.shirdal
+                              : activeOrb
+                              ? AchaemenidSymbol.simurgh
+                              : AchaemenidSymbol.faravahar,
+                          size: 46 * scale,
+                          color: on
+                              ? const Color(0xFFF6EFE0)
+                              : (p.dark ? persian.goldAccent : p.idle),
+                          accentColor: on
+                              ? const Color(0xFFE6DEC8)
+                              : persian.lapisAccent,
+                          strokeWidth: 1.85 * scale,
+                        ),
+                        SizedBox(height: 4 * scale),
+                        Icon(
+                          on
+                              ? Icons.power_settings_new_rounded
+                              : activeOrb
+                              ? Icons.sync_rounded
+                              : Icons.power_settings_new_rounded,
+                          size: 18 * scale,
+                          color: on
+                              ? const Color(0xFFF6EFE0).withValues(alpha: 0.92)
+                              : (p.dark ? p.muted : p.idle),
+                        ),
+                      ] else
+                        Icon(
+                          on
+                              ? Icons.shield_rounded
+                              : activeOrb
+                              ? Icons.sync_rounded
+                              : Icons.power_settings_new_rounded,
+                          size: 50 * scale,
+                          color: on ? Colors.white : (p.dark ? p.muted : p.idle),
+                        ),
                     ],
                   ),
                 ),
@@ -2701,6 +2964,7 @@ class _OrbHaloPainter extends CustomPainter {
     required this.connecting,
     required this.ringRadius,
     required this.dark,
+    this.achaemenid = false,
   });
 
   final Color accent;
@@ -2710,62 +2974,71 @@ class _OrbHaloPainter extends CustomPainter {
   final bool connecting;
   final double ringRadius;
   final bool dark;
+  final bool achaemenid;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final maxR = size.shortestSide / 2;
 
-    // 1. Soft breathing radial glow behind orb
+    // 1. Soft breathing radial glow behind orb (toned down in Achaemenid mode for eye comfort)
     final glowR = ringRadius + (maxR - ringRadius) * (0.65 + 0.35 * pulse);
+    final glowBase = achaemenid
+        ? (on ? 0.18 : 0.08) + 0.04 * pulse
+        : (on ? 0.32 : 0.12) + 0.08 * pulse;
     final glowPaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          accent.withValues(alpha: (on ? 0.32 : 0.12) + 0.08 * pulse),
+          accent.withValues(alpha: glowBase),
           accent.withValues(alpha: 0),
         ],
       ).createShader(Rect.fromCircle(center: center, radius: glowR));
     canvas.drawCircle(center, glowR, glowPaint);
 
-    // 2. Two expanding subtle sonic wave rings when idle or connected
+    // 2. Two expanding subtle wave rings when idle or connected
     for (var i = 0; i < 2; i++) {
       final phase = (pulse + i * 0.5) % 1.0;
       final r = ringRadius * 0.92 + (maxR - ringRadius * 0.85) * phase;
-      final a = (1.0 - phase) * (on ? 0.32 : connecting ? 0.38 : 0.14);
+      final a = (1.0 - phase) *
+          (achaemenid
+              ? (on ? 0.18 : connecting ? 0.24 : 0.08)
+              : (on ? 0.32 : connecting ? 0.38 : 0.14));
       canvas.drawCircle(
         center,
         r,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4
+          ..strokeWidth = achaemenid ? 1.05 : 1.4
           ..color = accent.withValues(alpha: a),
       );
     }
 
-    // 3. Static base technical ring
+    // 3. Static base ring
     canvas.drawCircle(
       center,
       ringRadius,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..color = accent.withValues(alpha: on ? 0.45 : 0.24),
+        ..strokeWidth = achaemenid ? 1.2 : 1.6
+        ..color = accent.withValues(
+          alpha: achaemenid ? (on ? 0.34 : 0.18) : (on ? 0.45 : 0.24),
+        ),
     );
 
-    // 4. Orbital radar sweep arc when connecting or connected
-    if (connecting || on) {
+    // 4. Orbital arc when connecting (or connected in Original mode)
+    if (connecting || (on && !achaemenid)) {
       final startAngle = spin * 2 * math.pi;
       final sweepRect = Rect.fromCircle(center: center, radius: ringRadius);
       final arcPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = connecting ? 3.2 : 2.6
+        ..strokeWidth = connecting ? 2.6 : 2.4
         ..strokeCap = StrokeCap.round
         ..shader = SweepGradient(
           startAngle: 0,
           endAngle: math.pi * 1.4,
           colors: [
             accent.withValues(alpha: 0),
-            accent.withValues(alpha: 0.95),
+            accent.withValues(alpha: achaemenid ? 0.72 : 0.95),
           ],
           transform: GradientRotation(startAngle),
         ).createShader(sweepRect);
@@ -2777,18 +3050,17 @@ class _OrbHaloPainter extends CustomPainter {
         arcPaint,
       );
 
-      // Orbiting bright energy node at leading edge of sweep
       final leadAngle = startAngle + (connecting ? math.pi * 1.15 : math.pi * 0.85);
       final node = center + Offset(math.cos(leadAngle), math.sin(leadAngle)) * ringRadius;
       canvas.drawCircle(
         node,
-        connecting ? 4.2 : 3.5,
+        connecting ? 3.6 : 3.2,
         Paint()..color = accent,
       );
       canvas.drawCircle(
         node,
-        7.5,
-        Paint()..color = accent.withValues(alpha: dark ? 0.35 : 0.25),
+        6.5,
+        Paint()..color = accent.withValues(alpha: dark ? 0.28 : 0.20),
       );
     }
   }
@@ -2801,7 +3073,8 @@ class _OrbHaloPainter extends CustomPainter {
       old.on != on ||
       old.connecting != connecting ||
       old.ringRadius != ringRadius ||
-      old.dark != dark;
+      old.dark != dark ||
+      old.achaemenid != achaemenid;
 }
 
 /// Wavy closed lines around the center, like the contours of a map, fading

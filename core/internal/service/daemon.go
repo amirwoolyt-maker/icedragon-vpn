@@ -23,6 +23,7 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/routing"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/securefile"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/serverlist"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/update"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version"
 )
@@ -132,7 +133,8 @@ type Daemon struct {
 	finished    chan struct{}
 	// LocalToken authorizes local clients (the tray) without the dashboard
 	// login; it is regenerated at every start and stored in the data folder.
-	localToken string
+	localTokenMu sync.RWMutex
+	localToken   string
 	// ExitApp ends the process that hosts this daemon (the tray or the
 	// desktop app's core process); nil when the host cannot be ended that
 	// way (a terminal copy: the status screen, or the plain log mode as
@@ -244,6 +246,10 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	if sec, replaced, serr := tgproxy.EnsureRealSecret(cfg.TelegramProxy.Secret); serr == nil && replaced {
+		cfg.TelegramProxy.Secret = sec
+		_ = config.Save(paths.Config, cfg)
+	}
 	proxy.SetUpstreamIPVersion(cfg.Proxy.IPVersion)
 	store, order, err := OpenAccounts(paths, &cfg)
 	if err != nil {
@@ -299,14 +305,17 @@ func (d *Daemon) Run() error {
 	if err != nil {
 		return err
 	}
-	d.localToken = token
+	d.setLocalToken(token)
 	if cfg.Dashboard.Enabled {
-		d.dashboard = newDashboardServer(d)
-		if err := d.dashboard.start(cfg.Dashboard.Listen); err != nil {
+		srv := newDashboardServer(d)
+		if err := srv.start(cfg.Dashboard.Listen); err != nil {
 			// A taken address (*AddressInUseError) is returned as is: the
 			// desktop app tells the user and offers another port.
 			return fmt.Errorf("starting the dashboard: %w", err)
 		}
+		d.mu.Lock()
+		d.dashboard = srv
+		d.mu.Unlock()
 		// Published only once this instance owns the dashboard address, so
 		// a second instance that fails to start cannot replace it.
 		if err := securefile.WritePrivate(d.paths.LocalToken, []byte(token)); err != nil {
@@ -323,8 +332,12 @@ func (d *Daemon) Run() error {
 	d.superviseEngine()
 	d.CloseTunListener()
 	d.signInProxy.close()
-	if d.dashboard != nil {
-		d.dashboard.close()
+	d.mu.Lock()
+	dash := d.dashboard
+	d.dashboard = nil
+	d.mu.Unlock()
+	if dash != nil {
+		dash.close()
 	}
 	logx.Info("service stopped")
 	return nil
@@ -1019,6 +1032,9 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	}
 	next.Tun.Programs = config.CleanTunPrograms(next.Tun.Programs)
 	next.Network = config.SettleUpstreamProxy(prev.Network, next.Network)
+	if sec, replaced, err := tgproxy.EnsureRealSecret(next.TelegramProxy.Secret); err == nil && replaced {
+		next.TelegramProxy.Secret = sec
+	}
 	// Another region: its preset rules replace the old region's in the
 	// Direct list; the user's own rules stay.
 	if next.Routing.Region != prev.Routing.Region {
@@ -1072,6 +1088,18 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		activeProfileChanged = prevHasActive != nextHasActive || next.ActiveProfileID != prev.ActiveProfileID || !reflect.DeepEqual(prevActive, nextActive)
 	}
 	tgChanged := !reflect.DeepEqual(prev.TelegramProxy, next.TelegramProxy)
+	if tgChanged && prev.TelegramProxy.Secret != next.TelegramProxy.Secret {
+		prevSecretNorm := prev.TelegramProxy
+		prevSecretNorm.Secret = next.TelegramProxy.Secret
+		if reflect.DeepEqual(prevSecretNorm, next.TelegramProxy) {
+			if e := d.currentEngine(); e != nil && e.tgSrv != nil {
+				if parsed, perr := tgproxy.ParseSecret(next.TelegramProxy.Secret); perr == nil {
+					e.tgSrv.SetSecret(parsed)
+					tgChanged = false
+				}
+			}
+		}
+	}
 
 	change := settingsChange{
 		restartEngine:    proxyChanged || next.Network != prev.Network || prevMode != nextMode || activeProfileChanged || tgChanged,

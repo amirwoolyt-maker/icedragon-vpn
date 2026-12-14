@@ -8,6 +8,7 @@ import '../core/android_core.dart';
 import '../core/core_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/mobile_strings.dart';
+import 'achaemenid_symbols.dart';
 import 'feature_guide_page.dart';
 import 'widgets.dart';
 
@@ -117,19 +118,25 @@ class _WelcomePageState extends State<WelcomePage> {
       ),
     ];
 
+    final isAchaemenid =
+        widget.settings.designTheme == AppDesignTheme.achaemenid;
     return Scaffold(
       appBar: widget.tourOnly ? AppBar(title: Text(ms.appTourTitle)) : null,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 500),
-            child: Panel(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+      body: AchaemenidBackdrop(
+        enabled: isAchaemenid,
+        watermark: AchaemenidSymbol.faravahar,
+        secondaryWatermark: AchaemenidSymbol.shirdal,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 500),
+              child: Panel(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                   // Step Indicator Dots / Pills
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -171,10 +178,22 @@ class _WelcomePageState extends State<WelcomePage> {
                   const SizedBox(height: 16),
 
                   if (_step == 0) ...[
-                    Icon(
-                      Icons.shield_rounded,
-                      size: 52,
-                      color: scheme.primary,
+                    Center(
+                      child: isAchaemenid
+                          ? AchaemenidSymbolBadge(
+                              symbol: AchaemenidSymbol.shirdal,
+                              size: 62,
+                              color: scheme.primary,
+                              backgroundColor: scheme.primary.withValues(
+                                alpha: 0.14,
+                              ),
+                              borderColor: scheme.outline,
+                            )
+                          : Icon(
+                              Icons.shield_rounded,
+                              size: 52,
+                              color: scheme.primary,
+                            ),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -236,6 +255,48 @@ class _WelcomePageState extends State<WelcomePage> {
                       ],
                     ),
                     const SizedBox(height: 14),
+                    // Visual design style selector: Ancient Persia 2,500y (Default) vs Original IceDragon
+                    Text(
+                      isFa ? 'سبک طراحی برنامه' : 'Visual Design Style',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: Text(
+                            isFa
+                                ? 'ایران باستان و شاهنامه (پیش‌فرض)'
+                                : 'Ancient Persia 2,500y (Default)',
+                          ),
+                          selected:
+                              widget.settings.designTheme ==
+                              AppDesignTheme.achaemenid,
+                          onSelected: (_) => widget.settings.update(
+                            designTheme: AppDesignTheme.achaemenid,
+                          ),
+                        ),
+                        ChoiceChip(
+                          label: Text(
+                            isFa
+                                ? 'طرح اصلی IceDragon'
+                                : 'Original IceDragon',
+                          ),
+                          selected:
+                              widget.settings.designTheme ==
+                              AppDesignTheme.original,
+                          onSelected: (_) => widget.settings.update(
+                            designTheme: AppDesignTheme.original,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
                     // Clean 3-theme quick switcher right inside onboarding
                     Text(
                       ms.themeStyleTitle,
@@ -396,6 +457,7 @@ class _WelcomePageState extends State<WelcomePage> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

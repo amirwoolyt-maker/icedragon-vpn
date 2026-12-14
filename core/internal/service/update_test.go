@@ -14,7 +14,7 @@ import (
 // only a copy with an updater does; the status carries the update's state.
 func TestUpdatesNeedTheLocalTokenAndAnUpdater(t *testing.T) {
 	d := newTestDaemon(t)
-	d.localToken = "update-token"
+	d.setLocalToken("update-token")
 	handler := newDashboardServer(d).handler()
 	send := func(path, token, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -31,7 +31,7 @@ func TestUpdatesNeedTheLocalTokenAndAnUpdater(t *testing.T) {
 		if rec := send(path, "", `{"version":"9.9.9"}`); rec.Code != http.StatusForbidden {
 			t.Fatalf("%s from a browser: %d", path, rec.Code)
 		}
-		if rec := send(path, d.localToken, `{"version":"9.9.9"}`); rec.Code != http.StatusConflict {
+		if rec := send(path, d.getLocalToken(), `{"version":"9.9.9"}`); rec.Code != http.StatusConflict {
 			t.Fatalf("%s without an updater: %d", path, rec.Code)
 		}
 	}
@@ -41,13 +41,13 @@ func TestUpdatesNeedTheLocalTokenAndAnUpdater(t *testing.T) {
 
 	app := t.TempDir()
 	d.Updater = update.New(update.Options{DataDir: filepath.Join(app, "user-data"), AppDir: app, Current: "1.0.0"})
-	if rec := send("/api/update/download", d.localToken, `{"version":"0.9.0"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not newer") {
+	if rec := send("/api/update/download", d.getLocalToken(), `{"version":"0.9.0"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not newer") {
 		t.Fatalf("an older version: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := send("/api/update/download", d.localToken, `{"version":"1.2.3","source":{"file":"../package.zip","url":"https://example.com/package","checksums_url":"https://example.com/sums","signature_url":"https://example.com/sig"}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "file name") {
+	if rec := send("/api/update/download", d.getLocalToken(), `{"version":"1.2.3","source":{"file":"../package.zip","url":"https://example.com/package","checksums_url":"https://example.com/sums","signature_url":"https://example.com/sig"}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "file name") {
 		t.Fatalf("unsafe manifest source: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := send("/api/update/install", d.localToken, `{"version":"1.2.3","pid":1}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not downloaded") {
+	if rec := send("/api/update/install", d.getLocalToken(), `{"version":"1.2.3","pid":1}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not downloaded") {
 		t.Fatalf("a version not downloaded: %d %s", rec.Code, rec.Body.String())
 	}
 	if view, _ := d.StatusView(); view.Update == nil || view.Update.State != update.StateIdle {

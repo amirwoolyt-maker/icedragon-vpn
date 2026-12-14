@@ -10,9 +10,11 @@ import '../core/remote_flags.dart';
 import '../core/updates.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
+import 'achaemenid_symbols.dart';
 import 'country_names.dart';
 import 'format.dart';
 import 'local_country_names.dart';
+import 'persian_theme_widgets.dart';
 
 /// Where a Firefox Account is made: Mozilla's site.
 const firefoxAccountSignUpUrl = 'https://accounts.firefox.com/';
@@ -40,12 +42,12 @@ class AppLogo extends StatelessWidget {
   );
 }
 
-/// Status colors that read in both themes.
+/// Status colors that read calmly in both themes without neon glare.
 abstract final class StatusColors {
-  static const good = Color(0xFF22A06B);
-  static const busy = Color(0xFFE2A400);
-  static const bad = Color(0xFFE5484D);
-  static const idle = Color(0xFF8B8D98);
+  static const good = Color(0xFF3F8E6E);
+  static const busy = Color(0xFFC69447);
+  static const bad = Color(0xFFB85852);
+  static const idle = Color(0xFF8D8477);
 }
 
 /// How the app presents the engine state.
@@ -148,15 +150,15 @@ String locationName(AppLocalizations l, String code, String name) =>
     ? l.recommendedLocation
     : countryName(l, code, name);
 
-/// The phone home's colors: obsidian midnight with Dark Glass accents.
+/// The phone home's colors: eye-comfort obsidian basalt with antique accents.
 abstract final class Midnight {
-  static const top = Color(0xFF0C1026);
-  static const bottom = Color(0xFF060812);
-  static const connected = Color(0xFF00E5A3);
-  static const busy = Color(0xFFFFB547);
-  static const error = Color(0xFFFF5C7A);
-  static const idle = Color(0xFF816BFF);
-  static const muted = Color(0xFF9EA8CE);
+  static const top = Color(0xFF1A1714);
+  static const bottom = Color(0xFF161412);
+  static const connected = Color(0xFF4D9A7A);
+  static const busy = Color(0xFFC69447);
+  static const error = Color(0xFFB55852);
+  static const idle = Color(0xFFC4A462);
+  static const muted = Color(0xFFA39886);
 }
 
 /// A dark theme for the phone's home and its navigation bar, with the
@@ -570,19 +572,22 @@ class PageTitle extends StatelessWidget {
       : Text(text, style: Theme.of(context).textTheme.headlineSmall);
 }
 
-/// A titled card section.
+/// A titled card section: renders as an ancient carved Persepolis stone tablet
+/// in Achaemenid mode, or a sleek modern card in Original IceDragon mode.
 class Panel extends StatelessWidget {
   const Panel({
     super.key,
     required this.child,
     this.title,
     this.icon,
+    this.symbol,
     this.trailing,
     this.padding = const EdgeInsets.all(20),
   });
 
   final String? title;
   final IconData? icon;
+  final AchaemenidSymbol? symbol;
   final Widget? trailing;
   final Widget child;
   final EdgeInsets padding;
@@ -590,42 +595,70 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (title != null) ...[
-              Row(
-                children: [
-                  if (icon != null) ...[
-                    Icon(
-                      icon,
-                      size: 18,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: Text(
-                      title!,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        letterSpacing: 0.4,
-                      ),
+    final p = PersianColors.of(context);
+    final body = Padding(
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null) ...[
+            Row(
+              children: [
+                if (p.isAchaemenid && symbol != null) ...[
+                  AchaemenidSymbolBadge(
+                    symbol: symbol!,
+                    size: 28,
+                    color: p.goldAccent,
+                    backgroundColor: p.goldAccent.withValues(alpha: 0.12),
+                    borderColor: p.stoneBorder,
+                  ),
+                  const SizedBox(width: 9),
+                ] else if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: p.isAchaemenid
+                        ? p.goldAccent
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Text(
+                    title!,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: p.isAchaemenid
+                          ? p.goldAccent
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight: p.isAchaemenid ? FontWeight.w700 : null,
+                      letterSpacing: 0.4,
                     ),
                   ),
-                  ?trailing,
-                ],
+                ),
+                ?trailing,
+              ],
+            ),
+            if (p.isAchaemenid) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 8,
+                width: double.infinity,
+                child: CustomPaint(
+                  painter: TileworkFriezePainter(color: p.goldAccent),
+                ),
               ),
+              const SizedBox(height: 10),
+            ] else
               const SizedBox(height: 14),
-            ],
-            child,
           ],
-        ),
+          child,
+        ],
       ),
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: body,
     );
   }
 }
@@ -1011,10 +1044,14 @@ class ProfileFlagBadge extends StatelessWidget {
     final isWarp =
         protocol.toLowerCase() == 'warp' ||
         protocol.toLowerCase() == 'masque';
+    final p = PersianColors.of(context);
+    final warpTone = p.isAchaemenid ? p.goldAccent : const Color(0xFFF38020);
     final bg = isWarp
-        ? const Color(0xFFF38020).withValues(alpha: 0.22)
+        ? warpTone.withValues(alpha: 0.20)
         : scheme.primaryContainer;
-    final fg = isWarp ? const Color(0xFFFFA94D) : scheme.onPrimaryContainer;
+    final fg = isWarp
+        ? (p.isAchaemenid ? p.goldAccent : const Color(0xFFFFA94D))
+        : scheme.onPrimaryContainer;
     return Container(
       width: width,
       height: height,
@@ -1023,7 +1060,7 @@ class ProfileFlagBadge extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(5),
         border: Border.all(
-          color: (isWarp ? const Color(0xFFF38020) : scheme.primary).withValues(
+          color: (isWarp ? warpTone : scheme.primary).withValues(
             alpha: 0.45,
           ),
           width: 0.8,

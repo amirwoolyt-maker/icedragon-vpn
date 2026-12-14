@@ -38,10 +38,23 @@ func readLocalToken(path string) (string, error) {
 	return token, nil
 }
 
+func (d *Daemon) setLocalToken(token string) {
+	d.localTokenMu.Lock()
+	d.localToken = token
+	d.localTokenMu.Unlock()
+}
+
+func (d *Daemon) getLocalToken() string {
+	d.localTokenMu.RLock()
+	defer d.localTokenMu.RUnlock()
+	return d.localToken
+}
+
 // hasLocalToken reports whether r carries the daemon's local token.
 func (d *Daemon) hasLocalToken(r *http.Request) bool {
 	got := r.Header.Get(localTokenHeader)
-	return got != "" && d.localToken != "" && subtle.ConstantTimeCompare([]byte(got), []byte(d.localToken)) == 1
+	tok := d.getLocalToken()
+	return got != "" && tok != "" && subtle.ConstantTimeCompare([]byte(got), []byte(tok)) == 1
 }
 
 // loadSessionKey reads the key that signs dashboard sessions, creating a

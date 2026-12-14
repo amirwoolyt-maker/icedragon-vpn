@@ -40,6 +40,7 @@ void main() {
     expect(s.language, '');
     expect(s.locale, isNull);
     expect(s.themeMode, ThemeMode.system);
+    expect(s.designTheme, AppDesignTheme.achaemenid);
     expect(s.closeAction, CloseAction.ask);
     expect(s.signInMethod, SignInMethod.api);
     expect(s.firstRun, isTrue);
@@ -54,6 +55,7 @@ void main() {
     s.update(
       language: 'fa',
       themeMode: ThemeMode.dark,
+      designTheme: AppDesignTheme.original,
       closeAction: CloseAction.tray,
       signInMethod: SignInMethod.browser,
       firstRun: false,
@@ -65,6 +67,7 @@ void main() {
     final again = await AppSettings.load(dir.path);
     expect(again.locale, const Locale('fa'));
     expect(again.themeMode, ThemeMode.dark);
+    expect(again.designTheme, AppDesignTheme.original);
     expect(again.closeAction, CloseAction.tray);
     expect(again.signInMethod, SignInMethod.browser);
     expect(again.firstRun, isFalse);
@@ -102,6 +105,7 @@ void main() {
     final s = await AppSettings.load(dir.path);
     expect(s.language, '');
     expect(s.themeMode, ThemeMode.system);
+    expect(s.designTheme, AppDesignTheme.achaemenid);
     expect(s.closeAction, CloseAction.ask);
     expect(s.signInMethod, SignInMethod.api);
   });

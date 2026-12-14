@@ -43,6 +43,7 @@ func apiJSON(t *testing.T, handler http.Handler, localToken, method, path string
 		rBody = bytes.NewReader(b)
 	}
 	req := httptest.NewRequest(method, path, rBody)
+	req.Host = "127.0.0.1:10820"
 	if localToken != "" {
 		req.Header.Set("X-Local-Token", localToken)
 	}
@@ -52,6 +53,19 @@ func apiJSON(t *testing.T, handler http.Handler, localToken, method, path string
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
+}
+
+func waitLocalToken(t *testing.T, d *Daemon) string {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if tok := d.getLocalToken(); tok != "" {
+			return tok
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for daemon local token")
+	return ""
 }
 
 func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
@@ -108,35 +122,68 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	if sv.EngineMode != config.EngineModeTGProxy || sv.TelegramProxy == nil || !sv.TelegramProxy.Running {
 		t.Fatalf("expected tg_proxy running with zero accounts, got %+v", sv)
 	}
-	if !strings.HasPrefix(sv.TelegramProxy.MTProtoLink, "tg://proxy?") {
-		t.Fatalf("expected valid tg://proxy link, got %+v", sv.TelegramProxy)
+	if !strings.HasPrefix(sv.TelegramProxy.MTProtoLink, "tg://proxy?server=127.0.0.1&port=") {
+		t.Fatalf("expected canonical tg://proxy?server=127.0.0.1&port=...&secret=... link, got %+v", sv.TelegramProxy)
+	}
+	if !strings.HasPrefix(sv.TelegramProxy.TMeLink, "https://t.me/proxy?server=127.0.0.1&port=") {
+		t.Fatalf("expected canonical https://t.me/proxy link, got %+v", sv.TelegramProxy)
+	}
+	if strings.Contains(sv.TelegramProxy.MTProtoLink, "dd00000000000000000000000000000000") {
+		t.Fatalf("expected real random secret (not placeholder all-zero secret), got %+v", sv.TelegramProxy)
 	}
 
+	// Ensure updateSettings rejects/replaces legacy all-zero placeholder secrets.
+	cfgPlaceholder := d.config()
+	cfgPlaceholder.TelegramProxy.Secret = "dd00000000000000000000000000000000"
+	if _, err := d.updateSettings(cfgPlaceholder, nil); err != nil {
+		t.Fatalf("updateSettings with placeholder secret: %v", err)
+	}
+	if d.config().TelegramProxy.Secret == "dd00000000000000000000000000000000" || d.config().TelegramProxy.Secret == "" {
+		t.Fatalf("expected updateSettings to replace placeholder secret, got %q", d.config().TelegramProxy.Secret)
+	}
+
+	tok := waitLocalToken(t, d)
+
 	// 1. Test /api/tgproxy/status & secret rotation to ee FakeTLS
-	rec := apiJSON(t, handler, d.localToken, http.MethodGet, "/api/tgproxy/status", nil)
+	rec := apiJSON(t, handler, tok, http.MethodGet, "/api/tgproxy/status", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/tgproxy/status code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/tgproxy/secret", map[string]string{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/tgproxy/secret", map[string]string{
 		"type":       "ee",
 		"tls_domain": "web.telegram.org",
 	})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":"ee"`) {
 		t.Fatalf("POST /api/tgproxy/secret failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
+	var secResp struct {
+		Secret      string `json:"secret"`
+		MTProtoLink string `json:"mtproto_link"`
+		TMeLink     string `json:"tme_link"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &secResp); err != nil || secResp.Secret == "" ||
+		!strings.Contains(secResp.MTProtoLink, "secret="+secResp.Secret) ||
+		!strings.Contains(secResp.TMeLink, "secret="+secResp.Secret) {
+		t.Fatalf("POST /api/tgproxy/secret should return canonical links for new secret: body=%s err=%v", rec.Body.String(), err)
+	}
+	// Immediately reading /api/tgproxy/status must reflect the rotated secret with zero race.
+	recStatus := apiJSON(t, handler, tok, http.MethodGet, "/api/tgproxy/status", nil)
+	if recStatus.Code != http.StatusOK || !strings.Contains(recStatus.Body.String(), secResp.Secret) {
+		t.Fatalf("GET /api/tgproxy/status after rotation should immediately show new secret %q: body=%s", secResp.Secret, recStatus.Body.String())
+	}
 
 	// 2. Test /api/smartdns list & apply Comss AI Unlock preset
-	rec = apiJSON(t, handler, d.localToken, http.MethodGet, "/api/smartdns", nil)
+	rec = apiJSON(t, handler, tok, http.MethodGet, "/api/smartdns", nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "comss_ai") {
 		t.Fatalf("GET /api/smartdns failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/smartdns", map[string]string{"preset_id": "comss_ai"})
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/smartdns", map[string]string{"preset_id": "comss_ai"})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "comss.one") {
 		t.Fatalf("POST /api/smartdns failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 3. Test /api/profiles/import rejecting .npvt cleanly
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/import", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/profiles/import", map[string]any{
 		"raw": "npvt\x01\x02\x03\x04\x05\x06\x07\x08",
 	})
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "NPV Tunnel") {
@@ -190,7 +237,7 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	defer ssSrv.Close()
 
 	ssURI := "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:daemon-test")) + "@127.0.0.1:" + strconv.Itoa(ssPort) + "#Daemon-SS"
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/import", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/profiles/import", map[string]any{
 		"raw":      ssURI,
 		"activate": true,
 	})
@@ -217,7 +264,7 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	}
 
 	// Verify /api/profiles/ping & /api/profiles DELETE cleanup
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/ping", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/profiles/ping", map[string]any{
 		"auto_select": true,
 	})
 	if rec.Code != http.StatusOK {
@@ -232,14 +279,14 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 		t.Fatalf("unexpected ping response: %+v", pingResp)
 	}
 
-	rec = apiJSON(t, handler, d.localToken, http.MethodDelete, "/api/profiles/"+pingResp.FastestID, nil)
+	rec = apiJSON(t, handler, tok, http.MethodDelete, "/api/profiles/"+pingResp.FastestID, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/profiles/{id} failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 5. Verify Connect() in EngineModeProfiles clears ConnectPending immediately (never 60s self-kill!),
 	// plus offline tg_proxy link host normalization (0.0.0.0 -> 127.0.0.1) & subscription delete.
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/import", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/profiles/import", map[string]any{
 		"raw":      ssURI,
 		"activate": true,
 	})
@@ -265,7 +312,7 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 		_, _ = io.WriteString(w, "vless://11111111-1111-1111-1111-111111111111@198.51.100.2:443#%F0%9F%87%A9%F0%9F%87%AA%20Node\n")
 	}))
 	defer subSrv.Close()
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/profiles/subscription", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/profiles/subscription", map[string]any{
 		"url": subSrv.URL,
 	})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"country_code":"DE"`) {
@@ -275,7 +322,7 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 		Subscription profiles.Subscription `json:"subscription"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &subResp)
-	rec = apiJSON(t, handler, d.localToken, http.MethodDelete, "/api/profiles/subscription/"+subResp.Subscription.ID, nil)
+	rec = apiJSON(t, handler, tok, http.MethodDelete, "/api/profiles/subscription/"+subResp.Subscription.ID, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/profiles/subscription/{id} failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -286,8 +333,10 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	cfgNow.TelegramProxy.Enabled = false
 	cfgNow.TelegramProxy.Listen = "0.0.0.0:1443"
 	cfgNow.TelegramProxy.SocksListen = "0.0.0.0:1444"
-	_, _ = d.updateSettings(cfgNow, nil)
-	rec = apiJSON(t, handler, d.localToken, http.MethodGet, "/api/tgproxy/status", nil)
+	if _, err := d.updateSettings(cfgNow, nil); err != nil {
+		t.Fatalf("updateSettings for offline tg link check: %v", err)
+	}
+	rec = apiJSON(t, handler, tok, http.MethodGet, "/api/tgproxy/status", nil)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "server=0.0.0.0") || !strings.Contains(rec.Body.String(), "server=127.0.0.1") {
 		t.Fatalf("expected 127.0.0.1 in offline tg link, got: %s", rec.Body.String())
 	}
@@ -302,7 +351,7 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToPNG failed: %v", err)
 	}
-	rec = apiJSON(t, handler, d.localToken, http.MethodPost, "/api/qr/decode", map[string]any{
+	rec = apiJSON(t, handler, tok, http.MethodPost, "/api/qr/decode", map[string]any{
 		"image_base64": base64.StdEncoding.EncodeToString(pngBytes),
 	})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), qrPayload) {

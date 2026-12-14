@@ -9,6 +9,7 @@ import '../l10n/app_localizations.dart';
 import '../mobile/connection_doctor.dart';
 import '../mobile/mobile_strings.dart';
 import 'about_page.dart';
+import 'achaemenid_symbols.dart';
 import 'announcement_panel.dart';
 import 'accounts_page.dart';
 import 'home_scrolls_panel.dart';
@@ -72,7 +73,15 @@ class _MobileShellState extends State<MobileShell> {
       PageRouteBuilder<void>(
         pageBuilder: (_, _, _) => Scaffold(
           appBar: AppBar(title: Text(MobileStrings.of(context).proTitle)),
-          body: SafeArea(top: false, child: ProPage(settings: widget.settings, core: widget.core)),
+          body: SafeArea(
+            top: false,
+            child: AchaemenidBackdrop(
+              enabled: widget.settings.designTheme == AppDesignTheme.achaemenid,
+              watermark: AchaemenidSymbol.derafsh,
+              secondaryWatermark: AchaemenidSymbol.simurgh,
+              child: ProPage(settings: widget.settings, core: widget.core),
+            ),
+          ),
         ),
         transitionsBuilder: (_, animation, _, child) => FadeTransition(
           opacity: CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
@@ -94,16 +103,26 @@ class _MobileShellState extends State<MobileShell> {
   }
 
   /// Opens [page] under a top bar named [title]; it follows the core.
-  void _push(String title, Widget Function() page) {
+  void _push(
+    String title,
+    Widget Function() page, {
+    AchaemenidSymbol watermark = AchaemenidSymbol.shirdal,
+  }) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => ListenableBuilder(
-          listenable: widget.core,
+          listenable: Listenable.merge([widget.core, widget.settings]),
           builder: (context, _) => Scaffold(
             appBar: AppBar(title: Text(title)),
             body: SafeArea(
               top: false,
-              child: OwnTopBar(child: _readable(page())),
+              child: AchaemenidBackdrop(
+                enabled:
+                    widget.settings.designTheme == AppDesignTheme.achaemenid,
+                watermark: watermark,
+                secondaryWatermark: AchaemenidSymbol.lotusRosette,
+                child: OwnTopBar(child: _readable(page())),
+              ),
             ),
           ),
         ),
@@ -125,11 +144,15 @@ class _MobileShellState extends State<MobileShell> {
     final l = AppLocalizations.of(context);
     final core = widget.core;
     final settings = widget.settings;
-    void openServers() =>
-        _push(l.navServers, () => ServersPage(core: core, settings: settings));
+    void openServers() => _push(
+      l.navServers,
+      () => ServersPage(core: core, settings: settings),
+      watermark: AchaemenidSymbol.derafsh,
+    );
     void openAccounts() => _push(
       l.navAccounts,
       () => AccountsPage(core: core, settings: settings),
+      watermark: AchaemenidSymbol.shirdal,
     );
     void openConnection() => _push(
       l.sectionConnection,
@@ -138,6 +161,7 @@ class _MobileShellState extends State<MobileShell> {
         settings: settings,
         section: SettingsSection.connection,
       ),
+      watermark: AchaemenidSymbol.column,
     );
     void openDns() => _push(
       l.sectionDns,
@@ -146,6 +170,7 @@ class _MobileShellState extends State<MobileShell> {
         settings: settings,
         section: SettingsSection.dns,
       ),
+      watermark: AchaemenidSymbol.arash,
     );
     void openPro() => _openPro();
     void openUpstreamProxy() => _push(
@@ -155,9 +180,13 @@ class _MobileShellState extends State<MobileShell> {
         settings: settings,
         section: SettingsSection.upstreamProxy,
       ),
+      watermark: AchaemenidSymbol.immortalShield,
     );
-    void openLogs() =>
-        _push(l.navLogs, () => LogsPage(core: core, settings: settings));
+    void openLogs() => _push(
+      l.navLogs,
+      () => LogsPage(core: core, settings: settings),
+      watermark: AchaemenidSymbol.cuneiform,
+    );
     void openSettingsSheet() => _push(
       l.navSettings,
       () => _SettingsList(
@@ -167,6 +196,7 @@ class _MobileShellState extends State<MobileShell> {
         core: core,
         settings: settings,
       ),
+      watermark: AchaemenidSymbol.faravahar,
     );
     return ListenableBuilder(
       listenable: Listenable.merge([core, settings]),
@@ -248,29 +278,57 @@ class _SettingsList extends StatelessWidget {
 
   final VoidCallback onOpenServers;
   final VoidCallback onOpenAccounts;
-  final void Function(String title, Widget Function() page) push;
+  final void Function(
+    String title,
+    Widget Function() page, {
+    AchaemenidSymbol watermark,
+  }) push;
   final CoreController core;
   final AppSettings settings;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final p = PersianColors.of(context);
     Widget group(String title, List<Widget> tiles) =>
         SettingsGroup(title: title, tiles: tiles);
-    Widget tile(IconData icon, String title, VoidCallback onTap) => ListTile(
-      leading: Icon(icon),
+    Widget tile(
+      IconData icon,
+      String title,
+      VoidCallback onTap, {
+      AchaemenidSymbol? symbol,
+    }) => ListTile(
+      leading: p.isAchaemenid && symbol != null
+          ? AchaemenidSymbolBadge(
+              symbol: symbol,
+              size: 36,
+              color: p.goldAccent,
+              backgroundColor: p.goldAccent.withValues(alpha: 0.11),
+              borderColor: p.stoneBorder,
+            )
+          : Icon(icon),
       title: Text(title),
       // Mirrors itself in right-to-left languages.
-      trailing: const Icon(Icons.chevron_right_rounded),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: p.isAchaemenid ? p.bronzeAccent : null,
+      ),
       onTap: onTap,
     );
-    Widget section(SettingsSection section, IconData icon, String name) => tile(
+    Widget section(
+      SettingsSection section,
+      IconData icon,
+      String name, {
+      AchaemenidSymbol? symbol,
+    }) => tile(
       icon,
       name,
       () => push(
         name,
         () => SettingsPage(core: core, settings: settings, section: section),
+        watermark: symbol ?? symbolForSettingsSection(section),
       ),
+      symbol: symbol ?? symbolForSettingsSection(section),
     );
     return SingleChildScrollView(
       padding: pagePadding(context),
@@ -297,14 +355,25 @@ class _SettingsList extends StatelessWidget {
               Icons.send_rounded,
               MobileStrings.of(context).sectionTelegramProxy,
             ),
-            tile(Icons.public_rounded, l.navServers, onOpenServers),
-            tile(Icons.people_outline_rounded, l.navAccounts, onOpenAccounts),
+            tile(
+              Icons.public_rounded,
+              l.navServers,
+              onOpenServers,
+              symbol: AchaemenidSymbol.derafsh,
+            ),
+            tile(
+              Icons.people_outline_rounded,
+              l.navAccounts,
+              onOpenAccounts,
+              symbol: AchaemenidSymbol.shirdal,
+            ),
           ]),
           group(l.groupNetwork, [
             tile(
               Icons.auto_fix_high_rounded,
               MobileStrings.of(context).smartDoctor,
               () => showConnectionDoctorSheet(context, core),
+              symbol: AchaemenidSymbol.simurgh,
             ),
             section(
               SettingsSection.autoPilot,
@@ -356,7 +425,9 @@ class _SettingsList extends StatelessWidget {
               () => push(
                 l.navLogs,
                 () => LogsPage(core: core, settings: settings),
+                watermark: AchaemenidSymbol.cuneiform,
               ),
+              symbol: AchaemenidSymbol.cuneiform,
             ),
             tile(
               Icons.info_outline_rounded,
@@ -364,7 +435,9 @@ class _SettingsList extends StatelessWidget {
               () => push(
                 l.navAbout,
                 () => AboutPage(core: core, settings: settings),
+                watermark: AchaemenidSymbol.faravahar,
               ),
+              symbol: AchaemenidSymbol.faravahar,
             ),
           ]),
         ],

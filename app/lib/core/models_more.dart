@@ -247,6 +247,7 @@ class TgProxyStats {
       mediaRescue = _bool(j['media_rescue']),
       fakeTlsActive = _bool(j['faketls_active']),
       mtprotoLink = _str(j['mtproto_link']),
+      tmeLink = _str(j['tme_link']),
       socksLink = _str(j['socks_link']),
       lastError = _str(j['last_error']);
 
@@ -263,6 +264,7 @@ class TgProxyStats {
   final bool mediaRescue;
   final bool fakeTlsActive;
   final String mtprotoLink;
+  final String tmeLink;
   final String socksLink;
   final String lastError;
 }

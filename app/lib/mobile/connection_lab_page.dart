@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../app_settings.dart';
 import '../core/core_controller.dart';
+import '../ui/achaemenid_symbols.dart';
+import '../ui/persian_theme_widgets.dart';
 import 'mobile_strings.dart';
 import 'mobile_theme.dart';
 
@@ -229,40 +231,52 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
     final strings = MobileStrings.of(context);
     final isFa = widget.settings.language == 'fa';
 
+    final p = PersianColors.of(context);
     if (!widget.settings.proActive) {
       return Scaffold(
-        backgroundColor: DarkGlassPalette.bgTop,
         appBar: AppBar(
           title: Text(strings.connectionLabTitle),
           backgroundColor: Colors.transparent,
           elevation: 0,
         ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.workspace_premium_rounded, size: 64, color: Color(0xFFFFB547)),
-                const SizedBox(height: 16),
-                Text(
-                  isFa ? 'این قابلیت مختص کاربران VIP است' : 'VIP Feature Only',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isFa
-                      ? 'برای استفاده از آزمایشگاه اتصال، باید اشتراک VIP فعال داشته باشید.'
-                      : 'An active VIP license is required to use the Connection Lab.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF94A3B8)),
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(isFa ? 'بازگشت' : 'Go Back'),
-                ),
-              ],
+        body: AchaemenidBackdrop(
+          enabled: p.isAchaemenid,
+          watermark: AchaemenidSymbol.zahhak,
+          secondaryWatermark: AchaemenidSymbol.derafsh,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (p.isAchaemenid)
+                    AchaemenidSymbolBadge(
+                      symbol: AchaemenidSymbol.derafsh,
+                      size: 64,
+                      color: p.goldAccent,
+                    )
+                  else
+                    Icon(Icons.workspace_premium_rounded, size: 64, color: p.goldAccent),
+                  const SizedBox(height: 16),
+                  Text(
+                    isFa ? 'این قابلیت مختص کاربران VIP است' : 'VIP Feature Only',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: p.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isFa
+                        ? 'برای استفاده از آزمایشگاه اتصال، باید اشتراک VIP فعال داشته باشید.'
+                        : 'An active VIP license is required to use the Connection Lab.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: p.textMuted),
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(isFa ? 'بازگشت' : 'Go Back'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -270,13 +284,16 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
     }
 
     return Scaffold(
-      backgroundColor: DarkGlassPalette.bgTop,
       appBar: AppBar(
         title: Text(strings.connectionLabTitle),
         backgroundColor: Colors.transparent,
         elevation: 0,
       ),
-      body: SingleChildScrollView(
+      body: AchaemenidBackdrop(
+        enabled: p.isAchaemenid,
+        watermark: AchaemenidSymbol.zahhak,
+        secondaryWatermark: AchaemenidSymbol.simurgh,
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -422,6 +439,7 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }
