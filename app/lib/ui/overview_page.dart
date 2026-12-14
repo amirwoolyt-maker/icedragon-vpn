@@ -808,9 +808,9 @@ class _DesktopHome extends StatelessWidget {
                 final willUseMozilla =
                     settings.stagedVpnEngine == 'mozilla' ||
                     (settings.stagedVpnEngine.isEmpty &&
-                        !(status.engineMode == 'profiles' &&
-                            settings.stagedProfileId.isNotEmpty) &&
-                        status.activeProfile == null);
+                        settings.stagedProfileId.isEmpty &&
+                        status.activeProfile == null &&
+                        status.engineMode != 'profiles');
                 final canRedirectToAccount =
                     activeScrollTab == null ||
                     (activeScrollTab == PersianScrollTab.vpn &&
@@ -1104,12 +1104,18 @@ class _DesktopHome extends StatelessWidget {
         ],
         ListenableBuilder(
           listenable: settings,
-          builder: (context, _) => HomeScrollContent(
-            tab: StagingOrchestrator.selectedScrollTab(settings),
-            core: core,
-            settings: settings,
-            androidDnsOnly: false,
-          ),
+          builder: (context, _) {
+            final tab = StagingOrchestrator.selectedScrollTab(settings);
+            if (tab == PersianScrollTab.vpn) {
+              return const SizedBox.shrink();
+            }
+            return HomeScrollContent(
+              tab: tab,
+              core: core,
+              settings: settings,
+              androidDnsOnly: false,
+            );
+          },
         ),
         if (!dnsMode && on && status.traffic != null && settings.showSpeedChart) ...[
           const SizedBox(height: 12),
@@ -1725,7 +1731,7 @@ class _HomePalette {
   static _HomePalette resolve(
     Brightness brightness,
     AppThemeStyle style, [
-    AppDesignTheme designTheme = AppDesignTheme.achaemenid,
+    AppDesignTheme designTheme = AppDesignTheme.original,
   ]) {
     if (designTheme == AppDesignTheme.original) {
       if (brightness == Brightness.light) return originalDay;
@@ -2222,9 +2228,9 @@ class _PhoneHome extends StatelessWidget {
                           final willUseMozilla =
                               settings.stagedVpnEngine == 'mozilla' ||
                               (settings.stagedVpnEngine.isEmpty &&
-                                  !(status.engineMode == 'profiles' &&
-                                      settings.stagedProfileId.isNotEmpty) &&
-                                  status.activeProfile == null);
+                                  settings.stagedProfileId.isEmpty &&
+                                  status.activeProfile == null &&
+                                  status.engineMode != 'profiles');
                           final canRedirectToAccount =
                               activeScrollTab == null ||
                               (activeScrollTab == PersianScrollTab.vpn &&
@@ -2520,14 +2526,14 @@ class _PhoneHome extends StatelessWidget {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      HomeScrollContent(
-                        tab: tab,
-                        core: core,
-                        settings: settings,
-                        androidDnsOnly: dnsOn,
-                      ),
+                      if (tab != PersianScrollTab.vpn)
+                        HomeScrollContent(
+                          tab: tab,
+                          core: core,
+                          settings: settings,
+                          androidDnsOnly: dnsOn,
+                        ),
                       if (tab == PersianScrollTab.vpn) ...[
-                        const SizedBox(height: 12),
                         _PlaceCard(
                           palette: p,
                           place: homeLocation(l, status, connected: connected),

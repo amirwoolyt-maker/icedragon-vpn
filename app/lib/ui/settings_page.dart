@@ -661,6 +661,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         extraEntries[i].$2,
                         extraEntries[i].$3,
                         () => setState(() => _open = extraEntries[i].$1),
+                        isNew: true,
                         symbol: symbolForSettingsSection(extraEntries[i].$1),
                       ),
                     ],
@@ -791,15 +792,17 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => s.update(designTheme: v),
             options: [
               (
-                AppDesignTheme.achaemenid,
+                AppDesignTheme.original,
                 isFa
-                    ? 'ایران باستان و شاهنامه — ۲۵۰۰ سال پیش (پیش‌فرض)'
-                    : 'Ancient Persia & Shahnameh — 2,500y (Default)',
+                    ? 'طرح اصلی و کلاسیک IceDragon (پیش‌فرض)'
+                    : 'Original IceDragon Classic (Default)',
                 null,
               ),
               (
-                AppDesignTheme.original,
-                isFa ? 'طرح اصلی و اولیه IceDragon' : 'Original IceDragon Classic',
+                AppDesignTheme.achaemenid,
+                isFa
+                    ? 'ایران باستان و شاهنامه — ۲۵۰۰ ساله (اختیاری)'
+                    : 'Ancient Persia & Shahnameh — 2,500y (Optional)',
                 null,
               ),
             ],

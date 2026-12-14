@@ -14,27 +14,28 @@ import 'achaemenid_symbols.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
 
-/// Opens a Telegram proxy deep link directly in Telegram (`tg://proxy` / `tg://socks`),
-/// copying the link first and falling back to `https://t.me/...` only if no Telegram
-/// desktop/mobile handler opens the `tg://` scheme.
+/// Opens a Telegram proxy deep link directly in native Telegram (`tg://proxy` / `tg://socks`),
+/// copying the link first so the user can also paste it into Telegram if no OS handler is registered.
+/// Avoids opening `https://t.me/proxy` in a browser where Telegram Web reports "Unsupported".
 Future<void> openTelegramDeepLink(BuildContext context, String rawLink) async {
   if (rawLink.isEmpty) return;
   await Clipboard.setData(ClipboardData(text: rawLink));
-  var ok = await openUrl(rawLink);
-  if (!ok && rawLink.startsWith('tg://')) {
-    ok = await openUrl(rawLink.replaceFirst('tg://', 'https://t.me/'));
-  }
+  final ok = await openUrl(rawLink);
   if (!context.mounted) return;
   final isFa = Localizations.localeOf(context).languageCode == 'fa';
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(
         ok
-            ? (isFa ? 'درخواست باز کردن تلگرام ارسال و لینک کپی شد' : 'Opened Telegram & copied link')
-            : (isFa ? 'لینک در کلیپ‌بورد کپی شد (تلگرام روی سیستم یافت نشد)' : 'Copied to clipboard'),
+            ? (isFa
+                  ? 'درخواست باز کردن تلگرام ارسال و لینک کپی شد'
+                  : 'Opened Telegram & copied link')
+            : (isFa
+                  ? 'لینک کپی شد. آن را در تلگرام دسکتاپ یا موبایل (نه نسخه وب) باز یا پیست کنید.'
+                  : 'Link copied. Paste/open it in native Telegram Desktop or Mobile (not Telegram Web).'),
       ),
       behavior: SnackBarBehavior.floating,
-      duration: const Duration(seconds: 2),
+      duration: const Duration(seconds: 3),
     ),
   );
 }

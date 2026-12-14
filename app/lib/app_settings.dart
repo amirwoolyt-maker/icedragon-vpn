@@ -10,8 +10,8 @@ import 'package:flutter/material.dart';
 enum AppThemeStyle { aurora, dark, light }
 
 /// Overall visual design era:
-/// - `achaemenid` (Default): 2,500-year-old Achaemenid Persepolis & Shahnameh aesthetic.
-/// - `original`: Original IceDragon VPN classic cyber-slate design.
+/// - `original` (Default): Original IceDragon VPN classic cyber-slate design.
+/// - `achaemenid`: 2,500-year-old Achaemenid Persepolis & Shahnameh aesthetic.
 enum AppDesignTheme { achaemenid, original }
 
 /// What the window's close button does.
@@ -34,7 +34,7 @@ class AppSettings extends ChangeNotifier {
   String language = '';
   ThemeMode themeMode = ThemeMode.system;
   AppThemeStyle themeStyle = AppThemeStyle.aurora;
-  AppDesignTheme designTheme = AppDesignTheme.achaemenid;
+  AppDesignTheme designTheme = AppDesignTheme.original;
   CloseAction closeAction = CloseAction.ask;
 
   /// True until the user finished the welcome page.
@@ -253,7 +253,7 @@ class AppSettings extends ChangeNotifier {
             AppThemeStyle.aurora;
         s.designTheme =
             AppDesignTheme.values.asNameMap()[j['design_theme']] ??
-            AppDesignTheme.achaemenid;
+            AppDesignTheme.original;
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;

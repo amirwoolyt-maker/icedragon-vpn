@@ -17,7 +17,7 @@ void main() {
     (tester) async {
       stillMotion(tester);
       final api = FakeApi()..on = false;
-      final settings = AppSettings();
+      final settings = AppSettings()..designTheme = AppDesignTheme.achaemenid;
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
@@ -93,7 +93,7 @@ void main() {
       addTearDown(tester.view.reset);
 
       final api = FakeApi()..on = false;
-      final settings = AppSettings();
+      final settings = AppSettings()..designTheme = AppDesignTheme.achaemenid;
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
@@ -172,7 +172,7 @@ void main() {
             'latency_ms': 49,
           },
         ]);
-      final settings = AppSettings();
+      final settings = AppSettings()..designTheme = AppDesignTheme.achaemenid;
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
@@ -181,17 +181,8 @@ void main() {
       core.start();
       await tester.pumpAndSettle();
 
-      // 1. VPN Scroll: clicking WARP/V2Ray/Mozilla items ONLY stages them
-      expect(find.byKey(const Key('vpn_cat_all')), findsOneWidget);
-      expect(find.byKey(const Key('vpn_cat_mozilla')), findsOneWidget);
-      expect(find.byKey(const Key('vpn_cat_warp')), findsOneWidget);
-      expect(find.byKey(const Key('vpn_cat_v2ray')), findsOneWidget);
-
-      await tester.ensureVisible(find.text('Frankfurt Rapid'));
-      await tester.tap(find.text('Frankfurt Rapid'));
-      await tester.pumpAndSettle();
-      expect(settings.stagedVpnEngine, 'profiles');
-      expect(settings.stagedProfileId, 'vless-de');
+      // 1. VPN Scroll: Home stays clean & uncluttered (servers live in Servers page)
+      expect(find.byKey(const Key('vpn_cat_all')), findsNothing);
       expect(api.on, isFalse);
       expect(api.activeProfileId, isEmpty);
 
@@ -308,7 +299,7 @@ void main() {
           'port': 2408,
           'latency_ms': 38,
         });
-      final settings = AppSettings();
+      final settings = AppSettings()..designTheme = AppDesignTheme.achaemenid;
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
@@ -317,9 +308,8 @@ void main() {
       core.start();
       await tester.pumpAndSettle();
 
-      // Stage WARP profile on VPN scroll, then stage Browser Proxy and Power ON
-      await tester.ensureVisible(find.text('Cloudflare WARP'));
-      await tester.tap(find.text('Cloudflare WARP'));
+      // Stage WARP profile (in Servers/settings), then stage Browser Proxy and Power ON
+      settings.update(stagedVpnEngine: 'profiles', stagedProfileId: 'warp-1');
       await tester.pumpAndSettle();
       expect(settings.stagedProfileId, 'warp-1');
 
@@ -363,7 +353,7 @@ void main() {
   );
 
   testWidgets(
-    'Achaemenid 2500y design is default with all Shahnameh/Persian symbols and switches cleanly to Original IceDragon design and back',
+    'Original IceDragon design is default and switches cleanly to Ancient Persia 2500y design and back',
     (tester) async {
       stillMotion(tester);
       tester.view.physicalSize = const Size(1200, 900);
@@ -377,27 +367,27 @@ void main() {
         pollInterval: const Duration(hours: 1),
       );
 
-      expect(settings.designTheme, AppDesignTheme.achaemenid);
+      expect(settings.designTheme, AppDesignTheme.original);
 
       await tester.pumpWidget(VpnApp(core: core, settings: settings));
       core.start();
       await tester.pumpAndSettle();
 
       final orb = find.byKey(const Key('power_orb_area'));
-      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
-
-      // Toggle to Original IceDragon design via top bar button
-      await tester.tap(find.byKey(const Key('util_design_btn')));
-      await tester.pumpAndSettle();
-      expect(settings.designTheme, AppDesignTheme.original);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
-      expect(tester.takeException(), isNull);
 
-      // Toggle back to Ancient Persia 2500y design
+      // Toggle to Ancient Persia 2500y design via top bar button
       await tester.tap(find.byKey(const Key('util_design_btn')));
       await tester.pumpAndSettle();
       expect(settings.designTheme, AppDesignTheme.achaemenid);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
+      expect(tester.takeException(), isNull);
+
+      // Toggle back to Original IceDragon design
+      await tester.tap(find.byKey(const Key('util_design_btn')));
+      await tester.pumpAndSettle();
+      expect(settings.designTheme, AppDesignTheme.original);
+      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
       expect(tester.takeException(), isNull);
 
       // Verify Telegram Proxy card exposes direct Open in Telegram, t.me copy & key rotation buttons

@@ -135,11 +135,11 @@ void main() {
       expect(settings.stagedProxySubMode, 'telegram');
       expect(api.engineMode, isNot('tg_proxy'));
 
-      // Switch back via VPN scroll -> stages VPN scroll cleanly.
+      // Switch back via VPN scroll -> stages VPN scroll cleanly without cluttering Home.
       await tester.tap(find.byKey(const Key('scroll_tab_vpn')));
       await tester.pumpAndSettle();
       expect(settings.homeConnectionMode, 'vpn');
-      expect(find.byKey(const Key('vpn_cat_all')), findsOneWidget);
+      expect(find.byKey(const Key('vpn_cat_all')), findsNothing);
 
       // Switch through all 3 Themes without visual exceptions.
       for (final style in AppThemeStyle.values) {

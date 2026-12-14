@@ -165,13 +165,36 @@ class StagingOrchestrator {
 
     final stagedEngine = settings.stagedVpnEngine;
     final currentEngine = core.status?.engineMode ?? 'mozilla';
-    if (stagedEngine == 'profiles' ||
-        (stagedEngine.isEmpty &&
-            currentEngine == 'profiles' &&
-            settings.stagedProfileId.isNotEmpty)) {
+    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
+    var targetProfileId = settings.stagedProfileId;
+    if (targetProfileId.isEmpty) {
+      targetProfileId = core.status?.activeProfile?.id ?? '';
+    }
+    if (targetProfileId.isEmpty && !hasAccounts) {
+      try {
+        final list = await core.listProfiles();
+        if (list.activeProfileId.isNotEmpty) {
+          targetProfileId = list.activeProfileId;
+        } else if (list.profiles.isNotEmpty) {
+          targetProfileId = list.profiles.first.id;
+        }
+      } on Exception {
+        // Ignore; fallback handled below.
+      }
+    }
+    final useProfiles =
+        stagedEngine == 'profiles' ||
+        (stagedEngine.isEmpty && currentEngine == 'profiles') ||
+        (!hasAccounts && targetProfileId.isNotEmpty);
+
+    if (useProfiles && targetProfileId.isNotEmpty) {
       await core.activateProfile(
-        settings.stagedProfileId,
+        targetProfileId,
         engineMode: 'profiles',
+      );
+    } else if (!hasAccounts) {
+      throw Exception(
+        'No active V2Ray/WARP config or Mozilla account found. Import a config in Servers or sign in to Mozilla.',
       );
     } else {
       if (currentEngine != 'mozilla') {
@@ -279,25 +302,44 @@ class StagingOrchestrator {
 
     final stagedEngine = settings.stagedVpnEngine;
     final currentEngine = core.status?.engineMode ?? 'mozilla';
+    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
+    var targetProfileId = settings.stagedProfileId;
+    if (targetProfileId.isEmpty) {
+      targetProfileId = core.status?.activeProfile?.id ?? '';
+    }
+    if (targetProfileId.isEmpty && !hasAccounts) {
+      try {
+        final list = await core.listProfiles();
+        if (list.activeProfileId.isNotEmpty) {
+          targetProfileId = list.activeProfileId;
+        } else if (list.profiles.isNotEmpty) {
+          targetProfileId = list.profiles.first.id;
+        }
+      } on Exception {
+        // Ignore; fallback handled below.
+      }
+    }
     final useProfiles =
-        (stagedEngine == 'profiles' && settings.stagedProfileId.isNotEmpty) ||
-        (stagedEngine == 'profiles' &&
-            currentEngine == 'profiles' &&
-            core.status?.activeProfile != null) ||
+        (stagedEngine == 'profiles' && targetProfileId.isNotEmpty) ||
         (stagedEngine.isEmpty &&
             currentEngine == 'profiles' &&
-            settings.stagedProfileId.isNotEmpty);
+            targetProfileId.isNotEmpty) ||
+        (!hasAccounts && targetProfileId.isNotEmpty);
 
     if (useProfiles) {
       if (currentEngine != 'profiles' ||
-          (settings.stagedProfileId.isNotEmpty &&
-              settings.stagedProfileId !=
+          (targetProfileId.isNotEmpty &&
+              targetProfileId !=
                   (core.status?.activeProfile?.id ?? ''))) {
         await core.activateProfile(
-          settings.stagedProfileId,
+          targetProfileId,
           engineMode: 'profiles',
         );
       }
+    } else if (!hasAccounts) {
+      throw Exception(
+        'No active V2Ray/WARP config or Mozilla account found. Import a config in Servers or sign in to Mozilla.',
+      );
     } else {
       if (currentEngine != 'mozilla') {
         await core.activateProfile('', engineMode: 'mozilla');
