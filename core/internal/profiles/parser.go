@@ -358,7 +358,7 @@ func parseShadowsocks(raw string) (Profile, error) {
 
 	if at := strings.LastIndexByte(body, '@'); at >= 0 {
 		userPart := body[:at]
-		hostPort := body[at+1:]
+		hostPort := strings.TrimRight(body[at+1:], "/")
 		if dec, ok := decodeBase64Flexible(userPart); ok {
 			userPart = dec
 		}
@@ -389,7 +389,7 @@ func parseShadowsocks(raw string) (Profile, error) {
 		}
 		method = dec[:colon]
 		password = dec[colon+1 : at]
-		h, pStr, err := net.SplitHostPort(dec[at+1:])
+		h, pStr, err := net.SplitHostPort(strings.TrimRight(dec[at+1:], "/"))
 		if err != nil {
 			return Profile{}, err
 		}

@@ -31,6 +31,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/direct"
 	ss "github.com/sagernet/sing-box/protocol/shadowsocks"
+	sjson "github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
@@ -573,5 +574,51 @@ func TestMASQUERegistrationAndURIRoundTrip(t *testing.T) {
 	reparsed, err := ParseInput(prof.RawURI)
 	if err != nil || len(reparsed) != 1 || reparsed[0].Protocol != ProtoMASQUE || reparsed[0].MASQUE.EndpointPinSPKI != srvSPKIB64 {
 		t.Fatalf("ParseInput(warp-masque://) round-trip failed: err=%v parsed=%+v", err, reparsed)
+	}
+}
+
+func TestEgressDetourAndTunnelDNSAndSSTrailingSlash(t *testing.T) {
+	// Verify ss:// URIs with trailing slash before ? or # parse cleanly.
+	ssSlash := "ss://" + base64.RawURLEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:pw123")) + "@198.51.100.77:8443/?outline=1#SS-Slash"
+	parsed, err := ParseInput(ssSlash)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("ParseInput ss trailing slash failed: err=%v parsed=%+v", err, parsed)
+	}
+	if parsed[0].Server != "198.51.100.77" || parsed[0].Port != 8443 || parsed[0].Name != "SS-Slash" {
+		t.Fatalf("unexpected ss trailing-slash profile: %+v", parsed[0])
+	}
+
+	samples := []string{
+		"vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?security=tls#VLESS-Node",
+		"trojan://secret@1.2.3.5:443#Trojan-Node",
+		ssSlash,
+		"hy2://pw@1.2.3.6:443#HY2-Node",
+		"ssh://user:pw@1.2.3.7:22#SSH-Node",
+		"wg://cHJpdmF0ZWtleWJhc2U2NA==@162.159.192.1:2408?publickey=cHVibGlja2V5YmFzZTY0#WG-Node",
+	}
+	ctx := newBoxContext(context.Background())
+	for _, uri := range samples {
+		list, err := ParseInput(uri)
+		if err != nil || len(list) == 0 {
+			t.Fatalf("ParseInput(%q) failed: %v", uri, err)
+		}
+		opts, err := BuildSingBoxOptions(ctx, list[0], EngineOptions{})
+		if err != nil {
+			t.Fatalf("BuildSingBoxOptions(%q) failed: %v", list[0].Protocol, err)
+		}
+		raw, err := sjson.MarshalContext(ctx, opts)
+		if err != nil {
+			t.Fatalf("sjson.MarshalContext(%q) failed: %v", list[0].Protocol, err)
+		}
+		s := string(raw)
+		if !strings.Contains(s, `"type":"egress"`) || !strings.Contains(s, `"tag":"egress-direct"`) {
+			t.Fatalf("expected egress-direct outbound in %s: %s", list[0].Protocol, s)
+		}
+		if !strings.Contains(s, `"detour":"egress-direct"`) {
+			t.Fatalf("expected upstream detour=egress-direct in %s: %s", list[0].Protocol, s)
+		}
+		if !strings.Contains(s, `"tunnel-dns"`) {
+			t.Fatalf("expected tunnel-dns in %s: %s", list[0].Protocol, s)
+		}
 	}
 }

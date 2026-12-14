@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 )
 
 type dohEndpoint struct {
@@ -26,7 +28,7 @@ var defaultDOHEndpoints = []dohEndpoint{
 
 // LookupA resolves IPv4 A records for host via encrypted DNS-over-HTTPS
 // bootstrap resolvers so blocked domains still resolve when ISP DNS fails or
-// poisons answers.
+// poisons answers. Uses egress.ClientDialer to stay outside active TUN adapters.
 func LookupA(ctx context.Context, host string) ([]string, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -46,7 +48,7 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 			Timeout: 4 * time.Second,
 			Transport: &http.Transport{
 				DialTLSContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-					raw, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(dctx, "tcp", net.JoinHostPort(ep.ip, "443"))
+					raw, err := egress.ClientDialer(3*time.Second).DialContext(dctx, "tcp", net.JoinHostPort(ep.ip, "443"))
 					if err != nil {
 						return nil, err
 					}
@@ -102,10 +104,10 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 	return nil, lastErr
 }
 
-// DialTLSWithSplit connects to connectAddr (or host:443), wraps with ClientHello
-// SNI splitting, and completes a verified TLS handshake for serverName.
+// DialTLSWithSplit connects to connectAddr, wraps with ClientHello SNI
+// splitting, and completes a verified TLS handshake for serverName outside TUN.
 func DialTLSWithSplit(ctx context.Context, connectAddr, serverName string) (net.Conn, error) {
-	raw, err := (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}).DialContext(ctx, "tcp", connectAddr)
+	raw, err := egress.ClientDialer(5*time.Second).DialContext(ctx, "tcp", connectAddr)
 	if err != nil {
 		return nil, err
 	}

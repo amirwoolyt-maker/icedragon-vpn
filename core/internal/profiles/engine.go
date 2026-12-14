@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -119,6 +120,7 @@ func newBoxContext(base context.Context) context.Context {
 	hysteria2.RegisterOutbound(outReg)
 	tuic.RegisterOutbound(outReg)
 	registerAWGOutbound(outReg)
+	registerEgressOutbound(outReg)
 
 	epReg := endpoint.NewRegistry()
 	wireguard.RegisterEndpoint(epReg)
@@ -287,6 +289,11 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 		},
 		Outbounds: []option.Outbound{
 			{
+				Type:    typeEgressOutbound,
+				Tag:     tagEgressDirect,
+				Options: &egressOutboundOptions{},
+			},
+			{
 				Type:    "direct",
 				Tag:     "direct",
 				Options: &option.DirectOutboundOptions{},
@@ -302,8 +309,18 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 
 	// Raw sing-box outbound JSON imported directly
 	if p.Protocol == ProtoSingBoxJSON && len(p.RawOutbound) > 0 {
+		rawJSON := p.RawOutbound
+		var rawMap map[string]any
+		if json.Unmarshal(rawJSON, &rawMap) == nil {
+			if _, hasDetour := rawMap["detour"]; !hasDetour {
+				rawMap["detour"] = tagEgressDirect
+				if patched, merr := json.Marshal(rawMap); merr == nil {
+					rawJSON = patched
+				}
+			}
+		}
 		var ob option.Outbound
-		if err := ob.UnmarshalJSONContext(ctx, p.RawOutbound); err != nil {
+		if err := ob.UnmarshalJSONContext(ctx, rawJSON); err != nil {
 			return option.Options{}, fmt.Errorf("profiles: decode sing-box outbound: %w", err)
 		}
 		ob.Tag = "proxy"
@@ -322,10 +339,15 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 				wgOpts.DialerOptions.Detour = "awg-obfs"
 			}
 			opts.Outbounds = append([]option.Outbound{{
-				Type:    typeAmneziaOutbound,
-				Tag:     "awg-obfs",
-				Options: &awgOutboundOptions{AmneziaWGParams: *p.WireGuard.AWG},
+				Type: typeAmneziaOutbound,
+				Tag:  "awg-obfs",
+				Options: &awgOutboundOptions{
+					DialerOptions:   option.DialerOptions{Detour: tagEgressDirect},
+					AmneziaWGParams: *p.WireGuard.AWG,
+				},
 			}}, opts.Outbounds...)
+		} else if wgOpts, ok := ep.Options.(*option.WireGuardEndpointOptions); ok {
+			wgOpts.DialerOptions.Detour = tagEgressDirect
 		}
 		opts.Endpoints = []option.Endpoint{ep}
 		return opts, nil
@@ -334,6 +356,9 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 		ep, err := buildOpenVPNEndpoint(p)
 		if err != nil {
 			return option.Options{}, err
+		}
+		if ovOpts, ok := ep.Options.(*option.OpenVPNClientEndpointOptions); ok {
+			ovOpts.DialerOptions.Detour = tagEgressDirect
 		}
 		opts.Endpoints = []option.Endpoint{ep}
 		return opts, nil
@@ -428,6 +453,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 	srv := option.ServerOptions{Server: p.Server, ServerPort: uint16(p.Port)}
 	tlsCfg := buildTLSOptions(p, engineOpts)
 	tr := buildV2RayTransport(p)
+	egressDialer := option.DialerOptions{Detour: tagEgressDirect}
 
 	switch p.Protocol {
 	case ProtoVLESS:
@@ -435,6 +461,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "vless",
 			Tag:  "proxy",
 			Options: &option.VLESSOutboundOptions{
+				DialerOptions:               egressDialer,
 				ServerOptions:               srv,
 				UUID:                        p.UUID,
 				Flow:                        p.Flow,
@@ -452,6 +479,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "vmess",
 			Tag:  "proxy",
 			Options: &option.VMessOutboundOptions{
+				DialerOptions:               egressDialer,
 				ServerOptions:               srv,
 				UUID:                        p.UUID,
 				Security:                    sec,
@@ -466,6 +494,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "trojan",
 			Tag:  "proxy",
 			Options: &option.TrojanOutboundOptions{
+				DialerOptions:               egressDialer,
 				ServerOptions:               srv,
 				Password:                    p.Password,
 				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{TLS: tlsCfg},
@@ -478,6 +507,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "shadowsocks",
 			Tag:  "proxy",
 			Options: &option.ShadowsocksOutboundOptions{
+				DialerOptions: egressDialer,
 				ServerOptions: srv,
 				Method:        p.Method,
 				Password:      p.Password,
@@ -493,6 +523,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "hysteria2",
 			Tag:  "proxy",
 			Options: &option.Hysteria2OutboundOptions{
+				DialerOptions:               egressDialer,
 				ServerOptions:               srv,
 				UpMbps:                      p.UpMbps,
 				DownMbps:                    p.DownMbps,
@@ -507,6 +538,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 			Type: "tuic",
 			Tag:  "proxy",
 			Options: &option.TUICOutboundOptions{
+				DialerOptions:               egressDialer,
 				ServerOptions:               srv,
 				UUID:                        p.UUID,
 				Password:                    p.Password,
@@ -519,6 +551,7 @@ func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error)
 
 	case ProtoSSH:
 		sshOpts := &option.SSHOutboundOptions{
+			DialerOptions:        egressDialer,
 			ServerOptions:        srv,
 			User:                 p.Username,
 			Password:             p.Password,

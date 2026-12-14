@@ -287,9 +287,9 @@ class _ExitMismatchNote extends StatelessWidget {
 const _problemBoxWidth = 460.0;
 
 /// A home-page problem in a tinted box, so it stands out from the ordinary
-/// hints: red for an error, amber for a warning. The text is darkened (or,
-/// at night, lightened) toward the page's text for contrast on the tint.
-class _ProblemBox extends StatelessWidget {
+/// A clear expandable banner for connection failures and diagnostic notes.
+/// Tapping reveals technical error details inline without overlapping nearby buttons.
+class _ProblemBox extends StatefulWidget {
   const _ProblemBox({
     required this.text,
     required this.color,
@@ -301,38 +301,83 @@ class _ProblemBox extends StatelessWidget {
   final Color color;
   final IconData icon;
 
-  /// The core's own words, on hover or a long press.
+  /// Technical reason shown cleanly inline when expanded or tapped.
   final String tooltip;
+
+  @override
+  State<_ProblemBox> createState() => _ProblemBoxState();
+}
+
+class _ProblemBoxState extends State<_ProblemBox> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final ink = Color.lerp(color, dark ? Colors.white : Colors.black, 0.25)!;
+    final ink = Color.lerp(widget.color, dark ? Colors.white : Colors.black, 0.25)!;
+    final hasDetail = widget.tooltip.trim().isNotEmpty;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _problemBoxWidth),
-        child: Tooltip(
-          message: tooltip,
-          child: Container(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 9, 14, 9),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: dark ? 0.18 : 0.11),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: color.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 18, color: color),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    text,
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: ink, fontWeight: FontWeight.w600),
+        child: Material(
+          color: widget.color.withValues(alpha: dark ? 0.16 : 0.10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: widget.color.withValues(alpha: 0.42)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: hasDetail ? () => setState(() => _expanded = !_expanded) : null,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 9, 12, 9),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(widget.icon, size: 18, color: widget.color),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.text,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: ink, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (hasDetail)
+                        Icon(
+                          _expanded
+                              ? Icons.expand_less_rounded
+                              : Icons.info_outline_rounded,
+                          size: 16,
+                          color: widget.color,
+                        ),
+                    ],
                   ),
-                ),
-              ],
+                  if (hasDetail && _expanded) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: (dark ? Colors.black : Colors.white)
+                            .withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        widget.tooltip,
+                        textDirection: TextDirection.ltr,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: ink.withValues(alpha: 0.9),
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
@@ -479,12 +524,16 @@ class _DesktopHome extends StatelessWidget {
             ),
           ),
           Positioned.fill(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
-                  child: _content(context, p),
+            child: LayoutBuilder(
+              builder: (context, viewport) => SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: viewport.maxWidth >= 820 ? 980 : 620,
+                    ),
+                    child: _content(context, p, wide: viewport.maxWidth >= 740),
+                  ),
                 ),
               ),
             ),
@@ -512,7 +561,7 @@ class _DesktopHome extends StatelessWidget {
     _ => p.idle,
   };
 
-  Widget _content(BuildContext context, _HomePalette p) {
+  Widget _content(BuildContext context, _HomePalette p, {bool wide = false}) {
     final l = AppLocalizations.of(context);
     final ms = MobileStrings.of(context);
     final theme = Theme.of(context);
@@ -526,9 +575,19 @@ class _DesktopHome extends StatelessWidget {
         !status.connectPending &&
         confirming &&
         ((proxy?.wakeError.isNotEmpty ?? false) || test?.ok == false);
-    // The real reason; a long press or hover shows the core's own text.
-    final failure = failing ? failureText(l, proxy, test) : null;
-    // The last connect was given up: why, until the next one.
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final isProfileEngine = status.engineMode == 'profiles';
+    final profName = status.activeProfile?.name;
+    final failure = failing
+        ? failureText(
+            l,
+            proxy,
+            test,
+            isProfileEngine: isProfileEngine,
+            profileName: profName,
+            isFa: isFa,
+          )
+        : null;
     final gaveUp = !on && status.connectFailure.isNotEmpty;
     final dnsMode = settings.homeConnectionMode == 'dns';
     final dnsOn = dnsMode && settings.homeDnsEnabled;
@@ -556,438 +615,424 @@ class _DesktopHome extends StatelessWidget {
         compact: true,
       ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+
+    final engineBadgeText = dnsMode
+        ? 'DNS'
+        : status.engineMode == 'tg_proxy'
+        ? 'TG PROXY'
+        : isProfileEngine && status.activeProfile != null
+        ? status.activeProfile!.protocol.toUpperCase()
+        : 'MOZILLA';
+
+    final timerActive =
+        settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch;
+
+    final topBar = Row(
       children: [
-        if ((connected && proxy != null && proxy.transport.isNotEmpty) ||
-            status.totalAccounts > 0 ||
-            onOpenPro != null) ...[
-          Row(
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: p.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: accent.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (connected && proxy != null && proxy.transport.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: ShapeDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    shape: StadiumBorder(
-                      side: BorderSide(color: accent.withValues(alpha: 0.4)),
-                    ),
-                  ),
-                  child: Text(
-                    ltr(proxy.transport.toUpperCase()),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: accent,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              const Spacer(),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (onOpenExtension != null) ...[
-                        _ExtensionPill(
-                          palette: p,
-                          onTap: onOpenExtension!,
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      if (status.totalAccounts > 0) ...[
-                        _HomePill(
-                          palette: p,
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () => showConnectionDoctorSheet(context, core),
-                              child: Tooltip(
-                                message: ms.smartDoctor,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.auto_fix_high_rounded,
-                                      size: 16,
-                                      color: p.second,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      ms.smartDoctorShort,
-                                      style: theme.textTheme.labelMedium?.copyWith(
-                                        color: p.text,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        _HomePill(
-                          palette: p,
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () {
-                                if (!settings.proActive) {
-                                  onOpenPro?.call();
-                                  return;
-                                }
-                                showConnectionTimerSheet(
-                                  context: context,
-                                  settings: settings,
-                                  core: core,
-                                );
-                              },
-                              child: Tooltip(
-                                message: ms.connectionTimerTitle,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.timer_outlined,
-                                      size: 16,
-                                      color: settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch
-                                          ? const Color(0xFFFFB547)
-                                          : p.second,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch
-                                          ? ConnectionTimerManager.remainingFormatted(settings.connectionTimerEndMillis)
-                                          : (settings.language == 'fa' ? 'تایمر' : 'Timer'),
-                                      style: theme.textTheme.labelMedium?.copyWith(
-                                        color: settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch
-                                            ? const Color(0xFFFFB547)
-                                            : p.text,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (onOpenPro != null) ...[
-                        if (status.totalAccounts > 0 || onOpenExtension != null)
-                          const SizedBox(width: 8),
-                        _ProPill(palette: p, onTap: onOpenPro!),
-                      ],
-                    ],
-                  ),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                engineBadgeText,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: p.text,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
+              if (connected && proxy != null && proxy.transport.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  '· ${ltr(proxy.transport.toUpperCase())}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 6),
-        ],
-        Center(
-          child: _PowerOrb(
-            palette: p,
-            on: dnsMode ? dnsOn : on,
-            confirming: !dnsMode && confirming,
-            accent: accent,
-            busy: core.switchingProxy,
-            tooltip: dnsMode ? ms.modeDnsHint : on ? l.tapToDisconnect : l.tapToConnect,
-            // No account yet: the accounts page, which explains them.
-            onPressed: () {
-              if (dnsMode) {
-                runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
-              } else if (status.engineMode == 'mozilla' &&
-                  status.totalAccounts == 0 &&
-                  status.activeProfile == null) {
-                _openAccounts(context, core, settings, onOpenAccounts);
-              } else {
-                runShowingErrors(context, () => _power(!on));
-              }
-            },
-          ),
         ),
-        const SizedBox(height: 10),
-        Text(
-          dnsMode
-              ? dnsOn ? ms.dnsModeEnabled : ms.dnsModeDisabled
-              : confirming
-              ? l.stateConnecting
-              : connected
-              ? l.stateConnected
-              : look.label,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w800,
-            color: (dnsMode ? dnsOn : on) ? accent : p.text,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (connected)
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _HomeDelay(core: core, palette: p),
-              if (proxy?.startedAt != null)
-                _HomePill(
-                  palette: p,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.timer_outlined,
-                        size: 15,
-                        color: p.muted,
-                      ),
-                      const SizedBox(width: 5),
-                      SessionDurationText(
-                        startedAt: proxy!.startedAt,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: p.text,
-                          fontWeight: FontWeight.w700,
+        const Spacer(),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerEnd,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onOpenExtension != null) ...[
+                  _ExtensionPill(palette: p, onTap: onOpenExtension!),
+                  const SizedBox(width: 8),
+                ],
+                if (status.totalAccounts > 0 || isProfileEngine) ...[
+                  _HomePill(
+                    palette: p,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => showConnectionDoctorSheet(context, core),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.auto_fix_high_rounded, size: 16, color: p.second),
+                            const SizedBox(width: 6),
+                            Text(
+                              ms.smartDoctorShort,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: p.text,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              if (ip.isNotEmpty)
-                _HomePill(
-                  palette: p,
-                  child: Text(
-                    '${l.publicIp} ${ltr(ip)}',
-                    style: theme.textTheme.labelLarge?.copyWith(color: p.muted),
+                  const SizedBox(width: 8),
+                  _HomePill(
+                    palette: p,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          if (!settings.proActive) {
+                            onOpenPro?.call();
+                            return;
+                          }
+                          showConnectionTimerSheet(
+                            context: context,
+                            settings: settings,
+                            core: core,
+                          );
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.timer_outlined,
+                              size: 16,
+                              color: timerActive ? p.busy : p.second,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              timerActive
+                                  ? ConnectionTimerManager.remainingFormatted(
+                                      settings.connectionTimerEndMillis,
+                                    )
+                                  : (isFa ? 'تایمر' : 'Timer'),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: timerActive ? p.busy : p.text,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              if (status.upstreamProxy.isNotEmpty)
-                _UpstreamProxyPill(
-                  address: status.upstreamProxy,
-                  palette: p,
-                  onPressed: onOpenUpstreamProxy,
-                ),
-            ],
-          )
-        else if (!dnsMode && (failing || noNetwork || gaveUp)) ...[
-          // Not connecting stands out from the ordinary hints.
-          _ProblemBox(
-            text: noNetwork
-                ? l.noNetwork
-                : failure != null
-                ? failure.text
-                : failureCodeText(l, status.connectFailure),
-            color: p.error,
-            icon: Icons.error_outline_rounded,
-            tooltip: noNetwork ? '' : failure?.detail ?? '',
-          ),
-          if (!noNetwork && status.totalAccounts > 0) ...[
-            const SizedBox(height: 10),
-            Center(
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: DarkGlassPalette.purple.withValues(
-                    alpha: 0.24,
-                  ),
-                  foregroundColor: p.dark ? Colors.white : p.idle,
-                ),
-                onPressed: () =>
-                    showConnectionDoctorSheet(context, core, autoStart: true),
-                icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                label: Text(ms.autoFixAndConnect),
-              ),
+                ],
+                if (onOpenPro != null) ...[
+                  const SizedBox(width: 8),
+                  _ProPill(palette: p, onTap: onOpenPro!),
+                ],
+              ],
             ),
-          ],
-        ] else if (!dnsMode)
-          // A start failure's hint is general; the core's reason is on
-          // hover or a long press.
-          Tooltip(
-            message: !status.connectPending && status.state.phase == Phase.error
-                ? status.state.message
-                : '',
-            child: Text(
+          ),
+        ),
+      ],
+    );
+
+    final heroDeck = Container(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: (dnsMode ? dnsOn : on)
+              ? accent.withValues(alpha: 0.45)
+              : p.cardBorder,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (p.dark ? Colors.black : const Color(0xFF1E293B))
+                .withValues(alpha: p.dark ? 0.35 : 0.06),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: _PowerOrb(
+              palette: p,
+              on: dnsMode ? dnsOn : on,
+              confirming: !dnsMode && confirming,
+              accent: accent,
+              busy: core.switchingProxy,
+              scale: wide ? 0.94 : 1.0,
+              tooltip: dnsMode ? ms.modeDnsHint : on ? l.tapToDisconnect : l.tapToConnect,
+              onPressed: () {
+                if (dnsMode) {
+                  runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
+                } else if (status.engineMode == 'mozilla' &&
+                    status.totalAccounts == 0 &&
+                    status.activeProfile == null) {
+                  _openAccounts(context, core, settings, onOpenAccounts);
+                } else {
+                  runShowingErrors(context, () => _power(!on));
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            dnsMode
+                ? dnsOn ? ms.dnsModeEnabled : ms.dnsModeDisabled
+                : confirming
+                ? l.stateConnecting
+                : connected
+                ? l.stateConnected
+                : look.label,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: (dnsMode ? dnsOn : on) ? accent : p.text,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (connected)
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _HomeDelay(core: core, palette: p),
+                if (proxy?.startedAt != null)
+                  _HomePill(
+                    palette: p,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.timer_outlined, size: 15, color: p.muted),
+                        const SizedBox(width: 5),
+                        SessionDurationText(
+                          startedAt: proxy!.startedAt,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: p.text,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (ip.isNotEmpty)
+                  _HomePill(
+                    palette: p,
+                    child: Text(
+                      '${l.publicIp} ${ltr(ip)}',
+                      style: theme.textTheme.labelLarge?.copyWith(color: p.muted),
+                    ),
+                  ),
+                if (status.upstreamProxy.isNotEmpty)
+                  _UpstreamProxyPill(
+                    address: status.upstreamProxy,
+                    palette: p,
+                    onPressed: onOpenUpstreamProxy,
+                  ),
+              ],
+            )
+          else if (!dnsMode && (failing || noNetwork || gaveUp)) ...[
+            _ProblemBox(
+              text: noNetwork
+                  ? l.noNetwork
+                  : failure != null
+                  ? failure.text
+                  : failureCodeText(
+                      l,
+                      status.connectFailure,
+                      isProfileEngine: isProfileEngine,
+                      profileName: profName,
+                      isFa: isFa,
+                    ),
+              color: p.error,
+              icon: Icons.error_outline_rounded,
+              tooltip: noNetwork ? '' : failure?.detail ?? '',
+            ),
+            if (!noNetwork && (status.totalAccounts > 0 || isProfileEngine)) ...[
+              const SizedBox(height: 10),
+              Center(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent.withValues(alpha: 0.18),
+                    foregroundColor: p.dark ? Colors.white : p.idle,
+                  ),
+                  onPressed: () =>
+                      showConnectionDoctorSheet(context, core, autoStart: true),
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                  label: Text(ms.autoFixAndConnect),
+                ),
+              ),
+            ],
+          ] else if (!dnsMode)
+            Text(
               !on ? l.tapToConnect : look.hint,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: p.muted),
             ),
-          ),
-        if (!dnsMode && failure?.code == Failure.unreachable && onOpenConnection != null)
-          _ConnectionSettingsButton(onPressed: onOpenConnection!),
-        if (!dnsMode && failure?.code == Failure.upstreamProxy &&
-            onOpenUpstreamProxy != null)
-          _ConnectionSettingsButton(
-            onPressed: onOpenUpstreamProxy!,
-            label: AppLocalizations.of(context).upstreamProxy,
-          ),
-        if (!dnsMode && !connected &&
-            status.upstreamProxy.isNotEmpty &&
-            failure?.code != Failure.upstreamProxy)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Center(
-              child: _UpstreamProxyPill(
-                address: status.upstreamProxy,
-                palette: p,
-                onPressed: onOpenUpstreamProxy,
+          if (!dnsMode && !isProfileEngine && failure?.code == Failure.unreachable && onOpenConnection != null)
+            _ConnectionSettingsButton(onPressed: onOpenConnection!),
+          if (!dnsMode && failure?.code == Failure.upstreamProxy && onOpenUpstreamProxy != null)
+            _ConnectionSettingsButton(
+              onPressed: onOpenUpstreamProxy!,
+              label: AppLocalizations.of(context).upstreamProxy,
+            ),
+          if (!dnsMode &&
+              !connected &&
+              status.upstreamProxy.isNotEmpty &&
+              failure?.code != Failure.upstreamProxy)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Center(
+                child: _UpstreamProxyPill(
+                  address: status.upstreamProxy,
+                  palette: p,
+                  onPressed: onOpenUpstreamProxy,
+                ),
               ),
             ),
-          ),
-        if (!dnsMode &&
-            (isLocationRefused(failure?.code ?? '') ||
-                (gaveUp && isLocationRefused(status.connectFailure))))
-          _RecommendedLocationButton(core: core),
-        if (connected && mismatch != null) _ExitMismatchNote(text: mismatch),
-                  if (!dnsMode && status.systemProxySet && status.systemProxyTakenBy != null)
-          _SystemProxyTakenNote(core: core, by: status.systemProxyTakenBy!),
-        if (!dnsMode && status.state.proxyPortBlocked) ...[
-          const SizedBox(height: 12),
-          Center(
-            child: FilledButton.tonalIcon(
-              onPressed: () async {
-                final port = await showPortDialog(
-                  context,
-                  taken: status.state.address,
-                );
-                if (port != null && context.mounted) {
-                  await runShowingErrors(
-                    context,
-                    () => core.setProxyPort(port),
-                  );
-                }
-              },
-              icon: const Icon(Icons.settings_ethernet_rounded),
-              label: Text(l.changePort),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Center(
-          child: _MainModeSwitch(
-            palette: p,
-            accent: accent,
-            core: core,
-            status: status,
-            settings: settings,
-            dnsMode: dnsMode,
-            onChooseDns: () => _setDnsMode(context, true),
-          ),
-        ),
-        // Desktop transport choice under unified VPN mode:
-        if (!dnsMode &&
-            status.engineMode != 'tg_proxy' &&
-            (status.systemProxySupported || status.tunSupported)) ...[
-          const SizedBox(height: 10),
-          Center(
-            child: _ModeSwitch(
-              palette: p,
-              accent: accent,
-              selected: _mode,
-              onSelected: core.switchingProxy || core.installingTun
-                  ? null
-                  : (mode) => chooseConnectionMode(context, core, mode),
-              modes: [
-                (
-                  value: 'clear',
-                  icon: Icons.settings_ethernet_rounded,
-                  label: l.modeProxy,
-                  tooltip: _running && proxy != null
-                      ? '${l.proxyServiceActive} · ${proxy.listen}'
-                      : '',
-                ),
-                if (status.systemProxySupported)
-                  (
-                    value: 'set',
-                    icon: Icons.computer_rounded,
-                    label: l.systemProxy,
-                    tooltip: '',
-                  ),
-                if (status.tunSupported)
-                  (
-                    value: 'tun',
-                    icon: Icons.vpn_lock_rounded,
-                    label: l.modeTun,
-                    tooltip: '',
-                  ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        Text(
-          // Windows names itself; Linux and macOS say "the system".
-          dnsMode
-              ? ms.modeDnsHint
-              : status.engineMode == 'tg_proxy'
-              ? ms.sectionTelegramProxy
-              : connectionModeHint(
-                  l,
-                  status,
-                  installing: core.installingTun,
-                  windows: defaultTargetPlatform == TargetPlatform.windows,
-                ),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
-        ),
-        TunNote(
-          core: core,
-          box: (text, tooltip) => _ProblemBox(
-            text: text,
-            color: StatusColors.busy,
-            icon: Icons.warning_amber_rounded,
-            tooltip: tooltip,
-          ),
-        ),
-        if (!dnsMode && _running && proxy != null && sharedWithLan(proxy.listen)) ...[
-          const SizedBox(height: 10),
-          Center(child: _LanChip(port: portOf(proxy.listen) ?? 10810)),
-        ],
-        const SizedBox(height: 20),
-        if (!dnsMode && on && status.traffic != null && settings.showSpeedChart) ...[
-          LiveSpeedCard(
-            traffic: status.traffic!,
-            samples: SpeedHistory.samples,
-            startedAt: proxy?.startedAt,
-            dark: p.dark,
-            textColor: p.text,
-            mutedColor: p.muted,
-          ),
-          if (settings.speedLimitEnabled && settings.speedLimitKbps > 0) ...[
-            const SizedBox(height: 8),
+          if (!dnsMode &&
+              (isLocationRefused(failure?.code ?? '') ||
+                  (gaveUp && isLocationRefused(status.connectFailure))))
+            _RecommendedLocationButton(core: core),
+          if (connected && mismatch != null) _ExitMismatchNote(text: mismatch),
+          if (!dnsMode && status.systemProxySet && status.systemProxyTakenBy != null)
+            _SystemProxyTakenNote(core: core, by: status.systemProxyTakenBy!),
+          if (!dnsMode && status.state.proxyPortBlocked) ...[
+            const SizedBox(height: 12),
             Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: const Color(0x1F00E5FF),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0x4700E5FF)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.speed_rounded, size: 14, color: Color(0xFF00E5FF)),
-                    const SizedBox(width: 6),
-                    Text(
-                      'سقف سرعت فعال: ${settings.speedLimitKbps >= 1024 ? "${(settings.speedLimitKbps / 1024).toStringAsFixed(settings.speedLimitKbps % 1024 == 0 ? 0 : 1)} MB/s" : "${settings.speedLimitKbps} KB/s"}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF00E5FF),
-                      ),
-                    ),
-                  ],
-                ),
+              child: FilledButton.tonalIcon(
+                onPressed: () async {
+                  final port = await showPortDialog(
+                    context,
+                    taken: status.state.address,
+                  );
+                  if (port != null && context.mounted) {
+                    await runShowingErrors(
+                      context,
+                      () => core.setProxyPort(port),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.settings_ethernet_rounded),
+                label: Text(l.changePort),
               ),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          Divider(height: 1, color: p.cardBorder),
+          const SizedBox(height: 14),
+          Center(
+            child: _MainModeSwitch(
+              palette: p,
+              accent: accent,
+              core: core,
+              status: status,
+              settings: settings,
+              dnsMode: dnsMode,
+              onChooseDns: () => _setDnsMode(context, true),
+            ),
+          ),
+          if (!dnsMode &&
+              status.engineMode != 'tg_proxy' &&
+              (status.systemProxySupported || status.tunSupported)) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: _ModeSwitch(
+                palette: p,
+                accent: accent,
+                selected: _mode,
+                onSelected: core.switchingProxy || core.installingTun
+                    ? null
+                    : (mode) => chooseConnectionMode(context, core, mode),
+                modes: [
+                  (
+                    value: 'clear',
+                    icon: Icons.settings_ethernet_rounded,
+                    label: l.modeProxy,
+                    tooltip: _running && proxy != null
+                        ? '${l.proxyServiceActive} · ${proxy.listen}'
+                        : '',
+                  ),
+                  if (status.systemProxySupported)
+                    (
+                      value: 'set',
+                      icon: Icons.computer_rounded,
+                      label: l.systemProxy,
+                      tooltip: '',
+                    ),
+                  if (status.tunSupported)
+                    (
+                      value: 'tun',
+                      icon: Icons.vpn_lock_rounded,
+                      label: l.modeTun,
+                      tooltip: '',
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            dnsMode
+                ? ms.modeDnsHint
+                : status.engineMode == 'tg_proxy'
+                ? ms.sectionTelegramProxy
+                : connectionModeHint(
+                    l,
+                    status,
+                    installing: core.installingTun,
+                    windows: defaultTargetPlatform == TargetPlatform.windows,
+                  ),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+          ),
+          TunNote(
+            core: core,
+            box: (text, tooltip) => _ProblemBox(
+              text: text,
+              color: StatusColors.busy,
+              icon: Icons.warning_amber_rounded,
+              tooltip: tooltip,
+            ),
+          ),
+          if (!dnsMode && _running && proxy != null && sharedWithLan(proxy.listen)) ...[
+            const SizedBox(height: 10),
+            Center(child: _LanChip(port: portOf(proxy.listen) ?? 10810)),
+          ],
         ],
+      ),
+    );
+
+    final sideDeck = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         _UpdateNotice(core: core, settings: settings, palette: p),
         if (!dnsMode) _UdpNotice(status: status, settings: settings, palette: p),
         _Notices(notices: homeNotices(status.notices)),
@@ -998,7 +1043,6 @@ class _DesktopHome extends StatelessWidget {
           connected: connected,
           palette: p,
         ),
-        const SizedBox(height: 12),
         if (dnsMode) ...[
           _HomeDnsCard(
             palette: p,
@@ -1008,7 +1052,6 @@ class _DesktopHome extends StatelessWidget {
             active: dnsOn,
             showStatus: dnsOn,
           ),
-          const SizedBox(height: 10),
         ] else if (status.engineMode == 'tg_proxy') ...[
           _TgProxyHomeCard(palette: p, accent: accent, core: core, status: status),
         ] else ...[
@@ -1025,6 +1068,67 @@ class _DesktopHome extends StatelessWidget {
             dataCard: cards[1],
             placeCard: cards[0],
           ),
+        ],
+        if (!dnsMode && on && status.traffic != null && settings.showSpeedChart) ...[
+          const SizedBox(height: 12),
+          LiveSpeedCard(
+            traffic: status.traffic!,
+            samples: SpeedHistory.samples,
+            startedAt: proxy?.startedAt,
+            dark: p.dark,
+            textColor: p.text,
+            mutedColor: p.muted,
+          ),
+          if (settings.speedLimitEnabled && settings.speedLimitKbps > 0) ...[
+            const SizedBox(height: 8),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: p.second.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: p.second.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.speed_rounded, size: 14, color: p.second),
+                    const SizedBox(width: 6),
+                    Text(
+                      'سقف سرعت فعال: ${settings.speedLimitKbps >= 1024 ? "${(settings.speedLimitKbps / 1024).toStringAsFixed(settings.speedLimitKbps % 1024 == 0 ? 0 : 1)} MB/s" : "${settings.speedLimitKbps} KB/s"}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: p.second,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        topBar,
+        const SizedBox(height: 14),
+        if (wide)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 5, child: heroDeck),
+              const SizedBox(width: 18),
+              Expanded(flex: 6, child: sideDeck),
+            ],
+          )
+        else ...[
+          heroDeck,
+          const SizedBox(height: 14),
+          sideDeck,
         ],
       ],
     );
@@ -1566,54 +1670,54 @@ class _HomePalette {
     dark: true,
     top: DarkGlassPalette.bgTop,
     bottom: DarkGlassPalette.bgBottom,
-    text: Colors.white,
+    text: DarkGlassPalette.text,
     muted: DarkGlassPalette.muted,
-    card: DarkGlassPalette.glassFill,
-    cardBorder: DarkGlassPalette.glassBorder,
+    card: Color(0xD9101726),
+    cardBorder: DarkGlassPalette.cardBorder,
     idle: DarkGlassPalette.purple,
     connected: DarkGlassPalette.mint,
     busy: DarkGlassPalette.amber,
     error: DarkGlassPalette.coral,
     second: DarkGlassPalette.cyan,
-    third: Color(0xFF8C7AFF),
-    discOff: [Color(0xFF142A48), Color(0xFF0A1426)],
-    discOffEdge: DarkGlassPalette.glassBorderBright,
+    third: Color(0xFF60A5FA),
+    discOff: [Color(0xFF172236), Color(0xFF0E1422)],
+    discOffEdge: Color(0x4D3B82F6),
   );
 
   static const classicDark = _HomePalette(
     dark: true,
     top: ClassicDarkPalette.bgTop,
     bottom: ClassicDarkPalette.bgBottom,
-    text: Color(0xFFF1F5F9),
+    text: Color(0xFFF8FAFC),
     muted: ClassicDarkPalette.muted,
-    card: Color(0xCC161D28),
+    card: Color(0xE011141B),
     cardBorder: ClassicDarkPalette.cardBorder,
     idle: ClassicDarkPalette.primary,
-    connected: Color(0xFF22C58B),
-    busy: Color(0xFFE2A400),
-    error: Color(0xFFE5484D),
+    connected: Color(0xFF22C55E),
+    busy: Color(0xFFF59E0B),
+    error: Color(0xFFF43F5E),
     second: ClassicDarkPalette.secondary,
-    third: Color(0xFF6366F1),
-    discOff: [Color(0xFF202A3A), Color(0xFF141A24)],
-    discOffEdge: Color(0x406B8AFF),
+    third: Color(0xFF94A3B8),
+    discOff: [Color(0xFF1A1F29), Color(0xFF10131A)],
+    discOffEdge: Color(0x4560A5FA),
   );
 
   static const day = _HomePalette(
     dark: false,
-    top: Color(0xFFE8F0FF),
-    bottom: Color(0xFFF6F9FE),
-    text: Color(0xFF131A33),
-    muted: Color(0xFF5A678C),
-    card: Color(0xE8FFFFFF),
-    cardBorder: Color(0x223B4B8B),
-    idle: Color(0xFF4338CA),
+    top: Color(0xFFF4F7FB),
+    bottom: Color(0xFFEDF2F8),
+    text: Color(0xFF0F172A),
+    muted: Color(0xFF64748B),
+    card: Color(0xF5FFFFFF),
+    cardBorder: Color(0xFFE2E8F0),
+    idle: Color(0xFF2563EB),
     connected: Color(0xFF059669),
     busy: Color(0xFFD97706),
-    error: Color(0xFFDC2626),
-    second: Color(0xFF0891B2),
-    third: Color(0xFF7C3AED),
-    discOff: [Colors.white, Color(0xFFEDF2FC)],
-    discOffEdge: Color(0x404338CA),
+    error: Color(0xFFE11D48),
+    second: Color(0xFF0D9488),
+    third: Color(0xFF3B82F6),
+    discOff: [Colors.white, Color(0xFFF1F5F9)],
+    discOffEdge: Color(0x382563EB),
   );
 
   static _HomePalette resolve(Brightness brightness, AppThemeStyle style) {
@@ -1764,8 +1868,20 @@ class _PhoneHome extends StatelessWidget {
         !status.connectPending &&
         confirming &&
         ((proxy?.wakeError.isNotEmpty ?? false) || test?.ok == false);
-    // The real reason; a long press or hover shows the core's own text.
-    final failure = failing ? failureText(l, proxy, test) : null;
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final isProfileEngine = status.engineMode == 'profiles';
+    final profName = status.activeProfile?.name;
+    // The real reason; tapping the problem box reveals technical details inline.
+    final failure = failing
+        ? failureText(
+            l,
+            proxy,
+            test,
+            isProfileEngine: isProfileEngine,
+            profileName: profName,
+            isFa: isFa,
+          )
+        : null;
     // The last connect was given up: why, until the next one.
     final gaveUp = !on && status.connectFailure.isNotEmpty;
     final connected = !dnsMode &&
@@ -1805,32 +1921,40 @@ class _PhoneHome extends StatelessWidget {
     final place = homeLocation(l, status, connected: connected);
     final mismatch = exitMismatchText(l, status);
     final top = MediaQuery.paddingOf(context).top;
+    final activeHero = dnsMode ? dnsOn : on;
+    final engineBadgeText = dnsMode
+        ? 'DNS'
+        : status.engineMode == 'tg_proxy'
+        ? 'TG PROXY'
+        : isProfileEngine && status.activeProfile != null
+        ? status.activeProfile!.protocol.toUpperCase()
+        : 'MOZILLA';
+
     return Stack(
       children: [
-        // Soft lights in the state's color and two others.
         Positioned(
           top: -120,
           left: -100,
-          child: _Glow(color: accent, size: 360, alpha: p.dark ? 0.24 : 0.20),
+          child: _Glow(color: accent, size: 320, alpha: p.dark ? 0.22 : 0.16),
         ),
         Positioned(
           top: 160,
           right: -140,
-          child: _Glow(color: p.second, size: 320, alpha: p.dark ? 0.14 : 0.16),
+          child: _Glow(color: p.second, size: 300, alpha: p.dark ? 0.14 : 0.14),
         ),
         Positioned(
           bottom: -80,
           left: -60,
-          child: _Glow(color: p.third, size: 300, alpha: p.dark ? 0.12 : 0.12),
+          child: _Glow(color: p.third, size: 280, alpha: p.dark ? 0.12 : 0.12),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(side, top + 14, side, 20),
+          padding: EdgeInsets.fromLTRB(side, top + 12, side, 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  const AppLogo(size: 28),
+                  const AppLogo(size: 26),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FittedBox(
@@ -1840,52 +1964,24 @@ class _PhoneHome extends StatelessWidget {
                         l.appTitle,
                         maxLines: 1,
                         style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                           color: p.text,
                         ),
                       ),
                     ),
                   ),
-                  if (connected &&
-                      proxy != null &&
-                      proxy.transport.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: ShapeDecoration(
-                        color: accent.withValues(alpha: 0.16),
-                        shape: StadiumBorder(
-                          side: BorderSide(
-                            color: accent.withValues(alpha: 0.4),
-                          ),
-                        ),
-                      ),
-                      child: Text(
-                        ltr(proxy.transport.toUpperCase()),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: accent,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
                   if (onOpenExtension != null)
                     IconButton(
-                      tooltip: Localizations.localeOf(context).languageCode == 'fa'
-                          ? 'افزونه مرورگر'
-                          : 'Browser Extension',
+                      tooltip: isFa ? 'افزونه مرورگر' : 'Browser Extension',
                       visualDensity: VisualDensity.compact,
                       onPressed: onOpenExtension,
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.extension_rounded,
                         size: 20,
-                        color: Color(0xFF00E5FF),
+                        color: p.second,
                       ),
                     ),
-                  if (status.totalAccounts > 0)
+                  if (status.totalAccounts > 0 || isProfileEngine)
                     IconButton(
                       tooltip: ms.smartDoctor,
                       visualDensity: VisualDensity.compact,
@@ -1911,221 +2007,328 @@ class _PhoneHome extends StatelessWidget {
                     ),
                 ],
               ),
-              const Spacer(),
-              SizedBox(height: short ? 4 : 12),
-              Center(
-                child: _PowerOrb(
-                  palette: p,
-                  scale: short ? 0.68 : 0.94,
-                  // A TV starts on the switch, its ring showing.
-                  autofocus: Platform.isAndroid && AndroidCore.isTv,
-                  on: on,
-                  confirming: !dnsMode && confirming,
-                  accent: accent,
-                  busy: core.switchingProxy,
-                  tooltip: press,
-                  // No account yet: the accounts page, which explains
-                  // them and links to Mozilla's sign-up.
-                  onPressed: () => dnsMode
-                      ? settings.homeDnsServers.isEmpty
-                            ? _chooseDns(context)
-                            : runShowingErrors(context, () => _toggle(on))
-                      : status.engineMode == 'mozilla' &&
-                              status.totalAccounts == 0 &&
-                              status.activeProfile == null
-                          ? _openAccounts(context, core, settings, onOpenAccounts)
-                          : runShowingErrors(context, () => _toggle(on)),
+              SizedBox(height: short ? 8 : 14),
+              // Hero Bento Shield Console Card
+              Container(
+                padding: EdgeInsets.fromLTRB(16, short ? 12 : 16, 16, short ? 12 : 16),
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(
+                    color: activeHero
+                        ? accent.withValues(alpha: 0.45)
+                        : p.cardBorder,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: (p.dark ? Colors.black : const Color(0xFF1E293B))
+                          .withValues(alpha: p.dark ? 0.34 : 0.06),
+                      blurRadius: 24,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
                 ),
-              ),
-              SizedBox(height: short ? 8 : 12),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: (dnsMode ? dnsOn : on) ? accent : p.text,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (connected)
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _HomeDelay(core: core, palette: p),
-                    if (proxy?.startedAt != null)
-                      _HomePill(
-                        palette: p,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.timer_outlined,
-                              size: 15,
-                              color: p.muted,
-                            ),
-                            const SizedBox(width: 5),
-                            SessionDurationText(
-                              startedAt: proxy!.startedAt,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: p.text,
-                                fontWeight: FontWeight.w700,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: accent.withValues(alpha: 0.14),
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: accent.withValues(alpha: 0.38),
                               ),
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  connected &&
+                                          proxy != null &&
+                                          proxy.transport.isNotEmpty
+                                      ? '$engineBadgeText · ${ltr(proxy.transport.toUpperCase())}'
+                                      : engineBadgeText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: p.text,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (connected) _HomeDelay(core: core, palette: p),
+                      ],
+                    ),
+                    SizedBox(height: short ? 4 : 8),
+                    Center(
+                      child: _PowerOrb(
+                        palette: p,
+                        scale: short ? 0.64 : 0.88,
+                        autofocus: Platform.isAndroid && AndroidCore.isTv,
+                        on: dnsMode ? dnsOn : on,
+                        confirming: !dnsMode && confirming,
+                        accent: accent,
+                        busy: core.switchingProxy,
+                        tooltip: press,
+                        onPressed: () => dnsMode
+                            ? settings.homeDnsServers.isEmpty
+                                  ? _chooseDns(context)
+                                  : runShowingErrors(context, () => _toggle(on))
+                            : status.engineMode == 'mozilla' &&
+                                    status.totalAccounts == 0 &&
+                                    status.activeProfile == null
+                                ? _openAccounts(
+                                    context,
+                                    core,
+                                    settings,
+                                    onOpenAccounts,
+                                  )
+                                : runShowingErrors(context, () => _toggle(on)),
+                      ),
+                    ),
+                    SizedBox(height: short ? 4 : 8),
+                    Text(
+                      dnsMode
+                          ? label
+                          : confirming
+                          ? l.stateConnecting
+                          : connected
+                          ? l.stateConnected
+                          : label,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: activeHero ? accent : p.text,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (connected)
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (proxy?.startedAt != null)
+                            _HomePill(
+                              palette: p,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.timer_outlined,
+                                    size: 15,
+                                    color: p.muted,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  SessionDurationText(
+                                    startedAt: proxy!.startedAt,
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      color: p.text,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (ip.isNotEmpty)
+                            _HomePill(
+                              palette: p,
+                              child: Text(
+                                '${l.publicIp} ${ltr(ip)}',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: p.muted,
+                                ),
+                              ),
+                            ),
+                          if (status.upstreamProxy.isNotEmpty)
+                            _UpstreamProxyPill(
+                              address: status.upstreamProxy,
+                              palette: p,
+                              onPressed: onOpenUpstreamProxy,
+                            ),
+                        ],
+                      )
+                    else if (!dnsMode && (failing || noNetwork || gaveUp)) ...[
+                      problem(
+                        _ProblemBox(
+                          text: noNetwork
+                              ? l.noNetwork
+                              : failure != null
+                              ? failure.text
+                              : failureCodeText(
+                                  l,
+                                  status.connectFailure,
+                                  isProfileEngine: isProfileEngine,
+                                  profileName: profName,
+                                  isFa: isFa,
+                                ),
+                          color: p.error,
+                          icon: Icons.error_outline_rounded,
+                          tooltip: noNetwork ? '' : failure?.detail ?? '',
                         ),
                       ),
-                    if (ip.isNotEmpty)
-                      _HomePill(
-                        palette: p,
-                        child: Text(
-                          '${l.publicIp} ${ltr(ip)}',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: p.muted,
+                      if (!short &&
+                          !noNetwork &&
+                          (status.totalAccounts > 0 || isProfileEngine)) ...[
+                        const SizedBox(height: 10),
+                        Center(
+                          child: FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent.withValues(alpha: 0.18),
+                              foregroundColor: p.dark ? Colors.white : p.idle,
+                            ),
+                            onPressed: () => showConnectionDoctorSheet(
+                              context,
+                              core,
+                              autoStart: true,
+                            ),
+                            icon: const Icon(
+                              Icons.auto_fix_high_rounded,
+                              size: 18,
+                            ),
+                            label: Text(ms.autoFixAndConnect),
+                          ),
+                        ),
+                      ],
+                    ] else if (!dnsMode)
+                      Text(
+                        look.hint.isNotEmpty ? look.hint : press,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: p.muted),
+                      ),
+                    if (connected && proxyOnly && proxy != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: _HomePill(
+                            palette: p,
+                            child: Text(
+                              '${l.modeProxyOnly} ${ltr('127.0.0.1:${portOf(proxy.listen) ?? 10810}')}',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: p.muted,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    if (status.upstreamProxy.isNotEmpty)
-                      _UpstreamProxyPill(
-                        address: status.upstreamProxy,
+                    if (!isProfileEngine &&
+                        failure?.code == Failure.unreachable &&
+                        onOpenConnection != null)
+                      _ConnectionSettingsButton(onPressed: onOpenConnection!),
+                    if (failure?.code == Failure.upstreamProxy &&
+                        onOpenUpstreamProxy != null)
+                      _ConnectionSettingsButton(
+                        onPressed: onOpenUpstreamProxy!,
+                        label: AppLocalizations.of(context).upstreamProxy,
+                      ),
+                    if (!connected &&
+                        status.upstreamProxy.isNotEmpty &&
+                        failure?.code != Failure.upstreamProxy)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: _UpstreamProxyPill(
+                            address: status.upstreamProxy,
+                            palette: p,
+                            onPressed: onOpenUpstreamProxy,
+                          ),
+                        ),
+                      ),
+                    if (isLocationRefused(failure?.code ?? '') ||
+                        (gaveUp && isLocationRefused(status.connectFailure)))
+                      _RecommendedLocationButton(core: core),
+                    if (connected && mismatch != null)
+                      problem(_ExitMismatchNote(text: mismatch)),
+                    if (!dnsMode &&
+                        canSwitch &&
+                        status.systemProxySet &&
+                        status.systemProxyTakenBy != null)
+                      problem(
+                        _SystemProxyTakenNote(
+                          core: core,
+                          by: status.systemProxyTakenBy!,
+                        ),
+                      ),
+                    if (status.state.proxyPortBlocked) ...[
+                      const SizedBox(height: 12),
+                      Center(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () async {
+                            final port = await showPortDialog(
+                              context,
+                              taken: status.state.address,
+                            );
+                            if (port != null && context.mounted) {
+                              await runShowingErrors(
+                                context,
+                                () => core.setProxyPort(port),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.settings_ethernet_rounded),
+                          label: Text(l.changePort),
+                        ),
+                      ),
+                    ],
+                    if (running &&
+                        proxy != null &&
+                        !canSwitch &&
+                        sharedWithLan(proxy.listen)) ...[
+                      const SizedBox(height: 10),
+                      Center(
+                        child: _LanChip(port: portOf(proxy.listen) ?? 10810),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Divider(height: 1, color: p.cardBorder),
+                    const SizedBox(height: 12),
+                    Center(
+                      child: _MainModeSwitch(
                         palette: p,
-                        onPressed: onOpenUpstreamProxy,
+                        accent: accent,
+                        core: core,
+                        status: status,
+                        settings: settings,
+                        dnsMode: dnsMode,
+                        onChooseDns: () {
+                          unawaited(HapticFeedback.selectionClick());
+                          settings.update(homeConnectionMode: 'dns');
+                        },
                       ),
+                    ),
                   ],
-                )
-              else if (!dnsMode && (failing || noNetwork || gaveUp)) ...[
-                // Not connecting stands out from the ordinary hints.
-                problem(
-                  _ProblemBox(
-                    text: noNetwork
-                        ? l.noNetwork
-                        : failure != null
-                        ? failure.text
-                        : failureCodeText(l, status.connectFailure),
-                    color: p.error,
-                    icon: Icons.error_outline_rounded,
-                    tooltip: noNetwork ? '' : failure?.detail ?? '',
-                  ),
                 ),
-                if (!short && !noNetwork && status.totalAccounts > 0) ...[
-                  const SizedBox(height: 10),
-                  Center(
-                    child: FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: DarkGlassPalette.purple.withValues(
-                          alpha: 0.24,
-                        ),
-                        foregroundColor: p.dark ? Colors.white : p.idle,
-                      ),
-                      onPressed: () => showConnectionDoctorSheet(
-                        context,
-                        core,
-                        autoStart: true,
-                      ),
-                      icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                      label: Text(ms.autoFixAndConnect),
-                    ),
-                  ),
-                ],
-              ] else if (!dnsMode)
-                // A start failure's hint is general; the core's reason is
-                // on a long press.
-                Tooltip(
-                  message:
-                      !status.connectPending &&
-                          status.state.phase == Phase.error
-                      ? status.state.message
-                      : '',
-                  child: Text(
-                    look.hint.isNotEmpty ? look.hint : press,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: p.muted),
-                  ),
-                ),
-              // Where to find the proxy, on a line of its own under the delay.
-              if (connected && proxyOnly && proxy != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Center(
-                    child: _HomePill(
-                      palette: p,
-                      child: Text(
-                        '${l.modeProxyOnly} ${ltr('127.0.0.1:${portOf(proxy.listen) ?? 10810}')}',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: p.muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (failure?.code == Failure.unreachable &&
-                  onOpenConnection != null)
-                _ConnectionSettingsButton(onPressed: onOpenConnection!),
-              if (failure?.code == Failure.upstreamProxy &&
-                  onOpenUpstreamProxy != null)
-                _ConnectionSettingsButton(
-                  onPressed: onOpenUpstreamProxy!,
-                  label: AppLocalizations.of(context).upstreamProxy,
-                ),
-              if (!connected &&
-                  status.upstreamProxy.isNotEmpty &&
-                  failure?.code != Failure.upstreamProxy)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Center(
-                    child: _UpstreamProxyPill(
-                      address: status.upstreamProxy,
-                      palette: p,
-                      onPressed: onOpenUpstreamProxy,
-                    ),
-                  ),
-                ),
-              if (isLocationRefused(failure?.code ?? '') ||
-                  (gaveUp && isLocationRefused(status.connectFailure)))
-                _RecommendedLocationButton(core: core),
-              if (connected && mismatch != null)
-                problem(_ExitMismatchNote(text: mismatch)),
-              if (!dnsMode && canSwitch &&
-                  status.systemProxySet &&
-                  status.systemProxyTakenBy != null)
-                problem(
-                  _SystemProxyTakenNote(
-                    core: core,
-                    by: status.systemProxyTakenBy!,
-                  ),
-                ),
-              if (status.state.proxyPortBlocked) ...[
-                const SizedBox(height: 12),
-                Center(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () async {
-                      final port = await showPortDialog(
-                        context,
-                        taken: status.state.address,
-                      );
-                      if (port != null && context.mounted) {
-                        await runShowingErrors(
-                          context,
-                          () => core.setProxyPort(port),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.settings_ethernet_rounded),
-                    label: Text(l.changePort),
-                  ),
-                ),
-              ],
-              if (running &&
-                  proxy != null &&
-                  !canSwitch &&
-                  sharedWithLan(proxy.listen)) ...[
-                const SizedBox(height: 10),
-                Center(child: _LanChip(port: portOf(proxy.listen) ?? 10810)),
-              ],
-              const Spacer(),
-              SizedBox(height: short ? 8 : 14),
-              if (!dnsMode && on && status.traffic != null && settings.showSpeedChart && !short) ...[
+              ),
+              SizedBox(height: short ? 8 : 12),
+              if (!dnsMode &&
+                  on &&
+                  status.traffic != null &&
+                  settings.showSpeedChart &&
+                  !short) ...[
                 LiveSpeedCard(
                   traffic: status.traffic!,
                   samples: SpeedHistory.samples,
@@ -2134,27 +2337,37 @@ class _PhoneHome extends StatelessWidget {
                   textColor: p.text,
                   mutedColor: p.muted,
                 ),
-                if (settings.speedLimitEnabled && settings.speedLimitKbps > 0) ...[
+                if (settings.speedLimitEnabled &&
+                    settings.speedLimitKbps > 0) ...[
                   const SizedBox(height: 8),
                   Center(
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
-                        color: const Color(0x1F00E5FF),
+                        color: p.second.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0x4700E5FF)),
+                        border: Border.all(
+                          color: p.second.withValues(alpha: 0.35),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.speed_rounded, size: 14, color: Color(0xFF00E5FF)),
+                          Icon(
+                            Icons.speed_rounded,
+                            size: 14,
+                            color: p.second,
+                          ),
                           const SizedBox(width: 6),
                           Text(
                             'سقف سرعت فعال: ${settings.speedLimitKbps >= 1024 ? "${(settings.speedLimitKbps / 1024).toStringAsFixed(settings.speedLimitKbps % 1024 == 0 ? 0 : 1)} MB/s" : "${settings.speedLimitKbps} KB/s"}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF00E5FF),
+                              color: p.second,
                             ),
                           ),
                         ],
@@ -2175,63 +2388,56 @@ class _PhoneHome extends StatelessWidget {
                 connected: connected,
                 palette: p,
               ),
-              Center(
-                child: _MainModeSwitch(
-                  palette: p,
-                  accent: accent,
-                  core: core,
-                  status: status,
-                  settings: settings,
-                  dnsMode: dnsMode,
-                  onChooseDns: () {
-                    unawaited(HapticFeedback.selectionClick());
-                    settings.update(homeConnectionMode: 'dns');
-                  },
-                ),
-              ),
-              const SizedBox(height: 10),
+              const Spacer(),
               if (dnsMode) ...[
                 SizedBox(
                   height: 34,
                   child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    _HomeQuickChip(
-                      palette: p,
-                      accent: p.idle,
-                      selected: settings.homeDnsName == _homeDnsPresets.keys.first,
-                      leading: Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 14,
-                        color: settings.homeDnsName == _homeDnsPresets.keys.first
-                            ? p.idle : p.muted,
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _HomeQuickChip(
+                        palette: p,
+                        accent: p.idle,
+                        selected:
+                            settings.homeDnsName == _homeDnsPresets.keys.first,
+                        leading: Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 14,
+                          color:
+                              settings.homeDnsName == _homeDnsPresets.keys.first
+                              ? p.idle
+                              : p.muted,
+                        ),
+                        label: ms.quickAuto,
+                        onTap: () => runShowingErrors(context, () async {
+                          final servers = _homeDnsPresets.values.first;
+                          await _saveHomeDns(core, servers);
+                          settings.update(
+                            homeDnsName: _homeDnsPresets.keys.first,
+                            homeDnsServers: servers,
+                            homeDnsEnabled: true,
+                          );
+                        }),
                       ),
-                      label: ms.quickAuto,
-                      onTap: () => runShowingErrors(context, () async {
-                        final servers = _homeDnsPresets.values.first;
-                        await _saveHomeDns(core, servers);
-                        settings.update(
-                          homeDnsName: _homeDnsPresets.keys.first,
-                          homeDnsServers: servers,
-                          homeDnsEnabled: true,
-                        );
-                      }),
-                    ),
-                    const SizedBox(width: 8),
-                    _HomeQuickChip(
-                      palette: p,
-                      accent: p.idle,
-                      selected: false,
-                      leading: Icon(Icons.bolt_rounded, size: 15, color: p.muted),
-                      label: ms.quickFastest,
-                      onTap: () => _chooseHomeDns(
-                        context,
-                        core,
-                        settings,
-                        findFastest: true,
+                      const SizedBox(width: 8),
+                      _HomeQuickChip(
+                        palette: p,
+                        accent: p.idle,
+                        selected: false,
+                        leading: Icon(
+                          Icons.bolt_rounded,
+                          size: 15,
+                          color: p.muted,
+                        ),
+                        label: ms.quickFastest,
+                        onTap: () => _chooseHomeDns(
+                          context,
+                          core,
+                          settings,
+                          findFastest: true,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -2243,8 +2449,7 @@ class _PhoneHome extends StatelessWidget {
                   active: dnsOn,
                   showStatus: dnsOn,
                 ),
-              ]
-              else if (status.engineMode == 'tg_proxy')
+              ] else if (status.engineMode == 'tg_proxy')
                 _TgProxyHomeCard(
                   palette: p,
                   accent: accent,
@@ -2515,10 +2720,9 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
     final activeOrb = on || widget.busy || widget.confirming;
     final accent = widget.accent;
     final scale = widget.scale;
-    final area = 250.0 * scale;
-    final ring = 186.0 * scale;
-    final disc = 148.0 * scale;
-    final reach = 70.0 * scale;
+    final area = 236.0 * scale;
+    final ring = 178.0 * scale;
+    final disc = 142.0 * scale;
 
     return Tooltip(
       message: widget.tooltip,
@@ -2526,19 +2730,17 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
         dimension: area,
         child: Stack(
           alignment: Alignment.center,
-          clipBehavior: Clip.none,
           children: [
-            // Contour lines reaching past the button's area.
-            Positioned(
-              left: -reach,
-              top: -reach,
-              right: -reach,
-              bottom: -reach,
+            // Precision architectural radar bezel and coordinate ticks.
+            Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  painter: _Contours(
+                  painter: _OrbitalHudPainter(
                     color: accent,
-                    alpha: p.dark ? 0.16 : 0.22,
+                    muted: p.muted,
+                    ringRadius: ring / 2,
+                    active: activeOrb,
+                    dark: p.dark,
                   ),
                 ),
               ),
@@ -2570,49 +2772,60 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
               width: disc,
               height: disc,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.circular(42 * scale),
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: on
-                      ? [Color.lerp(accent, Colors.white, 0.30)!, accent]
+                      ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
                       : activeOrb
                       ? [
-                          Color.lerp(accent, p.discOff.first, 0.55)!,
+                          Color.lerp(accent, p.discOff.first, 0.50)!,
                           Color.lerp(accent, p.discOff.last, 0.65)!,
                         ]
                       : p.discOff,
                 ),
                 border: Border.all(
                   color: on
-                      ? Colors.white.withValues(alpha: 0.48)
+                      ? Colors.white.withValues(alpha: 0.45)
                       : activeOrb
-                      ? accent.withValues(alpha: 0.65)
+                      ? accent.withValues(alpha: 0.72)
                       : p.discOffEdge,
-                  width: activeOrb ? 2.0 : 1.5,
+                  width: activeOrb ? 2.2 : 1.5,
                 ),
                 boxShadow: [
                   BoxShadow(
                     color: activeOrb
-                        ? accent.withValues(alpha: on ? 0.55 : 0.35)
-                        : (p.dark ? Colors.black : const Color(0xFF2A3375))
-                              .withValues(alpha: p.dark ? 0.45 : 0.14),
-                    blurRadius: activeOrb ? 38 : 26,
+                        ? accent.withValues(alpha: on ? 0.52 : 0.34)
+                        : (p.dark ? Colors.black : const Color(0xFF1E293B))
+                              .withValues(alpha: p.dark ? 0.50 : 0.12),
+                    blurRadius: activeOrb ? 36 : 22,
                     offset: const Offset(0, 10),
                   ),
                 ],
               ),
               child: Material(
                 type: MaterialType.transparency,
-                shape: const CircleBorder(),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(42 * scale),
+                ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   autofocus: widget.autofocus,
                   onTap: widget.busy ? null : widget.onPressed,
-                  child: Icon(
-                    Icons.power_settings_new_rounded,
-                    size: 58 * scale,
-                    color: on ? Colors.white : (p.dark ? p.muted : p.idle),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        on
+                            ? Icons.shield_rounded
+                            : activeOrb
+                            ? Icons.sync_rounded
+                            : Icons.power_settings_new_rounded,
+                        size: 50 * scale,
+                        color: on ? Colors.white : (p.dark ? p.muted : p.idle),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -2738,42 +2951,71 @@ class _OrbHaloPainter extends CustomPainter {
 
 /// Wavy closed lines around the center, like the contours of a map, fading
 /// outwards.
-class _Contours extends CustomPainter {
-  _Contours({required this.color, required this.alpha});
+class _OrbitalHudPainter extends CustomPainter {
+  _OrbitalHudPainter({
+    required this.color,
+    required this.muted,
+    required this.ringRadius,
+    required this.active,
+    required this.dark,
+  });
 
   final Color color;
-  final double alpha;
+  final Color muted;
+  final double ringRadius;
+  final bool active;
+  final bool dark;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    const lines = 7;
-    for (var i = 0; i < lines; i++) {
-      final base = 112.0 + i * 22;
-      final amp = 3.0 + i * 1.6;
-      final path = Path();
-      for (var k = 0; k <= 120; k++) {
-        final a = k / 120 * 2 * math.pi;
-        final r =
-            base +
-            amp * math.sin(3 * a + i * 0.8) +
-            amp * 0.5 * math.sin(5 * a - i * 0.5);
-        final point = center + Offset(math.cos(a) * r, math.sin(a) * r);
-        k == 0
-            ? path.moveTo(point.dx, point.dy)
-            : path.lineTo(point.dx, point.dy);
-      }
-      path.close();
-      paint.color = color.withValues(alpha: alpha * (1 - i / lines));
-      canvas.drawPath(path, paint);
+    final outerR = math.min(size.shortestSide / 2 - 4, ringRadius + 24);
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
+
+    // Outer calibrated compass ticks (36 around perimeter)
+    const totalTicks = 36;
+    for (var i = 0; i < totalTicks; i++) {
+      final angle = (i / totalTicks) * 2 * math.pi;
+      final isMajor = i % 9 == 0;
+      final isMid = i % 3 == 0;
+      final len = isMajor ? 8.0 : isMid ? 5.0 : 2.8;
+      final r1 = outerR - len;
+      final r2 = outerR;
+      final c = active ? color : muted;
+      tickPaint
+        ..strokeWidth = isMajor ? 1.8 : 1.0
+        ..color = c.withValues(
+          alpha: isMajor
+              ? (active ? 0.55 : 0.30)
+              : isMid
+              ? (active ? 0.30 : 0.16)
+              : (active ? 0.16 : 0.08),
+        );
+      canvas.drawLine(
+        center + Offset(math.cos(angle) * r1, math.sin(angle) * r1),
+        center + Offset(math.cos(angle) * r2, math.sin(angle) * r2),
+        tickPaint,
+      );
     }
+
+    // Precision outer bezel ring
+    canvas.drawCircle(
+      center,
+      outerR - 10,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..color = (active ? color : muted).withValues(alpha: dark ? 0.16 : 0.14),
+    );
   }
 
   @override
-  bool shouldRepaint(_Contours old) => old.color != color || old.alpha != alpha;
+  bool shouldRepaint(_OrbitalHudPainter old) =>
+      old.color != color ||
+      old.muted != muted ||
+      old.ringRadius != ringRadius ||
+      old.active != active ||
+      old.dark != dark;
 }
 
 /// The data used of the active account: a ring that fills as it is used,
@@ -4046,7 +4288,6 @@ class _UnifiedVpnServerSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
-    final prof = status.activeProfile;
     final isProfileEngine = status.engineMode == 'profiles';
 
     return Column(
@@ -4090,8 +4331,9 @@ class _UnifiedVpnServerSection extends StatelessWidget {
           const SizedBox(height: 10),
           dataCard,
         ],
-        if ((isProfileEngine && prof == null) ||
-            (!isProfileEngine && status.totalAccounts == 0)) ...[
+        if (!compact &&
+            ((isProfileEngine && status.activeProfile == null) ||
+                (!isProfileEngine && status.totalAccounts == 0))) ...[
           const SizedBox(height: 10),
           Wrap(
             alignment: WrapAlignment.center,
@@ -4114,6 +4356,47 @@ class _UnifiedVpnServerSection extends StatelessWidget {
                 ),
                 icon: const Icon(Icons.add_link_rounded, size: 17),
                 label: Text(isFa ? 'افزودن V2Ray / اشتراک' : 'Import / Sub'),
+              ),
+            ],
+          ),
+        ] else if (!compact) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (onOpenServers != null)
+                _HomeQuickChip(
+                  palette: palette,
+                  accent: accent,
+                  selected: false,
+                  leading: Icon(Icons.public_rounded, size: 15, color: accent),
+                  label: isFa ? 'همه سرورها و پینگ' : 'All Servers',
+                  onTap: onOpenServers!,
+                ),
+              _HomeQuickChip(
+                palette: palette,
+                accent: accent,
+                selected: false,
+                leading: Icon(Icons.cloud_done_rounded, size: 15, color: palette.second),
+                label: isFa ? 'ساخت WARP رایگان' : 'Free WARP',
+                onTap: () => runShowingErrors(
+                  context,
+                  () => core.registerWarp(activate: true),
+                ),
+              ),
+              _HomeQuickChip(
+                palette: palette,
+                accent: accent,
+                selected: false,
+                leading: Icon(Icons.add_link_rounded, size: 15, color: palette.muted),
+                label: isFa ? 'افزودن V2Ray / اشتراک' : 'Import / Sub',
+                onTap: () => showProfileImportDialog(
+                  context,
+                  core,
+                  activateOnImport: true,
+                ),
               ),
             ],
           ),

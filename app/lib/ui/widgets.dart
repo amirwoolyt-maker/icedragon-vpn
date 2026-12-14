@@ -252,8 +252,11 @@ const _latinBase = {
 ({String text, String detail, String code}) failureText(
   AppLocalizations l,
   ProxyInfo? proxy,
-  ConnectionTest? test,
-) {
+  ConnectionTest? test, {
+  bool isProfileEngine = false,
+  String? profileName,
+  bool isFa = false,
+}) {
   final failed = test != null && !test.ok ? test : null;
   var code = '';
   var detail = '';
@@ -265,11 +268,36 @@ const _latinBase = {
   } else if (failed != null) {
     (code, detail) = (failed.errorCode, failed.error);
   }
-  return (text: failureCodeText(l, code), detail: detail, code: code);
+  return (
+    text: failureCodeText(
+      l,
+      code,
+      isProfileEngine: isProfileEngine,
+      profileName: profileName,
+      isFa: isFa,
+    ),
+    detail: detail,
+    code: code,
+  );
 }
 
 /// What a [Failure] code means, in the user's words.
-String failureCodeText(AppLocalizations l, String code) {
+String failureCodeText(
+  AppLocalizations l,
+  String code, {
+  bool isProfileEngine = false,
+  String? profileName,
+  bool isFa = false,
+}) {
+  if (isProfileEngine &&
+      (code == Failure.unreachable || code == Failure.server || code == Failure.other)) {
+    final target = (profileName != null && profileName.trim().isNotEmpty)
+        ? profileName.trim()
+        : 'VPN';
+    return isFa
+        ? 'اتصال به سرور $target برقرار نشد. سرور یا پورت دیگری را امتحان کنید.'
+        : 'Couldn\'t connect via $target. Try another server or protocol.';
+  }
   return switch (code) {
     Failure.noNetwork => l.failNoInternet,
     Failure.unreachable => l.failUnreachable,

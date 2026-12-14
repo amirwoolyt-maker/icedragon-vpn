@@ -149,30 +149,31 @@ class _ServersPageState extends State<ServersPage> {
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
     ];
+    final hasProfiles = (_profileList?.profiles ?? const []).isNotEmpty;
     setState(() {
       _testing = true;
       _summary = null;
     });
     try {
-      if (!_noAccounts && codes.isNotEmpty) {
-        final result = await _core.call((api) => api.pingLocations(codes));
-        LocationPingCache.recordAll(result.locations);
-        final tested = {for (final loc in result.locations) loc.code: loc};
-        if (!mounted) return;
-        setState(() {
-          _locations = [
-            for (final loc in _locations ?? const <Location>[])
-              tested[loc.code] ?? loc,
-          ];
-          _pingedAt = result.pingedAt ?? DateTime.now();
-          final answered = result.locations.where((loc) => loc.answered).length;
-          _summary = l.delaySummary(answered, result.locations.length);
-        });
-      }
-      if ((_profileList?.profiles ?? const []).isNotEmpty) {
-        await _core.pingProfiles(autoSelect: false);
-        await _refreshProfilesOnly();
-      }
+      await Future.wait([
+        if (!_noAccounts && codes.isNotEmpty)
+          _core.call((api) => api.pingLocations(codes)).then((result) {
+            LocationPingCache.recordAll(result.locations);
+            final tested = {for (final loc in result.locations) loc.code: loc};
+            if (!mounted) return;
+            setState(() {
+              _locations = [
+                for (final loc in _locations ?? const <Location>[])
+                  tested[loc.code] ?? loc,
+              ];
+              _pingedAt = result.pingedAt ?? DateTime.now();
+              final answered = result.locations.where((loc) => loc.answered).length;
+              _summary = l.delaySummary(answered, result.locations.length);
+            });
+          }),
+        if (hasProfiles)
+          _core.pingProfiles(autoSelect: false).then((_) => _refreshProfilesOnly()),
+      ]);
     } on CoreApiException {
       if (mounted) showError(context, l.delayTestFailed);
     } on CoreUnavailable catch (e) {
@@ -194,73 +195,88 @@ class _ServersPageState extends State<ServersPage> {
     });
     try {
       Location? bestMoz;
-      if (!_noAccounts && _locations != null && _locations!.isNotEmpty) {
-        final codes = [
-          for (final loc in _locations!)
-            if (!isRecommendedPlace(loc.code)) loc.code,
-        ];
-        final result = await _core.call((api) => api.pingLocations(codes));
-        LocationPingCache.recordAll(result.locations);
-        final tested = {for (final loc in result.locations) loc.code: loc};
-        final updated = [
-          for (final loc in _locations ?? const <Location>[])
-            tested[loc.code] ?? loc,
-        ];
-        final answered = [
-          for (final loc in result.locations)
-            if (!isRecommendedPlace(loc.code) && loc.answered) loc,
-        ]..sort((a, b) => a.pingMs.compareTo(b.pingMs));
-        if (answered.isNotEmpty) bestMoz = answered.first;
-        if (mounted) {
-          setState(() {
-            _locations = updated;
-            _pingedAt = result.pingedAt ?? DateTime.now();
-            _summary = l.delaySummary(answered.length, result.locations.length);
-          });
-        }
-      }
-
       VpnProfile? bestProf;
-      if ((_profileList?.profiles ?? const []).isNotEmpty) {
-        await _core.pingProfiles(autoSelect: false);
-        final profs = await _core.listProfiles();
-        if (mounted) setState(() => _profileList = profs);
-        final alive = profs.profiles.where((p) => p.latencyMs > 0).toList()
-          ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
-        if (alive.isNotEmpty) bestProf = alive.first;
-      }
+      await Future.wait([
+        if (!_noAccounts && _locations != null && _locations!.isNotEmpty)
+          () async {
+            final codes = [
+              for (final loc in _locations!)
+                if (!isRecommendedPlace(loc.code)) loc.code,
+            ];
+            final result = await _core.call((api) => api.pingLocations(codes));
+            LocationPingCache.recordAll(result.locations);
+            final tested = {for (final loc in result.locations) loc.code: loc};
+            final updated = [
+              for (final loc in _locations ?? const <Location>[])
+                tested[loc.code] ?? loc,
+            ];
+            final answered = [
+              for (final loc in result.locations)
+                if (!isRecommendedPlace(loc.code) && loc.answered) loc,
+            ]..sort((a, b) => a.pingMs.compareTo(b.pingMs));
+            if (answered.isNotEmpty) bestMoz = answered.first;
+            if (mounted) {
+              setState(() {
+                _locations = updated;
+                _pingedAt = result.pingedAt ?? DateTime.now();
+                _summary = l.delaySummary(answered.length, result.locations.length);
+              });
+            }
+          }(),
+        if ((_profileList?.profiles ?? const []).isNotEmpty)
+          () async {
+            await _core.pingProfiles(autoSelect: false);
+            final profs = await _core.listProfiles();
+            if (mounted) setState(() => _profileList = profs);
+            final alive = profs.profiles
+                .where(
+                  (p) =>
+                      p.latencyMs > 0 &&
+                      (_tab != _ServerSectionTab.warp ||
+                          p.protocol == 'warp' ||
+                          p.protocol == 'masque') &&
+                      (_tab != _ServerSectionTab.v2ray ||
+                          (p.protocol != 'warp' && p.protocol != 'masque')),
+                )
+                .toList()
+              ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+            if (alive.isNotEmpty) bestProf = alive.first;
+          }(),
+      ]);
 
       if (!mounted) return;
+      final chosenProf = bestProf;
+      final chosenMoz = bestMoz;
       // Compare best latency across ALL engines when on All tab, or prefer matching tab
-      final pickProf = bestProf != null &&
+      final pickProf = chosenProf != null &&
           (_tab == _ServerSectionTab.warp ||
               _tab == _ServerSectionTab.v2ray ||
-              bestMoz == null ||
-              bestProf.latencyMs <= bestMoz.pingMs);
+              chosenMoz == null ||
+              chosenProf.latencyMs <= chosenMoz.pingMs);
 
       if (pickProf) {
-        await _activateProfile(bestProf);
+        await _activateProfile(chosenProf);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 isFa
-                    ? 'متصل به سریع‌ترین سرور: ${bestProf.name} (${bestProf.latencyMs}ms)'
-                    : 'Connected to fastest: ${bestProf.name} (${bestProf.latencyMs}ms)',
+                    ? 'متصل به سریع‌ترین سرور: ${chosenProf.name} (${chosenProf.latencyMs}ms)'
+                    : 'Connected to fastest: ${chosenProf.name} (${chosenProf.latencyMs}ms)',
               ),
               behavior: SnackBarBehavior.floating,
             ),
           );
         }
-      } else if (bestMoz != null) {
-        await _chooseMozilla(bestMoz.code);
+      } else if (chosenMoz != null) {
+        await _chooseMozilla(chosenMoz.code);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 ms.connectedToFastest(
-                  locationName(l, bestMoz.code, bestMoz.name),
-                  bestMoz.pingMs,
+                  locationName(l, chosenMoz.code, chosenMoz.name),
+                  chosenMoz.pingMs,
                 ),
               ),
               behavior: SnackBarBehavior.floating,
@@ -533,15 +549,15 @@ class _ServersPageState extends State<ServersPage> {
               NoAccountsPanel(
                 onAdd: () => startAddAccount(context, _core, widget.settings),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
             ],
             if ((!_noAccounts && _locations != null) ||
-                (_profileList?.profiles ?? const []).isNotEmpty) ...[
+                allCustomProfiles.isNotEmpty) ...[
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.tonalIcon(
+                  FilledButton.icon(
                     onPressed: _testing || _findingFastest ? null : _connectBestFastest,
                     icon: _findingFastest
                         ? const SizedBox.square(
@@ -554,11 +570,6 @@ class _ServersPageState extends State<ServersPage> {
                           ? ms.connectingFastest
                           : ms.connectFastestOneTap,
                     ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _testing ? null : _test,
-                    icon: const Icon(Icons.speed_rounded, size: 18),
-                    label: Text(_testing ? l.testingDelay : l.testDelay),
                   ),
                   OutlinedButton.icon(
                     onPressed: () async {
@@ -574,55 +585,14 @@ class _ServersPageState extends State<ServersPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
             ],
-            if (allCustomProfiles.isNotEmpty) ...[
-              _SectionHeader(
-                title: isFa ? 'سرورهای WARP و V2Ray / VPN' : 'WARP & V2Ray / Custom VPNs',
-              ),
-              _ChoiceCard(
-                children: [for (final p in allCustomProfiles) buildProfileRow(p)],
-              ),
-              const SizedBox(height: 14),
-            ],
-            _SectionHeader(title: l.autoSection),
-            _ChoiceCard(
-              children: [
-                _ChoiceRow(
-                  leading: const CountryFlag(code: 'REC', width: 36),
-                  title: l.modeRecommended,
-                  subtitle: l.modeRecommendedHint,
-                  delay: recommended == null
-                      ? null
-                      : _Delay(location: recommended, testing: _testing),
-                  selected: isMozActive && chosenMoz == '',
-                  busy: _busy == 'moz:',
-                  onTap: () => _chooseMozilla(''),
-                ),
-                _ChoiceRow(
-                  leading: const _IconTile(icon: Icons.bolt_rounded),
-                  title: l.modeFastest,
-                  subtitle: l.modeFastestHint,
-                  selected: isMozActive && chosenMoz == 'fastest',
-                  busy: _busy == 'moz:fastest',
-                  onTap: () => _chooseMozilla('fastest'),
-                ),
-              ],
-            ),
-            if (favorites.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _SectionHeader(title: ms.favoriteLocations),
-              _ChoiceCard(
-                children: [
-                  for (final loc in favorites) buildMozillaRow(loc, isFav: true),
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
             _SectionHeader(
-              title: '${l.locationsSection} (${ms.serversTabMozilla})',
+              title: isFa ? 'لیست یکپارچه سرورها' : 'Locations & Servers',
               action: TextButton.icon(
-                onPressed: !_testing && _locations != null && !_noAccounts
+                onPressed: !_testing &&
+                        ((!_noAccounts && _locations != null) ||
+                            allCustomProfiles.isNotEmpty)
                     ? _test
                     : null,
                 icon: _testing
@@ -636,20 +606,70 @@ class _ServersPageState extends State<ServersPage> {
             ),
             if (delayLine != null)
               Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
+                padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 6),
                 child: Text(delayLine, style: muted),
               ),
-            if (_locations == null)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (countries.isEmpty)
-              Panel(child: Text(l.noServers, style: muted))
-            else
-              _ChoiceCard(
-                children: [for (final loc in countries) buildMozillaRow(loc)],
-              ),
+            Builder(
+              builder: (context) {
+                // Combine ALL engines (WARP, V2Ray/OVPN/WG/SSH, Mozilla Favorites & Locations)
+                // into one continuous zero-gap list sorted by live ping latency ascending.
+                final unifiedRows = <({int sortMs, String sortName, Widget row})>[
+                  for (final p in allCustomProfiles)
+                    (
+                      sortMs: p.latencyMs > 0 ? p.latencyMs : (p.latencyMs < 0 ? 1 << 29 : 1 << 28),
+                      sortName: p.name.toLowerCase(),
+                      row: buildProfileRow(p),
+                    ),
+                  for (final loc in favorites)
+                    (
+                      sortMs: loc.answered ? loc.pingMs : 1 << 27,
+                      sortName: '0_${locationName(l, loc.code, loc.name).toLowerCase()}',
+                      row: buildMozillaRow(loc, isFav: true),
+                    ),
+                  for (final loc in countries)
+                    if (!widget.settings.isFavoriteCountry(loc.code))
+                      (
+                        sortMs: loc.answered ? loc.pingMs : 1 << 28,
+                        sortName: locationName(l, loc.code, loc.name).toLowerCase(),
+                        row: buildMozillaRow(loc),
+                      ),
+                ]..sort((a, b) {
+                    final c = a.sortMs.compareTo(b.sortMs);
+                    if (c != 0) return c;
+                    return a.sortName.compareTo(b.sortName);
+                  });
+
+                return _ChoiceCard(
+                  children: [
+                    _ChoiceRow(
+                      leading: const CountryFlag(code: 'REC', width: 36),
+                      title: l.modeRecommended,
+                      subtitle: l.modeRecommendedHint,
+                      delay: recommended == null
+                          ? null
+                          : _Delay(location: recommended, testing: _testing),
+                      selected: isMozActive && chosenMoz == '',
+                      busy: _busy == 'moz:',
+                      onTap: () => _chooseMozilla(''),
+                    ),
+                    _ChoiceRow(
+                      leading: const _IconTile(icon: Icons.bolt_rounded),
+                      title: l.modeFastest,
+                      subtitle: l.modeFastestHint,
+                      selected: isMozActive && chosenMoz == 'fastest',
+                      busy: _busy == 'moz:fastest',
+                      onTap: () => _chooseMozilla('fastest'),
+                    ),
+                    for (final item in unifiedRows) item.row,
+                    if (unifiedRows.isEmpty && _locations == null)
+                      const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(child: CircularProgressIndicator()),
+                      ),
+                  ],
+                );
+              },
+            ),
           ],
 
           // ================= TAB: MOZILLA =================

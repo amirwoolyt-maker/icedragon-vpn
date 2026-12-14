@@ -1,40 +1,41 @@
 import 'package:flutter/material.dart';
 
-/// Theme 1 (Signature): Classic IceDragon Obsidian/Navy Dark Glass with
-/// Violet-Indigo primary and Cyan atmospheric accents.
+/// Theme 1 (Signature): Cyber Slate Cockpit — deep charcoal obsidian surface,
+/// crisp sapphire-blue primary (#3B82F6), frost-teal accent (#2DD4BF), emerald connected.
 abstract final class DarkGlassPalette {
-  static const bgTop = Color(0xFF0A0D1D);
-  static const bgMid = Color(0xFF0D132B);
-  static const bgBottom = Color(0xFF060812);
+  static const bgTop = Color(0xFF070A10);
+  static const bgMid = Color(0xFF0C121E);
+  static const bgBottom = Color(0xFF05070C);
 
-  static const purple = Color(0xFF816BFF);
-  static const cyan = Color(0xFF00D2FF);
-  static const mint = Color(0xFF00E5A3);
-  static const amber = Color(0xFFFFB547);
-  static const coral = Color(0xFFFF5C7A);
+  static const purple = Color(0xFF3B82F6); // Cobalt Sapphire Primary
+  static const cyan = Color(0xFF2DD4BF);   // Frost Teal Accent
+  static const mint = Color(0xFF10B981);
+  static const amber = Color(0xFFF59E0B);
+  static const coral = Color(0xFFF43F5E);
 
-  static const text = Colors.white;
-  static const muted = Color(0xFF9EA8CE);
+  static const text = Color(0xFFF8FAFC);
+  static const muted = Color(0xFF94A3B8);
 
   static const glassFill = Color(0x14FFFFFF);
-  static const glassFillElevated = Color(0x1CFFFFFF);
-  static const glassBorder = Color(0x24FFFFFF);
-  static const glassBorderBright = Color(0x3DFFFFFF);
+  static const glassFillElevated = Color(0x1EFFFFFF);
+  static const glassBorder = Color(0x2294A3B8);
+  static const glassBorderBright = Color(0x4060A5FA);
 
-  static const cardSurface = Color(0xFF12172D);
-  static const cardBorder = Color(0xFF232B4D);
+  static const cardSurface = Color(0xFF101726);
+  static const cardBorder = Color(0xFF1E293B);
 }
 
-/// Theme 2 (Classic Dark): calm high-contrast charcoal slate without neon glare.
+/// Theme 2 (Classic Dark): Pure Carbon AMOLED Dark — zero blue tint, ultra-clean
+/// obsidian contrast with emerald-mint & cool steel accents.
 abstract final class ClassicDarkPalette {
-  static const bgTop = Color(0xFF11161E);
-  static const bgMid = Color(0xFF141A24);
-  static const bgBottom = Color(0xFF0B0E14);
-  static const primary = Color(0xFF6B8AFF);
-  static const secondary = Color(0xFF47C1BF);
-  static const cardSurface = Color(0xFF161D28);
-  static const cardBorder = Color(0xFF283242);
-  static const muted = Color(0xFF98A4B8);
+  static const bgTop = Color(0xFF090B0E);
+  static const bgMid = Color(0xFF0E1117);
+  static const bgBottom = Color(0xFF000000);
+  static const primary = Color(0xFF60A5FA);
+  static const secondary = Color(0xFF34D399);
+  static const cardSurface = Color(0xFF11141B);
+  static const cardBorder = Color(0xFF232733);
+  static const muted = Color(0xFF94A3B8);
 }
 
 /// Builds Theme 1 (IceDragon Aurora), Theme 2 (Classic Dark), or Theme 3 (Crisp Light)
@@ -125,24 +126,24 @@ ThemeData buildClassicDarkTheme(String? fontFamily) {
 
 ThemeData buildCrispLightTheme(String? fontFamily) {
   final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF4338CA),
+    seedColor: const Color(0xFF2563EB),
     brightness: Brightness.light,
   ).copyWith(
-    primary: const Color(0xFF4338CA),
-    secondary: const Color(0xFF0891B2),
+    primary: const Color(0xFF2563EB),
+    secondary: const Color(0xFF0D9488),
     tertiary: const Color(0xFF059669),
-    surface: const Color(0xFFF3F6FC),
+    surface: const Color(0xFFF4F7FB),
     surfaceContainer: Colors.white,
-    surfaceContainerHigh: const Color(0xFFF0F4FA),
-    surfaceContainerHighest: const Color(0xFFE5ECF8),
-    outlineVariant: const Color(0xFFD5DFF0),
+    surfaceContainerHigh: const Color(0xFFEDF2F8),
+    surfaceContainerHighest: const Color(0xFFE2E8F0),
+    outlineVariant: const Color(0xFFDCE4F0),
   );
   final base = ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: scheme,
     fontFamily: fontFamily,
-    scaffoldBackgroundColor: const Color(0xFFF3F6FC),
+    scaffoldBackgroundColor: const Color(0xFFF4F7FB),
   );
   return base.copyWith(
     appBarTheme: AppBarTheme(
@@ -161,8 +162,8 @@ ThemeData buildCrispLightTheme(String? fontFamily) {
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: Color(0xFFD5DFF0)),
+        borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -175,11 +176,11 @@ ThemeData buildCrispLightTheme(String? fontFamily) {
       fillColor: Colors.white,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFD5DFF0)),
+        borderSide: const BorderSide(color: Color(0xFFDCE4F0)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFD5DFF0)),
+        borderSide: const BorderSide(color: Color(0xFFDCE4F0)),
       ),
     ),
   );
@@ -212,7 +213,7 @@ ThemeData _decorateTheme(
         color: cardBg,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(22),
           side: BorderSide(color: cardBorder),
         ),
       ),

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
@@ -367,7 +368,8 @@ func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Clie
 	if u != nil {
 		serverName = u.Hostname()
 	}
-	baseDialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}
+	baseDialer := egress.ClientDialer(5 * time.Second)
+	baseDialer.KeepAlive = 15 * time.Second
 	tr := &http.Transport{
 		ForceAttemptHTTP2:   false, // SNI ClientHello split uses clean TLS over HTTP/1.1 or standard ALPN
 		TLSHandshakeTimeout: 6 * time.Second,

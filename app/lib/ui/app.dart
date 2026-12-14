@@ -40,7 +40,7 @@ ThemeData _theme(Brightness brightness, AppThemeStyle style, Locale locale) {
       : buildAuroraTheme(font);
   final scheme = theme.colorScheme;
   final navBg = !dark
-      ? const Color(0xFFEAF0FA)
+      ? const Color(0xFFEDF2F8)
       : style == AppThemeStyle.dark
       ? ClassicDarkPalette.bgMid
       : DarkGlassPalette.bgMid;

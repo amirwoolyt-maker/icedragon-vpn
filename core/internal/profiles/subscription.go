@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
@@ -41,7 +42,10 @@ func FetchSubscription(ctx context.Context, client *http.Client, rawURL string) 
 	if client != nil {
 		resp, err = doFetch(client)
 	} else {
-		directClient := &http.Client{Timeout: 6 * time.Second}
+		directClient := &http.Client{
+			Timeout:   6 * time.Second,
+			Transport: &http.Transport{DialContext: egress.ClientDialer(5 * time.Second).DialContext},
+		}
 		resp, err = doFetch(directClient)
 		if err != nil && u.Scheme == "https" && ctx.Err() == nil {
 			host := u.Hostname()

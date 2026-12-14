@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/quic-go/quicvarint"
@@ -58,14 +59,13 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 		MaxIdleTimeout:  90 * time.Second,
 		KeepAlivePeriod: 20 * time.Second,
 	}
-	udpConn, err := net.ListenUDP("udp", nil)
-	if err != nil {
-		return nil, fmt.Errorf("profiles: MASQUE udp socket: %w", err)
-	}
 	rAddr, err := net.ResolveUDPAddr("udp", remoteAddr)
 	if err != nil {
-		_ = udpConn.Close()
 		return nil, fmt.Errorf("profiles: resolve MASQUE server %q: %w", remoteAddr, err)
+	}
+	udpConn, err := egress.ListenUDP(rAddr.AddrPort().Addr())
+	if err != nil {
+		return nil, fmt.Errorf("profiles: MASQUE udp socket: %w", err)
 	}
 
 	quicConn, err := quic.DialEarly(dialCtx, udpConn, rAddr, tlsCfg, quicCfg)

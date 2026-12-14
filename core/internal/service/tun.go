@@ -253,10 +253,15 @@ func matchProgram(pattern, name string) bool {
 
 // ReconnectUpstream opens new upstream sessions: the TUN is starting, and
 // the sessions opened before it are not bound outside its adapter. An
-// engine asleep connects bound when it wakes.
+// engine asleep connects bound when it wakes. Profile engines (WARP/V2Ray)
+// and Telegram Proxy restart cleanly so their sockets bind outside TUN too.
 func (d *Daemon) ReconnectUpstream() {
 	engine := d.currentEngine()
 	if engine == nil {
+		return
+	}
+	if engine.profileEng != nil || engine.tgSrv != nil {
+		d.RequestRestart()
 		return
 	}
 	controller := engine.currentController()

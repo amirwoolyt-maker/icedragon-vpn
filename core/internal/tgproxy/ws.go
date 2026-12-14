@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
@@ -94,8 +95,7 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 
 	dialFn := opts.BaseDial
 	if dialFn == nil {
-		d := &net.Dialer{Timeout: timeout, KeepAlive: 25 * time.Second}
-		dialFn = d.DialContext
+		dialFn = egress.ClientDialer(timeout).DialContext
 	}
 	rawConn, err := dialFn(dialCtx, "tcp", dialTarget)
 	if err != nil {
