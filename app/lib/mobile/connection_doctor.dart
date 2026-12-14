@@ -156,7 +156,8 @@ class _ConnectionDoctorSheetState extends State<_ConnectionDoctorSheet> {
     final api = widget.core.api;
     if (api == null) return;
 
-    if ((widget.core.status?.totalAccounts ?? 0) == 0) {
+    final isProfileEngine = widget.core.status?.engineMode == 'profiles';
+    if (!isProfileEngine && (widget.core.status?.totalAccounts ?? 0) == 0) {
       setState(() {
         _solved = false;
         _summary = ms.doctorNeedAccount;
@@ -180,6 +181,11 @@ class _ConnectionDoctorSheetState extends State<_ConnectionDoctorSheet> {
         _running = false;
         _summary = '$e';
       });
+      return;
+    }
+
+    if (isProfileEngine) {
+      await _runProfileDoctor(api, ms);
       return;
     }
 
@@ -280,6 +286,108 @@ class _ConnectionDoctorSheetState extends State<_ConnectionDoctorSheet> {
               _running = false;
               _solved = true;
               _summary = ms.doctorSuccess(profile.label, test.responseMs);
+            });
+          }
+          break;
+        }
+        step.status = _StepStatus.failed;
+        step.detail = test.error.isNotEmpty ? test.error : test.errorCode;
+      } on Exception catch (e) {
+        step.status = _StepStatus.failed;
+        step.detail = '$e';
+      }
+      _addOrUpdate(step);
+    }
+
+    if (!winnerFound && !_cancelled) {
+      await _restoreOriginal();
+      await widget.core.refresh();
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _solved = false;
+          _summary = ms.doctorNoProfileWorked;
+        });
+      }
+    }
+  }
+
+  Future<void> _runProfileDoctor(CoreApi api, MobileStrings ms) async {
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final pingStep = _DoctorStep(
+      isFa
+          ? 'تست پینگ همه سرورها و پورت‌های WARP (2408 / 500 / 4500 / 1701)'
+          : 'Probing profiles & WARP ports (2408 / 500 / 4500 / 1701)...',
+      _StepStatus.running,
+    );
+    _addOrUpdate(pingStep);
+    String selectedId = '';
+    try {
+      selectedId = await api.pingProfiles(autoSelect: true);
+      await widget.core.refresh();
+      final prof = widget.core.status?.activeProfile;
+      if (selectedId.isNotEmpty || (prof != null && prof.latencyMs > 0)) {
+        pingStep.status = _StepStatus.passed;
+        pingStep.detail = prof != null
+            ? '${prof.name} (${prof.latencyMs > 0 ? "${prof.latencyMs} ms" : "OK"})'
+            : selectedId;
+      } else {
+        pingStep.status = _StepStatus.info;
+        pingStep.detail = isFa ? 'پاسخ مستقیم محدود بود؛ تست مسیر با تانل...' : 'Direct ping restricted; probing tunnel...';
+      }
+    } on Exception catch (e) {
+      pingStep.status = _StepStatus.info;
+      pingStep.detail = '$e';
+    }
+    _addOrUpdate(pingStep);
+    if (_cancelled) return;
+
+    final origSplit =
+        ((_originalConfig?['network'] as Map<String, Object?>?)?['hello_split']
+                as String?) ??
+            'off';
+    final bestProfileId = selectedId.isNotEmpty
+        ? selectedId
+        : (widget.core.status?.activeProfile?.id ?? '');
+    final bestProfileName =
+        widget.core.status?.activeProfile?.name ?? 'Active Server';
+
+    final candidates = <({String label, String helloSplit})>[
+      (label: bestProfileName, helloSplit: origSplit),
+      if (origSplit != 'sni')
+        (label: '$bestProfileName · TLS HelloSplit (SNI)', helloSplit: 'sni'),
+    ];
+
+    var winnerFound = false;
+    for (final c in candidates) {
+      if (_cancelled) break;
+      final step = _DoctorStep(
+        ms.doctorTryingProfile(c.label),
+        _StepStatus.running,
+      );
+      _addOrUpdate(step);
+      try {
+        final cfg = _deepCopy(_originalConfig!);
+        if (bestProfileId.isNotEmpty) {
+          cfg['active_profile_id'] = bestProfileId;
+        }
+        final net = _obj(cfg, 'network');
+        net['hello_split'] = c.helloSplit;
+        await api.saveSettings(cfg);
+        await widget.core.setOn(true);
+        if (_cancelled) break;
+
+        final test = await _testWhenReady(api);
+        if (test.ok) {
+          step.status = _StepStatus.passed;
+          step.detail = '${test.responseMs} ms';
+          _addOrUpdate(step);
+          winnerFound = true;
+          if (mounted) {
+            setState(() {
+              _running = false;
+              _solved = true;
+              _summary = ms.doctorSuccess(c.label, test.responseMs);
             });
           }
           break;

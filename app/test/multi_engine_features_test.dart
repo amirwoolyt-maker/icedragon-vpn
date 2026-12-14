@@ -4,6 +4,7 @@ import 'package:icedragon_vpn/app_settings.dart';
 import 'package:icedragon_vpn/core/core_controller.dart';
 import 'package:icedragon_vpn/core/models.dart';
 import 'package:icedragon_vpn/l10n/app_localizations.dart';
+import 'package:icedragon_vpn/mobile/connection_doctor.dart';
 import 'package:icedragon_vpn/ui/app.dart';
 import 'package:icedragon_vpn/ui/feature_guide_page.dart';
 import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
@@ -588,6 +589,101 @@ void main() {
       await tester.tap(find.byIcon(Icons.qr_code_2_rounded).first);
       await tester.pumpAndSettle();
       expect(find.byType(QrCodeView), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'Profile engine failureText omits Mozilla wording and ConnectionDoctor auto-fixes WARP/V2Ray without Mozilla accounts',
+    (tester) async {
+      _stillMotion(tester);
+      final api = _TrackingFakeApi()
+        ..hasAccounts = false
+        ..engineMode = 'profiles'
+        ..storedProfiles.add({
+          'id': 'warp-fix',
+          'name': 'Cloudflare WARP',
+          'protocol': 'warp',
+          'server': '162.159.192.9',
+          'port': 500,
+          'latency_ms': 42,
+        })
+        ..activeProfileId = 'warp-fix'
+        ..online = true;
+
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      core.start();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      late AppLocalizations lFa;
+      late AppLocalizations lEn;
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (ctx) {
+              lFa = AppLocalizations.of(ctx);
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                lEn = AppLocalizations.of(ctx);
+                return FilledButton(
+                  onPressed: () => showConnectionDoctorSheet(
+                    ctx,
+                    core,
+                    autoStart: true,
+                  ),
+                  child: const Text('Open Doctor'),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final faMsg = failureCodeText(
+        lFa,
+        Failure.unreachable,
+        isProfileEngine: true,
+        profileName: 'Cloudflare WARP',
+        isFa: true,
+      );
+      final enMsg = failureCodeText(
+        lEn,
+        Failure.unreachable,
+        isProfileEngine: true,
+        profileName: 'Free-free1-T',
+        isFa: false,
+      );
+      expect(faMsg.toLowerCase(), isNot(contains('mozilla')));
+      expect(faMsg, contains('Cloudflare WARP'));
+      expect(enMsg.toLowerCase(), isNot(contains('mozilla')));
+      expect(enMsg, contains('Free-free1-T'));
+
+      await tester.tap(find.text('Open Doctor'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2408 / 500 / 4500 / 1701'), findsOneWidget);
+      expect(find.textContaining('Please add at least one Mozilla'), findsNothing);
+      expect(find.textContaining('Working profile found and saved: Cloudflare WARP'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

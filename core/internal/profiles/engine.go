@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	box "github.com/sagernet/sing-box"
 	boxCertificate "github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
@@ -128,6 +129,7 @@ func newBoxContext(base context.Context) context.Context {
 
 	dnsReg := dns.NewTransportRegistry()
 	local.RegisterTransport(dnsReg)
+	registerEgressDNS(dnsReg)
 	transport.RegisterTCP(dnsReg)
 	transport.RegisterUDP(dnsReg)
 	transport.RegisterTLS(dnsReg)
@@ -279,6 +281,11 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 						},
 					},
 					{
+						Type:    typeEgressDNS,
+						Tag:     tagEgressDNS,
+						Options: &egressDNSOptions{},
+					},
+					{
 						Type:    "local",
 						Tag:     "local",
 						Options: &option.LocalDNSServerOptions{},
@@ -302,7 +309,7 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 		Route: &option.RouteOptions{
 			Final: "proxy",
 			DefaultDomainResolver: &option.DomainResolveOptions{
-				Server: "local",
+				Server: tagEgressDNS,
 			},
 		},
 	}
@@ -702,7 +709,7 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 		// Real TCP handshake to the proxy server endpoint validates reachability quickly.
 		addr := net.JoinHostPort(p.Server, strconv.Itoa(p.Port))
 		start := time.Now()
-		d := net.Dialer{Timeout: 4 * time.Second}
+		d := egress.ClientDialer(4 * time.Second)
 		conn, err := d.DialContext(pingCtx, "tcp", addr)
 		if err != nil {
 			return -1

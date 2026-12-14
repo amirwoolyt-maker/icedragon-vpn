@@ -617,6 +617,9 @@ func TestEgressDetourAndTunnelDNSAndSSTrailingSlash(t *testing.T) {
 		if !strings.Contains(s, `"detour":"egress-direct"`) {
 			t.Fatalf("expected upstream detour=egress-direct in %s: %s", list[0].Protocol, s)
 		}
+		if !strings.Contains(s, `"type":"egress-dns"`) || !strings.Contains(s, `"tag":"egress-dns"`) {
+			t.Fatalf("expected egress-dns transport in %s: %s", list[0].Protocol, s)
+		}
 		if !strings.Contains(s, `"tunnel-dns"`) {
 			t.Fatalf("expected tunnel-dns in %s: %s", list[0].Protocol, s)
 		}

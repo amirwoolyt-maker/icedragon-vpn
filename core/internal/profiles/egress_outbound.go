@@ -4,12 +4,15 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
+	mDNS "github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
+	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	M "github.com/sagernet/sing/common/metadata"
@@ -19,6 +22,8 @@ import (
 const (
 	typeEgressOutbound = "egress"
 	tagEgressDirect    = "egress-direct"
+	typeEgressDNS      = "egress-dns"
+	tagEgressDNS       = "egress-dns"
 )
 
 type egressOutboundOptions struct {
@@ -79,4 +84,66 @@ func (o *egressOutbound) ListenPacket(ctx context.Context, destination M.Socksad
 		},
 	}
 	return lc.ListenPacket(ctx, netName, ":0")
+}
+
+type egressDNSOptions struct {
+	option.LocalDNSServerOptions
+}
+
+func registerEgressDNS(registry *dns.TransportRegistry) {
+	dns.RegisterTransport[egressDNSOptions](registry, typeEgressDNS, newEgressDNSTransport)
+}
+
+type egressDNSTransport struct {
+	dns.TransportAdapter
+}
+
+func newEgressDNSTransport(_ context.Context, _ log.ContextLogger, tag string, _ egressDNSOptions) (adapter.DNSTransport, error) {
+	return &egressDNSTransport{
+		TransportAdapter: dns.NewTransportAdapterWithLocalOptions(typeEgressDNS, tag, option.LocalDNSServerOptions{}),
+	}, nil
+}
+
+func (t *egressDNSTransport) Start(_ adapter.StartStage, _ *adapter.Scope) error { return nil }
+func (t *egressDNSTransport) Reset()                                          {}
+
+func (t *egressDNSTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
+	resp := new(mDNS.Msg)
+	resp.SetReply(message)
+	for _, q := range message.Question {
+		domain := strings.TrimSuffix(q.Name, ".")
+		addrs, err := egress.LookupNetIP(ctx, domain)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range addrs {
+			addr := raw.Unmap()
+			switch q.Qtype {
+			case mDNS.TypeA:
+				if addr.Is4() {
+					a4 := addr.As4()
+					resp.Answer = append(resp.Answer, &mDNS.A{
+						Hdr: mDNS.RR_Header{Name: q.Name, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: 60},
+						A:   net.IP(a4[:]),
+					})
+				}
+			case mDNS.TypeAAAA:
+				if addr.Is6() {
+					a16 := addr.As16()
+					resp.Answer = append(resp.Answer, &mDNS.AAAA{
+						Hdr:  mDNS.RR_Header{Name: q.Name, Rrtype: mDNS.TypeAAAA, Class: mDNS.ClassINET, Ttl: 60},
+						AAAA: net.IP(a16[:]),
+					})
+				}
+			}
+		}
+	}
+	return resp, nil
+}
+
+func (t *egressDNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
+	go func() {
+		resp, err := t.Exchange(ctx, message)
+		callback(resp, err)
+	}()
 }
