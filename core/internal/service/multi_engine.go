@@ -426,6 +426,7 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 		cfg.EngineMode = config.EngineModeProfiles
 	}
 	if cfg.EngineMode == config.EngineModeTGProxy {
+		s.d.SetBrowserProxyArmed(false)
 		cfg.TelegramProxy.Enabled = true
 		if strings.TrimSpace(cfg.TelegramProxy.Secret) == "" {
 			if sec, err := tgproxy.GenerateSecret(tgproxy.SecretFakeTLS, "web.telegram.org"); err == nil {
@@ -437,6 +438,7 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.d.notifyStatusChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"engine_mode":       config.EffectiveEngineMode(cfg.EngineMode),
 		"active_profile_id": cfg.ActiveProfileID,
@@ -606,7 +608,7 @@ func (s *dashboardServer) handleSmartDNSApply(w http.ResponseWriter, r *http.Req
 			return
 		}
 		cfg.SmartDNSPreset = matched.ID
-		cfg.DNS.Servers = append([]string(nil), matched.DoHURLs...)
+		cfg.DNS.Servers = presetResolverSpecs(*matched)
 	}
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

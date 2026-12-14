@@ -113,35 +113,48 @@ class _ServersPageState extends State<ServersPage> {
 
   Future<void> _chooseMozilla(String country) async {
     if (_busy != null) return;
-    final activeEngine = _profileList?.engineMode ?? _core.status?.engineMode ?? 'mozilla';
-    if (activeEngine == 'mozilla' && _country.toLowerCase() == country.toLowerCase()) {
-      return;
-    }
-    setState(() => _busy = 'moz:$country');
-    final ok = await runShowingErrors(context, () async {
-      if (activeEngine != 'mozilla') {
-        await _core.activateProfile('', engineMode: 'mozilla');
-      }
-      await _core.setLocation(country);
-    });
+    widget.settings.update(
+      homeConnectionMode: 'vpn',
+      stagedVpnEngine: 'mozilla',
+      stagedMozillaCountry: country,
+    );
     if (!mounted) return;
-    await _refreshProfilesOnly();
-    if (!mounted) return;
-    setState(() {
-      _busy = null;
-      if (ok) _country = country;
-    });
+    setState(() => _country = country);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            isFa
+                ? 'انتخاب شد — برای اتصال دکمه خاموش/روشن صفحه اصلی را بزنید.'
+                : 'Location staged — press the Power button on Home to connect.',
+          ),
+        ),
+      );
   }
 
   Future<void> _activateProfile(VpnProfile p) async {
     if (_busy != null) return;
-    setState(() => _busy = 'prof:${p.id}');
-    await runShowingErrors(
-      context,
-      () => _core.activateProfile(p.id, engineMode: 'profiles'),
+    widget.settings.update(
+      homeConnectionMode: 'vpn',
+      stagedVpnEngine: 'profiles',
+      stagedProfileId: p.id,
     );
-    await _refreshProfilesOnly();
-    if (mounted) setState(() => _busy = null);
+    if (!mounted) return;
+    setState(() {});
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            isFa
+                ? '«${p.name}» انتخاب شد — برای اتصال دکمه اصلی را بزنید.'
+                : 'Staged "${p.name}" — press Power on Home to connect.',
+          ),
+        ),
+      );
   }
 
   Future<void> _test() async {
@@ -185,7 +198,6 @@ class _ServersPageState extends State<ServersPage> {
 
   Future<void> _connectBestFastest() async {
     if (_testing || _findingFastest || _busy != null) return;
-    final ms = MobileStrings.of(context);
     final l = AppLocalizations.of(context);
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
     setState(() {
@@ -261,8 +273,8 @@ class _ServersPageState extends State<ServersPage> {
             SnackBar(
               content: Text(
                 isFa
-                    ? 'متصل به سریع‌ترین سرور: ${chosenProf.name} (${chosenProf.latencyMs}ms)'
-                    : 'Connected to fastest: ${chosenProf.name} (${chosenProf.latencyMs}ms)',
+                    ? 'سریع‌ترین سرور انتخاب شد (با دکمه پاور وصل شوید): ${chosenProf.name} (${chosenProf.latencyMs}ms)'
+                    : 'Staged fastest (press Power on Home): ${chosenProf.name} (${chosenProf.latencyMs}ms)',
               ),
               behavior: SnackBarBehavior.floating,
             ),
@@ -274,10 +286,9 @@ class _ServersPageState extends State<ServersPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                ms.connectedToFastest(
-                  locationName(l, chosenMoz.code, chosenMoz.name),
-                  chosenMoz.pingMs,
-                ),
+                isFa
+                    ? 'سریع‌ترین موقعیت انتخاب شد: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)'
+                    : 'Staged fastest location: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)',
               ),
               behavior: SnackBarBehavior.floating,
             ),
@@ -365,9 +376,21 @@ class _ServersPageState extends State<ServersPage> {
     final scheme = theme.colorScheme;
     final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
 
-    final activeEngine = _profileList?.engineMode ?? _core.status?.engineMode ?? 'mozilla';
-    final activeProfId = _profileList?.activeProfileId ?? _core.status?.activeProfile?.id ?? '';
-    final chosenMoz = _country.toLowerCase();
+    final stagedEngine = widget.settings.stagedVpnEngine;
+    final activeEngine = stagedEngine.isNotEmpty
+        ? stagedEngine
+        : (_profileList?.engineMode ?? _core.status?.engineMode ?? 'mozilla');
+    final activeProfId = widget.settings.stagedProfileId.isNotEmpty
+        ? widget.settings.stagedProfileId
+        : (_profileList?.activeProfileId ??
+              _core.status?.activeProfile?.id ??
+              '');
+    final rawMoz = widget.settings.stagedVpnEngine == 'mozilla'
+        ? widget.settings.stagedMozillaCountry
+        : (widget.settings.stagedMozillaCountry.isNotEmpty
+              ? widget.settings.stagedMozillaCountry
+              : _country);
+    final chosenMoz = rawMoz == 'REC' ? '' : rawMoz.toLowerCase();
     final isMozActive = activeEngine == 'mozilla';
 
     final countries = _filteredMozilla(l);
@@ -576,7 +599,7 @@ class _ServersPageState extends State<ServersPage> {
                       await showProfileImportDialog(
                         context,
                         _core,
-                        activateOnImport: true,
+                        activateOnImport: false,
                       );
                       await _refreshProfilesOnly();
                     },
@@ -813,25 +836,25 @@ class _ServersPageState extends State<ServersPage> {
                                 final messenger = ScaffoldMessenger.of(context);
                                 setState(() => _busyAction = true);
                                 try {
-                                  final ok = await runShowingErrors(
-                                    context,
-                                    () => _core.registerWarp(
-                                      licenseKey: _warpLicCtrl.text.trim(),
-                                      activate: true,
+                                final ok = await runShowingErrors(
+                                  context,
+                                  () => _core.registerWarp(
+                                    licenseKey: _warpLicCtrl.text.trim(),
+                                    activate: false,
+                                  ),
+                                );
+                                await _refreshProfilesOnly();
+                                if (ok && mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        isFa
+                                            ? 'پروفایل WARP ساخته شد (آماده انتخاب در صفحه اصلی)'
+                                            : 'Cloudflare WARP added (ready to select)',
+                                      ),
                                     ),
                                   );
-                                  await _refreshProfilesOnly();
-                                  if (ok && mounted) {
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          isFa
-                                              ? 'پروفایل WARP ساخته و فعال شد'
-                                              : 'Cloudflare WARP created & activated',
-                                        ),
-                                      ),
-                                    );
-                                  }
+                                }
                                 } finally {
                                   if (mounted) setState(() => _busyAction = false);
                                 }
@@ -855,7 +878,7 @@ class _ServersPageState extends State<ServersPage> {
                                     context,
                                     () => _core.registerWarp(
                                       licenseKey: _warpLicCtrl.text.trim(),
-                                      activate: true,
+                                      activate: false,
                                       mode: 'masque',
                                     ),
                                   );
@@ -865,8 +888,8 @@ class _ServersPageState extends State<ServersPage> {
                                       SnackBar(
                                         content: Text(
                                           isFa
-                                              ? 'پروفایل WARP MASQUE (HTTP/3) ساخته و فعال شد'
-                                              : 'Cloudflare MASQUE (HTTP/3) created & activated',
+                                              ? 'پروفایل WARP MASQUE (HTTP/3) اضافه شد'
+                                              : 'Cloudflare MASQUE (HTTP/3) added',
                                         ),
                                       ),
                                     );
@@ -916,7 +939,7 @@ class _ServersPageState extends State<ServersPage> {
                     await showProfileImportDialog(
                       context,
                       _core,
-                      activateOnImport: true,
+                      activateOnImport: false,
                     );
                     await _refreshProfilesOnly();
                   },

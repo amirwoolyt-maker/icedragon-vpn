@@ -33,7 +33,7 @@ import (
 // it still speaks. A change that an older peer would misread raises
 // Protocol; dropping support for an old peer raises MinProtocol.
 const (
-	Protocol    = 3
+	Protocol    = 4
 	MinProtocol = 1
 )
 
@@ -61,6 +61,12 @@ const (
 	// TypeUDPRefused (protocol 2): a program's UDP that looks like a call or
 	// a game was refused; once per program in a session.
 	TypeUDPRefused = "udp_refused"
+	// TypeSetDNS / TypeClearDNS (protocol 4): apply or restore OS system DNS
+	// servers while running in standalone DNS mode.
+	TypeSetDNS     = "set_dns"
+	TypeDNSSet     = "dns_set"
+	TypeClearDNS   = "clear_dns"
+	TypeDNSCleared = "dns_cleared"
 )
 
 // Error codes (Message.Code of TypeError and TypeFailed).
@@ -91,6 +97,8 @@ const (
 	// (the reply to hello on a Unix socket; on Windows the pipe's access
 	// list keeps them out). Installing it as that user lets them in.
 	CodeNotAllowed = "not_allowed"
+	// CodeDNSFailed (protocol 4): applying or restoring OS DNS settings failed.
+	CodeDNSFailed = "dns_failed"
 )
 
 // Message is every message; each type uses some of the fields.
@@ -121,6 +129,8 @@ type Message struct {
 	UDPPorts []PortRange `json:"udp_ports,omitempty"`
 	// MTU (open) is the adapter's MTU (tun.mtu); 0 keeps the service's own.
 	MTU int `json:"mtu,omitempty"`
+	// DNSServers (set_dns, protocol 4) holds the OS DNS server IPs to apply.
+	DNSServers []string `json:"dns_servers,omitempty"`
 	// Code and Message (error, failed) say why.
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`

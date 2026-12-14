@@ -135,14 +135,15 @@ void main() {
     expect(find.text('IceDragon VPN'), findsOneWidget);
     expect(find.byType(LiveSpeedCard), findsOneWidget);
     expect(find.byType(SessionDurationText), findsOneWidget);
-    expect(find.text('DE'), findsOneWidget);
-    expect(find.text('650ms'), findsOneWidget);
+    expect(find.text('Germany'), findsOneWidget);
+    expect(find.textContaining('180'), findsWidgets);
 
-    await tester.ensureVisible(find.text('DE'));
+    await tester.ensureVisible(find.text('Germany'));
     await tester.pump();
-    await tester.tap(find.text('DE'));
+    await tester.tap(find.text('Germany'));
     await tester.pump(const Duration(milliseconds: 50));
-    expect(api.location, 'DE');
+    expect(settings.stagedMozillaCountry, 'DE');
+    expect(api.location, isNot('DE'));
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();
@@ -179,15 +180,15 @@ void main() {
       expect(find.byType(LiveSpeedCard), findsOneWidget);
       expect(find.byType(SessionDurationText), findsOneWidget);
       expect(find.textContaining('HTTP/2'), findsOneWidget);
-      expect(find.text('Auto-Fix'), findsOneWidget);
-      expect(find.text('DE'), findsOneWidget);
-      expect(find.text('95ms'), findsOneWidget);
+      expect(find.byKey(const Key('util_settings_btn')), findsOneWidget);
+      expect(find.text('Germany'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('DE'));
+      await tester.ensureVisible(find.text('Germany'));
       await tester.pump();
-      await tester.tap(find.text('DE'));
+      await tester.tap(find.text('Germany'));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(api.location, 'DE');
+      expect(settings.stagedMozillaCountry, 'DE');
+      expect(api.location, isNot('DE'));
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

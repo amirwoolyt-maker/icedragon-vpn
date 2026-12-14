@@ -118,22 +118,28 @@ void main() {
       core.start();
       await tester.pumpAndSettle();
 
-      // Unified 3-pill switch fits cleanly inside 320px phone layout.
-      expect(find.byKey(const Key('main_mode_switch')), findsOneWidget);
-      expect(find.byKey(const Key('mode_pill_vpn')), findsOneWidget);
-      expect(find.byKey(const Key('mode_pill_tg_proxy')), findsOneWidget);
-      expect(find.byKey(const Key('mode_pill_dns')), findsOneWidget);
+      // Three ancient parchment scrolls fit cleanly inside 320px phone layout.
+      expect(find.byKey(const Key('persian_scroll_nav')), findsOneWidget);
+      expect(find.byKey(const Key('scroll_tab_vpn')), findsOneWidget);
+      expect(find.byKey(const Key('scroll_tab_dns')), findsOneWidget);
+      expect(find.byKey(const Key('scroll_tab_proxy')), findsOneWidget);
 
-      // Tap TG Proxy pill -> switches engine cleanly without Mozilla accounts.
-      await tester.tap(find.byKey(const Key('mode_pill_tg_proxy')));
+      // Tap Proxy scroll -> stages Proxy scroll cleanly without auto-connecting.
+      await tester.tap(find.byKey(const Key('scroll_tab_proxy')));
       await tester.pumpAndSettle();
-      expect(api.engineMode, 'tg_proxy');
-      expect(find.textContaining('Obfs dd'), findsWidgets);
-
-      // Switch back via single VPN button -> enters unified VPN mode cleanly.
-      await tester.tap(find.byKey(const Key('mode_pill_vpn')));
+      expect(settings.homeConnectionMode, 'proxy');
+      expect(find.byKey(const Key('proxy_submode_telegram')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('proxy_submode_telegram')));
+      await tester.tap(find.byKey(const Key('proxy_submode_telegram')));
       await tester.pumpAndSettle();
+      expect(settings.stagedProxySubMode, 'telegram');
       expect(api.engineMode, isNot('tg_proxy'));
+
+      // Switch back via VPN scroll -> stages VPN scroll cleanly.
+      await tester.tap(find.byKey(const Key('scroll_tab_vpn')));
+      await tester.pumpAndSettle();
+      expect(settings.homeConnectionMode, 'vpn');
+      expect(find.byKey(const Key('vpn_cat_all')), findsOneWidget);
 
       // Switch through all 3 Themes without visual exceptions.
       for (final style in AppThemeStyle.values) {
@@ -278,10 +284,10 @@ void main() {
       core.start();
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('main_mode_switch')), findsOneWidget);
+      expect(find.byKey(const Key('persian_scroll_nav')), findsOneWidget);
 
       // Navigate into Settings -> Telegram Proxy section.
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       final tgTile = find.text('Telegram Proxy');
       await tester.dragUntilVisible(

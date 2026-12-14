@@ -185,10 +185,14 @@ type StatusView struct {
 	// Notices are requests refused in the last noticeWindow because of a
 	// limit (a port, UDP), for the dashboard to explain.
 	Notices        []proxy.Notice    `json:"notices,omitempty"`
-	EngineMode     string            `json:"engine_mode,omitempty"`
-	ActiveProfile  *profiles.Profile `json:"active_profile,omitempty"`
-	TelegramProxy  *tgproxy.Stats    `json:"telegram_proxy,omitempty"`
-	SmartDNSPreset string            `json:"smart_dns_preset,omitempty"`
+	EngineMode        string            `json:"engine_mode,omitempty"`
+	ActiveProfile     *profiles.Profile `json:"active_profile,omitempty"`
+	TelegramProxy     *tgproxy.Stats    `json:"telegram_proxy,omitempty"`
+	SmartDNSPreset    string            `json:"smart_dns_preset,omitempty"`
+	ProxyReady        bool              `json:"proxy_ready"`
+	BrowserProxyArmed bool              `json:"browser_proxy_armed"`
+	BrowserProxySeq   uint64            `json:"browser_proxy_seq,omitempty"`
+	SystemDNS         *SystemDNSView    `json:"system_dns,omitempty"`
 }
 
 // noticeWindow is how long the dashboard shows a refused request.
@@ -213,6 +217,9 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.Version = version.Current
 	view.EngineMode = config.EffectiveEngineMode(cfg.EngineMode)
 	view.SmartDNSPreset = cfg.SmartDNSPreset
+	view.BrowserProxyArmed = d.browserProxyArmed && !d.off
+	view.BrowserProxySeq = d.browserProxySeq
+	isOffLocked := d.off
 	if p, ok := cfg.ActiveProfile(); ok {
 		view.ActiveProfile = &p
 	}
@@ -283,6 +290,8 @@ func (d *Daemon) StatusView() (StatusView, error) {
 			}
 		}
 	}
+	view.ProxyReady = !isOffLocked && view.State.Phase == PhaseRunning && view.Proxy != nil && view.Proxy.Listen != "" && view.EngineMode != config.EngineModeTGProxy
+	view.SystemDNS = d.sysDNS.view()
 	list, err := d.accountViews()
 	if err != nil {
 		return StatusView{}, err
@@ -879,11 +888,20 @@ func (s *dashboardServer) handleRetry(w http.ResponseWriter, r *http.Request) {
 // with on is the app's auto-connect at startup (Daemon.AutoConnect).
 func (s *dashboardServer) handlePower(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		On   bool `json:"on"`
-		Auto bool `json:"auto"`
+		On           bool  `json:"on"`
+		Auto         bool  `json:"auto"`
+		BrowserProxy *bool `json:"browser_proxy,omitempty"`
 	}
 	if !readJSON(w, r, &in) {
 		return
+	}
+	if in.On {
+		_ = s.d.DisableSystemDNS()
+		if in.BrowserProxy != nil {
+			s.d.SetBrowserProxyArmed(*in.BrowserProxy)
+		}
+	} else {
+		s.d.SetBrowserProxyArmed(false)
 	}
 	switch {
 	case in.On && in.Auto:

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'home_scrolls_panel.dart';
+import 'persian_theme_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -324,6 +326,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         _page = _Page.settings;
                         _settingsOpening = SettingsSection.extension;
                       }),
+                      onOpenSettings: () => setState(() {
+                        _page = _Page.settings;
+                        _settingsOpening = null;
+                      }),
+                      onOpenLogs: () => setState(() => _page = _Page.logs),
+                      onOpenAbout: () => setState(() => _page = _Page.about),
                     ),
                     _Page.servers => ServersPage(
                       core: core,
@@ -369,48 +377,67 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           noCore: status == null ? _NoCore(core: core) : null,
         );
       }
+      final showBottomScrolls = page == _Page.overview && status != null;
       return Scaffold(
         body: AnnouncementOverlay(
           settings: widget.settings,
           onOpenUpdates: () => setState(() => _page = _Page.about),
-          child: Row(
+          child: Column(
             children: [
-              NavigationRail(
-                selectedIndex: pages.indexOf(page),
-                onDestinationSelected: select,
-                // Icons with their names beside them.
-                extended: true,
-                minExtendedWidth: 190,
-                leading: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              if (page != _Page.overview)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: PersianColors.of(context).stoneSurface,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: PersianColors.of(context).stoneBorder,
+                      ),
+                    ),
+                  ),
                   child: Row(
                     children: [
-                      const AppLogo(size: 34),
-                      const SizedBox(width: 10),
-                      Text(
-                        l.appTitle,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                      OutlinedButton.icon(
+                        onPressed: () => setState(() {
+                          _page = _Page.overview;
+                          _settingsOpening = null;
+                        }),
+                        icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                        label: Text(l.navOverview),
                       ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          items[pages.indexOf(page)].$3,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      for (final target in [
+                        _Page.accounts,
+                        _Page.logs,
+                        _Page.settings,
+                        _Page.about,
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: IconButton(
+                            tooltip: items[pages.indexOf(target)].$3,
+                            isSelected: page == target,
+                            onPressed: () => select(pages.indexOf(target)),
+                            icon: page == target
+                                ? items[pages.indexOf(target)].$2
+                                : items[pages.indexOf(target)].$1,
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      _TrafficPanel(traffic: status?.traffic),
                     ],
                   ),
                 ),
-                destinations: [
-                  for (final (icon, selected, label) in items)
-                    NavigationRailDestination(
-                      icon: icon,
-                      selectedIcon: selected,
-                      label: Text(label),
-                    ),
-                ],
-                // The traffic at the bottom of the menu; in a short window the
-                // pages above it scroll rather than run under it.
-                trailing: _TrafficPanel(traffic: status?.traffic),
-                trailingAtBottom: true,
-                scrollable: true,
-              ),
-              // A maximized window: the pages stay as wide as reads well; the
-              // home page, centered by itself, keeps its colors to the edges.
               Expanded(
                 child: page == _Page.overview || status == null
                     ? content
@@ -425,13 +452,45 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ],
           ),
         ),
+        bottomNavigationBar: showBottomScrolls
+            ? ListenableBuilder(
+                listenable: widget.settings,
+                builder: (context, _) => Container(
+                  color: PersianColors.of(context).stoneSurface,
+                  child: Center(
+                    heightFactor: 1.0,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 740),
+                      child: ParchmentScrollNav(
+                        selected: StagingOrchestrator.selectedScrollTab(
+                          widget.settings,
+                        ),
+                        activeTab: StagingOrchestrator.activeConnectedScroll(
+                          core.status,
+                          widget.settings,
+                        ),
+                        vpnLabel: 'VPN',
+                        dnsLabel: 'DNS',
+                        proxyLabel: 'Proxy',
+                        onSelect: (tab) => widget.settings.update(
+                          homeConnectionMode: switch (tab) {
+                            PersianScrollTab.vpn => 'vpn',
+                            PersianScrollTab.dns => 'dns',
+                            PersianScrollTab.proxy => 'proxy',
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null,
       );
     },
   );
 }
 
-/// The side menu's traffic: the speed now and the total since the core
-/// started, through Mozilla, up and down.
+/// Compact live and total traffic summary chip.
 class _TrafficPanel extends StatelessWidget {
   const _TrafficPanel({required this.traffic});
 
@@ -441,27 +500,27 @@ class _TrafficPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final t = traffic;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-      child: SizedBox(
-        width: 166,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _TrafficCard(
-              title: l.liveTraffic,
-              up: formatRate(t?.upRate ?? 0),
-              down: formatRate(t?.downRate ?? 0),
-            ),
-            const SizedBox(height: 8),
-            _TrafficCard(
-              title: l.totalTraffic,
-              up: formatBytes(t?.up ?? 0),
-              down: formatBytes(t?.down ?? 0),
-            ),
-          ],
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 112,
+          child: _TrafficCard(
+            title: l.liveTraffic,
+            up: formatRate(t?.upRate ?? 0),
+            down: formatRate(t?.downRate ?? 0),
+          ),
         ),
-      ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 112,
+          child: _TrafficCard(
+            title: l.totalTraffic,
+            up: formatBytes(t?.up ?? 0),
+            down: formatBytes(t?.down ?? 0),
+          ),
+        ),
+      ],
     );
   }
 }

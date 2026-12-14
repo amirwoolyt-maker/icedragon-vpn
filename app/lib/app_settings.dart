@@ -88,11 +88,22 @@ class AppSettings extends ChangeNotifier {
   /// core's own resolver, not the operating system's resolver.
   List<Map<String, Object?>> customDnsProviders = const [];
 
-  /// Home-screen presentation mode; DNS does not start the VPN tunnel.
+  /// Home-screen active/staged scroll (`vpn`, `dns`, `proxy`).
   String homeConnectionMode = 'vpn';
+  String stagedProxySubMode = 'browser_extension'; // browser_extension | telegram
+  String stagedVpnEngine = ''; // '' (auto) | 'mozilla' | 'profiles'
+  String stagedMozillaCountry = '';
+  String stagedProfileId = '';
+  String stagedDnsPresetId = 'auto';
   bool homeDnsEnabled = false;
   String homeDnsName = '';
   List<String> homeDnsServers = const [];
+  List<String> homeDnsFallbackIps = const [];
+  String lastAutoDnsName = '';
+  String lastAutoDnsProtocol = '';
+  int lastAutoDnsLatencyMs = 0;
+  int lastAutoDnsLossPercent = 0;
+  String lastAutoDnsEndpoint = '';
   String dnsTestDay = '';
   int dnsTestCount = 0;
 
@@ -294,7 +305,31 @@ class AppSettings extends ChangeNotifier {
                 },
           ];
         }
-        if (j['home_connection_mode'] == 'dns') s.homeConnectionMode = 'dns';
+        if (j['home_connection_mode'] case final String mode) {
+          if (mode == 'tg_proxy') {
+            s.homeConnectionMode = 'proxy';
+            s.stagedProxySubMode = 'telegram';
+          } else if (mode == 'vpn' || mode == 'dns' || mode == 'proxy') {
+            s.homeConnectionMode = mode;
+          }
+        }
+        if (j['staged_proxy_sub_mode'] case final String sub) {
+          if (sub == 'browser_extension' || sub == 'telegram') {
+            s.stagedProxySubMode = sub;
+          }
+        }
+        if (j['staged_vpn_engine'] case final String eng) {
+          s.stagedVpnEngine = eng;
+        }
+        if (j['staged_mozilla_country'] case final String mc) {
+          s.stagedMozillaCountry = mc;
+        }
+        if (j['staged_profile_id'] case final String pid) {
+          s.stagedProfileId = pid;
+        }
+        if (j['staged_dns_preset_id'] case final String did) {
+          s.stagedDnsPresetId = did;
+        }
         s.dnsTestDay = j['dns_test_day'] as String? ?? '';
         s.dnsTestCount = j['dns_test_count'] as int? ?? 0;
         s.homeDnsEnabled = j['home_dns_enabled'] == true;
@@ -302,6 +337,15 @@ class AppSettings extends ChangeNotifier {
         if (j['home_dns_servers'] case final List<Object?> servers) {
           s.homeDnsServers = servers.whereType<String>().toList();
         }
+        if (j['home_dns_fallback_ips'] case final List<Object?> fb) {
+          s.homeDnsFallbackIps = fb.whereType<String>().toList();
+        }
+        s.lastAutoDnsName = j['last_auto_dns_name'] as String? ?? '';
+        s.lastAutoDnsProtocol = j['last_auto_dns_protocol'] as String? ?? '';
+        s.lastAutoDnsLatencyMs = j['last_auto_dns_latency_ms'] as int? ?? 0;
+        s.lastAutoDnsLossPercent =
+            j['last_auto_dns_loss_percent'] as int? ?? 0;
+        s.lastAutoDnsEndpoint = j['last_auto_dns_endpoint'] as String? ?? '';
         s.showSpeedChart = j['show_speed_chart'] != false;
         s.proLicenseCode = j['pro_license_code'] as String? ?? '';
         s.proPlanName = j['pro_plan_name'] as String? ?? '';
@@ -408,11 +452,22 @@ class AppSettings extends ChangeNotifier {
     List<String>? favoriteCountries,
     List<Map<String, Object?>>? customDnsProviders,
     String? homeConnectionMode,
+    String? stagedProxySubMode,
+    String? stagedVpnEngine,
+    String? stagedMozillaCountry,
+    String? stagedProfileId,
+    String? stagedDnsPresetId,
     String? dnsTestDay,
     int? dnsTestCount,
     bool? homeDnsEnabled,
     String? homeDnsName,
     List<String>? homeDnsServers,
+    List<String>? homeDnsFallbackIps,
+    String? lastAutoDnsName,
+    String? lastAutoDnsProtocol,
+    int? lastAutoDnsLatencyMs,
+    int? lastAutoDnsLossPercent,
+    String? lastAutoDnsEndpoint,
     bool? showSpeedChart,
     bool? proActive,
     String? proLicenseCode,
@@ -431,11 +486,25 @@ class AppSettings extends ChangeNotifier {
     this.favoriteCountries = favoriteCountries ?? this.favoriteCountries;
     this.customDnsProviders = customDnsProviders ?? this.customDnsProviders;
     this.homeConnectionMode = homeConnectionMode ?? this.homeConnectionMode;
+    this.stagedProxySubMode = stagedProxySubMode ?? this.stagedProxySubMode;
+    this.stagedVpnEngine = stagedVpnEngine ?? this.stagedVpnEngine;
+    this.stagedMozillaCountry =
+        stagedMozillaCountry ?? this.stagedMozillaCountry;
+    this.stagedProfileId = stagedProfileId ?? this.stagedProfileId;
+    this.stagedDnsPresetId = stagedDnsPresetId ?? this.stagedDnsPresetId;
     this.dnsTestDay = dnsTestDay ?? this.dnsTestDay;
     this.dnsTestCount = dnsTestCount ?? this.dnsTestCount;
     this.homeDnsEnabled = homeDnsEnabled ?? this.homeDnsEnabled;
     this.homeDnsName = homeDnsName ?? this.homeDnsName;
     this.homeDnsServers = homeDnsServers ?? this.homeDnsServers;
+    this.homeDnsFallbackIps = homeDnsFallbackIps ?? this.homeDnsFallbackIps;
+    this.lastAutoDnsName = lastAutoDnsName ?? this.lastAutoDnsName;
+    this.lastAutoDnsProtocol = lastAutoDnsProtocol ?? this.lastAutoDnsProtocol;
+    this.lastAutoDnsLatencyMs =
+        lastAutoDnsLatencyMs ?? this.lastAutoDnsLatencyMs;
+    this.lastAutoDnsLossPercent =
+        lastAutoDnsLossPercent ?? this.lastAutoDnsLossPercent;
+    this.lastAutoDnsEndpoint = lastAutoDnsEndpoint ?? this.lastAutoDnsEndpoint;
     this.showSpeedChart = showSpeedChart ?? this.showSpeedChart;
     this.proLicenseCode = proLicenseCode ?? this.proLicenseCode;
     this.proPlanName = proPlanName ?? this.proPlanName;
@@ -497,6 +566,9 @@ class AppSettings extends ChangeNotifier {
     _saveTail = _saveTail.then((_) => _save());
   }
 
+  /// Waits for any queued preference writes to flush to disk.
+  Future<void> flush() => _saveTail;
+
   Future<void> _save() async {
     final f = file;
     if (f == null) return;
@@ -527,11 +599,22 @@ class AppSettings extends ChangeNotifier {
           'favorite_countries': favoriteCountries,
           'custom_dns_providers': customDnsProviders,
           'home_connection_mode': homeConnectionMode,
+          'staged_proxy_sub_mode': stagedProxySubMode,
+          'staged_vpn_engine': stagedVpnEngine,
+          'staged_mozilla_country': stagedMozillaCountry,
+          'staged_profile_id': stagedProfileId,
+          'staged_dns_preset_id': stagedDnsPresetId,
           'dns_test_day': dnsTestDay,
           'dns_test_count': dnsTestCount,
           'home_dns_enabled': homeDnsEnabled,
           'home_dns_name': homeDnsName,
           'home_dns_servers': homeDnsServers,
+          'home_dns_fallback_ips': homeDnsFallbackIps,
+          'last_auto_dns_name': lastAutoDnsName,
+          'last_auto_dns_protocol': lastAutoDnsProtocol,
+          'last_auto_dns_latency_ms': lastAutoDnsLatencyMs,
+          'last_auto_dns_loss_percent': lastAutoDnsLossPercent,
+          'last_auto_dns_endpoint': lastAutoDnsEndpoint,
           'show_speed_chart': showSpeedChart,
           'pro_active': proActive,
           'pro_license_code': proLicenseCode,

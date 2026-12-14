@@ -327,12 +327,14 @@ class CoreService : VpnService() {
         }
         return try {
             if (isDnsOnly) {
+                val dnsServers = getDnsServers(this)
                 val builder = Builder()
                     .setSession(getString(R.string.quick_tile_dns))
                     .setMtu(MTU)
                     .addAddress("172.19.0.1", 30)
-
-                val dnsServers = getDnsServers(this)
+                if (dnsServers.any { it.contains(":") }) {
+                    builder.addAddress("fdfe:dcba:9876::1", 126)
+                }
                 for (dns in dnsServers) {
                     try {
                         builder.addDnsServer(dns)
@@ -341,6 +343,7 @@ class CoreService : VpnService() {
                     }
                 }
                 builder.addRoute("172.19.0.2", 32)
+                runCatching { builder.addDisallowedApplication(packageName) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
 
                 try {
@@ -757,22 +760,71 @@ class CoreService : VpnService() {
         @Volatile
         private var vpnInterface: ParcelFileDescriptor? = null
 
+        private val DOH_ENDPOINT_IP_FALLBACKS = mapOf(
+            "cloudflare-dns.com" to listOf("1.1.1.1", "1.0.0.1"),
+            "1.1.1.1" to listOf("1.1.1.1", "1.0.0.1"),
+            "1.0.0.1" to listOf("1.0.0.1", "1.1.1.1"),
+            "dns.google" to listOf("8.8.8.8", "8.8.4.4"),
+            "8.8.8.8" to listOf("8.8.8.8", "8.8.4.4"),
+            "dns.quad9.net" to listOf("9.9.9.9", "149.112.112.112"),
+            "9.9.9.9" to listOf("9.9.9.9", "149.112.112.112"),
+            "doh.opendns.com" to listOf("208.67.222.222", "208.67.220.220"),
+            "doh.cleanbrowsing.org" to listOf("185.228.168.168", "185.228.169.168"),
+            "dns.adguard-dns.com" to listOf("94.140.14.14", "94.140.15.15"),
+            "family.adguard-dns.com" to listOf("94.140.14.15", "94.140.15.16"),
+            "dns.nextdns.io" to listOf("45.90.28.167", "45.90.30.167"),
+            "freedns.controld.com" to listOf("76.76.2.0", "76.76.10.0"),
+            "anycast.uncensoreddns.org" to listOf("91.239.100.100", "89.233.43.71"),
+            "dns.comss.one" to listOf("195.133.25.16", "92.223.109.31"),
+            "free.shecan.ir" to listOf("178.22.122.100", "185.51.200.2"),
+        )
+
+        private fun isLiteralIp(s: String): Boolean {
+            if (s.matches(Regex("""^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"""))) return true
+            if (s.contains(":") && !s.contains("://")) {
+                return runCatching { java.net.InetAddress.getByName(s) }.isSuccess
+            }
+            return false
+        }
+
+        private fun extractIpsFromServerEntry(raw: String): List<String> {
+            val s = raw.trim()
+            if (s.isEmpty()) return emptyList()
+            if (isLiteralIp(s)) return listOf(s)
+            val cleaned = s.removePrefix("udp://").removePrefix("tcp://")
+            if (!cleaned.contains("://") && isLiteralIp(cleaned.substringBefore(":"))) {
+                return listOf(cleaned.substringBefore(":"))
+            }
+            if (s.startsWith("https://") || s.startsWith("tls://")) {
+                val host = runCatching { java.net.URI(s).host ?: "" }.getOrDefault("").lowercase()
+                if (host.isNotEmpty()) {
+                    DOH_ENDPOINT_IP_FALLBACKS[host]?.let { return it }
+                    if (isLiteralIp(host)) return listOf(host)
+                }
+            }
+            return emptyList()
+        }
+
         fun getDnsServers(context: Context): List<String> {
             try {
                 val file = File(dataDir(context), "app-settings.json")
                 if (file.exists()) {
                     val json = JSONObject(file.readText())
+                    val list = linkedSetOf<String>()
                     val serversJson = json.optJSONArray("home_dns_servers")
-                    if (serversJson != null && serversJson.length() > 0) {
-                        val list = mutableListOf<String>()
+                    if (serversJson != null) {
                         for (i in 0 until serversJson.length()) {
-                            val s = serversJson.optString(i)
-                            if (s.matches(Regex("""^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"""))) {
-                                list.add(s)
-                            }
+                            list.addAll(extractIpsFromServerEntry(serversJson.optString(i)))
                         }
-                        if (list.isNotEmpty()) return list
                     }
+                    val fallbackJson = json.optJSONArray("home_dns_fallback_ips")
+                    if (fallbackJson != null) {
+                        for (i in 0 until fallbackJson.length()) {
+                            val ip = fallbackJson.optString(i).trim()
+                            if (isLiteralIp(ip)) list.add(ip)
+                        }
+                    }
+                    if (list.isNotEmpty()) return list.toList()
                 }
             } catch (ignored: Throwable) {}
             return listOf("1.1.1.1", "1.0.0.1")

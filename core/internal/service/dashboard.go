@@ -208,6 +208,8 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/open-folder", s.handleOpenFolder)
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/events", s.handleEventStream)
+	mux.HandleFunc("POST /api/proxy/browser", s.handleBrowserProxyControl)
 	mux.HandleFunc("POST /api/test", s.handleConnectionTest)
 	mux.HandleFunc("POST /api/delay", s.handleDelay)
 	mux.HandleFunc("POST /api/proxy/restart", s.handleProxyRestart)
@@ -241,6 +243,8 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/locations/ping", s.handleLocationPing)
 	mux.HandleFunc("POST /api/location", s.handleSetLocation)
 	mux.HandleFunc("POST /api/dns/test", s.handleDNSTest)
+	mux.HandleFunc("POST /api/dns/auto-probe", s.handleDNSAutoProbe)
+	mux.HandleFunc("POST /api/dns/system", s.handleSystemDNSControl)
 	mux.HandleFunc("POST /api/relay/test", s.handleRelayTest)
 	mux.HandleFunc("GET /api/routing", s.handleRouting)
 	mux.HandleFunc("POST /api/routing/update", s.handleRoutingUpdate)

@@ -62,6 +62,12 @@ lipo -create -output "$tun" "$stage/tun-arm64" "$stage/tun-amd64"
 ln -s "IceDragon VPN" "$app/Contents/MacOS/Firefox VPN"
 ln -s icedragon-vpn-core "$app/Contents/MacOS/firefox-vpn-core"
 
+# Bundle the browser extension into Contents/Resources/extension before sealing.
+if [ -d "$root/extension/chrome" ]; then
+  mkdir -p "$app/Contents/Resources/extension"
+  cp -R "$root/extension/chrome" "$root/extension/firefox" "$app/Contents/Resources/extension/"
+fi
+
 # The programs inside the bundle change it: sign them, then the whole app.
 codesign --force --sign - "$core"
 codesign --force --sign - "$tun"

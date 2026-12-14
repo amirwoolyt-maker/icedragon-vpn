@@ -58,6 +58,7 @@ class MainActivity : FlutterActivity() {
     private var androidChannel: MethodChannel? = null
     /** Waits for the user's answer to the VPN permission. */
     private var pendingOn: Result? = null
+    private var pendingOnDnsOnly = false
     // A backup waiting for the place the user picks to save it.
     private var pendingSave: Pair<ByteArray, Result>? = null
     // A backup being picked to open.
@@ -151,6 +152,7 @@ class MainActivity : FlutterActivity() {
                         } else {
                             pendingOn?.error("vpn_denied", "superseded", null)
                             pendingOn = result
+                            pendingOnDnsOnly = false
                             startActivityForResult(consent, VPN_REQUEST)
                         }
                     }
@@ -158,7 +160,9 @@ class MainActivity : FlutterActivity() {
                 "setDnsOn" -> {
                     val on = call.argument<Boolean>("on") == true
                     if (on) {
-                        val consent = if (CoreService.usesVpn(this)) VpnService.prepare(this) else null
+                        askForNotifications()
+                        // DNS-only ALWAYS creates a local VpnService interface, even if the user had Proxy mode selected.
+                        val consent = VpnService.prepare(this)
                         if (consent == null) {
                             try {
                                 CoreService.turnOn(this, dnsOnly = true)
@@ -169,6 +173,7 @@ class MainActivity : FlutterActivity() {
                         } else {
                             pendingOn?.error("vpn_denied", "superseded", null)
                             pendingOn = result
+                            pendingOnDnsOnly = true
                             startActivityForResult(consent, VPN_REQUEST)
                         }
                     } else {
@@ -801,9 +806,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun turnOn(result: Result) {
+    private fun turnOn(result: Result, dnsOnly: Boolean = false) {
         try {
-            CoreService.turnOn(this)
+            CoreService.turnOn(this, dnsOnly = dnsOnly)
             result.success(null)
         } catch (e: Exception) {
             result.error("start_failed", e.message, null)
@@ -829,8 +834,10 @@ class MainActivity : FlutterActivity() {
         }
         if (requestCode != VPN_REQUEST) return
         val result = pendingOn ?: return
+        val dnsOnly = pendingOnDnsOnly
         pendingOn = null
-        if (resultCode == RESULT_OK) turnOn(result) else result.error("vpn_denied", "the VPN was not allowed", null)
+        pendingOnDnsOnly = false
+        if (resultCode == RESULT_OK) turnOn(result, dnsOnly = dnsOnly) else result.error("vpn_denied", "the VPN was not allowed", null)
     }
 
     /** Writes the pending file to [uri], the place the user picked. */

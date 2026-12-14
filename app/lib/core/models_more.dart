@@ -412,13 +412,25 @@ class SmartDnsPreset {
       category = _str(j['category']),
       dohUrls = [
         for (final u in (j['doh_urls'] as List<Object?>? ?? const [])) _str(u),
-      ];
+      ],
+      dotServers = [
+        for (final t in (j['dot_servers'] as List<Object?>? ?? const []))
+          _str(t),
+      ],
+      udpServers = [
+        for (final s in (j['udp_servers'] as List<Object?>? ?? const []))
+          _str(s),
+      ],
+      legacy = _bool(j['legacy']);
 
   final String id;
   final String name;
   final String description;
   final String category;
   final List<String> dohUrls;
+  final List<String> dotServers;
+  final List<String> udpServers;
+  final bool legacy;
 }
 
 class SmartDnsState {

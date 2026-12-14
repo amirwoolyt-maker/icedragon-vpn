@@ -1,41 +1,41 @@
 import 'package:flutter/material.dart';
+import '../ui/persian_theme_widgets.dart';
 
-/// Theme 1 (Signature): Cyber Slate Cockpit — deep charcoal obsidian surface,
-/// crisp sapphire-blue primary (#3B82F6), frost-teal accent (#2DD4BF), emerald connected.
+/// Theme 1 (Obsidian Night Basalt): 2,500-year Persepolis carved stone dark palette
+/// with burnished Achaemenid gold (#D4AF37), royal lapis (#2855A8), emerald connected.
 abstract final class DarkGlassPalette {
-  static const bgTop = Color(0xFF070A10);
-  static const bgMid = Color(0xFF0C121E);
-  static const bgBottom = Color(0xFF05070C);
+  static const bgTop = Color(0xFF171310);
+  static const bgMid = Color(0xFF14110E);
+  static const bgBottom = Color(0xFF12100E);
 
-  static const purple = Color(0xFF3B82F6); // Cobalt Sapphire Primary
-  static const cyan = Color(0xFF2DD4BF);   // Frost Teal Accent
-  static const mint = Color(0xFF10B981);
-  static const amber = Color(0xFFF59E0B);
-  static const coral = Color(0xFFF43F5E);
+  static const purple = Color(0xFFD4AF37); // Burnished Achaemenid Gold Primary
+  static const cyan = Color(0xFF2855A8); // Royal Lapis Secondary
+  static const mint = Color(0xFF3E9C73);
+  static const amber = Color(0xFFD99B26);
+  static const coral = Color(0xFFA82C2E);
 
-  static const text = Color(0xFFF8FAFC);
-  static const muted = Color(0xFF94A3B8);
+  static const text = Color(0xFFF3E9D8);
+  static const muted = Color(0xFFB7AA96);
 
-  static const glassFill = Color(0x14FFFFFF);
-  static const glassFillElevated = Color(0x1EFFFFFF);
-  static const glassBorder = Color(0x2294A3B8);
-  static const glassBorderBright = Color(0x4060A5FA);
+  static const glassFill = Color(0x14F3E5C8);
+  static const glassFillElevated = Color(0x1EF3E5C8);
+  static const glassBorder = Color(0x30B08D57);
+  static const glassBorderBright = Color(0x60D4AF37);
 
-  static const cardSurface = Color(0xFF101726);
-  static const cardBorder = Color(0xFF1E293B);
+  static const cardSurface = Color(0xFF1C1815);
+  static const cardBorder = Color(0xFF4A3D2B);
 }
 
-/// Theme 2 (Classic Dark): Pure Carbon AMOLED Dark — zero blue tint, ultra-clean
-/// obsidian contrast with emerald-mint & cool steel accents.
+/// Theme 2 (Classic Basalt): Deeper charcoal basalt contrast with bronze accents.
 abstract final class ClassicDarkPalette {
-  static const bgTop = Color(0xFF090B0E);
-  static const bgMid = Color(0xFF0E1117);
-  static const bgBottom = Color(0xFF000000);
-  static const primary = Color(0xFF60A5FA);
-  static const secondary = Color(0xFF34D399);
-  static const cardSurface = Color(0xFF11141B);
-  static const cardBorder = Color(0xFF232733);
-  static const muted = Color(0xFF94A3B8);
+  static const bgTop = Color(0xFF14110F);
+  static const bgMid = Color(0xFF110E0C);
+  static const bgBottom = Color(0xFF0C0A09);
+  static const primary = Color(0xFFD4AF37);
+  static const secondary = Color(0xFF3E9C73);
+  static const cardSurface = Color(0xFF1A1613);
+  static const cardBorder = Color(0xFF3E3324);
+  static const muted = Color(0xFFB7AA96);
 }
 
 /// Builds Theme 1 (IceDragon Aurora), Theme 2 (Classic Dark), or Theme 3 (Crisp Light)
@@ -51,20 +51,20 @@ ThemeData buildAuroraTheme(String? fontFamily) {
       ).copyWith(
         primary: DarkGlassPalette.purple,
         secondary: DarkGlassPalette.cyan,
-        tertiary: const Color(0xFF8C7AFF),
-        surface: DarkGlassPalette.bgBottom,
-        surfaceContainer: DarkGlassPalette.cardSurface,
-        surfaceContainerHigh: const Color(0xFF12233C),
-        surfaceContainerHighest: const Color(0xFF1A3152),
-        onSurface: Colors.white,
+        tertiary: PersianColors.obsidian.bronzeAccent,
+        surface: PersianColors.obsidian.stoneCanvas,
+        surfaceContainer: PersianColors.obsidian.stoneSurface,
+        surfaceContainerHigh: PersianColors.obsidian.stoneElevated,
+        surfaceContainerHighest: const Color(0xFF312922),
+        onSurface: PersianColors.obsidian.textPrimary,
         onSurfaceVariant: DarkGlassPalette.muted,
-        outline: const Color(0xFF27456B),
+        outline: PersianColors.obsidian.stoneBorder,
         outlineVariant: DarkGlassPalette.cardBorder,
-        secondaryContainer: DarkGlassPalette.purple.withValues(alpha: 0.20),
-        onSecondaryContainer: Colors.white,
+        secondaryContainer: DarkGlassPalette.cyan.withValues(alpha: 0.24),
+        onSecondaryContainer: PersianColors.obsidian.textPrimary,
         primaryContainer: DarkGlassPalette.purple.withValues(alpha: 0.22),
-        onPrimaryContainer: const Color(0xFFE0FBFF),
-        onPrimary: const Color(0xFF031924),
+        onPrimaryContainer: PersianColors.obsidian.parchmentLight,
+        onPrimary: const Color(0xFF1A140B),
       );
   return _decorateTheme(
     ThemeData(
@@ -73,11 +73,12 @@ ThemeData buildAuroraTheme(String? fontFamily) {
       colorScheme: scheme,
       fontFamily: fontFamily,
       scaffoldBackgroundColor: DarkGlassPalette.bgBottom,
+      extensions: const [PersianColors.obsidian],
     ),
     appBarBg: DarkGlassPalette.bgTop,
     cardBg: DarkGlassPalette.cardSurface,
     cardBorder: DarkGlassPalette.cardBorder,
-    navBg: const Color(0xF0050C1A),
+    navBg: DarkGlassPalette.bgTop,
     focusBorder: DarkGlassPalette.purple,
     indicatorColor: DarkGlassPalette.purple.withValues(alpha: 0.24),
     muted: DarkGlassPalette.muted,
@@ -95,16 +96,16 @@ ThemeData buildClassicDarkTheme(String? fontFamily) {
         tertiary: DarkGlassPalette.mint,
         surface: ClassicDarkPalette.bgBottom,
         surfaceContainer: ClassicDarkPalette.cardSurface,
-        surfaceContainerHigh: const Color(0xFF1D2634),
-        surfaceContainerHighest: const Color(0xFF242F40),
-        onSurface: const Color(0xFFF1F5F9),
+        surfaceContainerHigh: const Color(0xFF231D18),
+        surfaceContainerHighest: const Color(0xFF2C251F),
+        onSurface: DarkGlassPalette.text,
         onSurfaceVariant: ClassicDarkPalette.muted,
-        outline: const Color(0xFF334155),
+        outline: ClassicDarkPalette.cardBorder,
         outlineVariant: ClassicDarkPalette.cardBorder,
         secondaryContainer: ClassicDarkPalette.primary.withValues(alpha: 0.22),
-        onSecondaryContainer: Colors.white,
+        onSecondaryContainer: DarkGlassPalette.text,
         primaryContainer: ClassicDarkPalette.primary.withValues(alpha: 0.24),
-        onPrimaryContainer: const Color(0xFFE6ECFF),
+        onPrimaryContainer: DarkGlassPalette.text,
       );
   return _decorateTheme(
     ThemeData(
@@ -113,11 +114,12 @@ ThemeData buildClassicDarkTheme(String? fontFamily) {
       colorScheme: scheme,
       fontFamily: fontFamily,
       scaffoldBackgroundColor: ClassicDarkPalette.bgBottom,
+      extensions: const [PersianColors.obsidian],
     ),
     appBarBg: ClassicDarkPalette.bgTop,
     cardBg: ClassicDarkPalette.cardSurface,
     cardBorder: ClassicDarkPalette.cardBorder,
-    navBg: const Color(0xF00F131B),
+    navBg: ClassicDarkPalette.bgTop,
     focusBorder: ClassicDarkPalette.primary,
     indicatorColor: ClassicDarkPalette.primary.withValues(alpha: 0.24),
     muted: ClassicDarkPalette.muted,
@@ -125,62 +127,67 @@ ThemeData buildClassicDarkTheme(String? fontFamily) {
 }
 
 ThemeData buildCrispLightTheme(String? fontFamily) {
+  final p = PersianColors.sunlit;
   final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF2563EB),
+    seedColor: p.goldAccent,
     brightness: Brightness.light,
   ).copyWith(
-    primary: const Color(0xFF2563EB),
-    secondary: const Color(0xFF0D9488),
-    tertiary: const Color(0xFF059669),
-    surface: const Color(0xFFF4F7FB),
-    surfaceContainer: Colors.white,
-    surfaceContainerHigh: const Color(0xFFEDF2F8),
-    surfaceContainerHighest: const Color(0xFFE2E8F0),
-    outlineVariant: const Color(0xFFDCE4F0),
+    primary: p.goldAccent,
+    secondary: p.lapisAccent,
+    tertiary: p.crimsonAccent,
+    surface: p.stoneCanvas,
+    surfaceContainer: p.stoneSurface,
+    surfaceContainerHigh: p.stoneElevated,
+    surfaceContainerHighest: p.parchmentDark,
+    onSurface: p.textPrimary,
+    onSurfaceVariant: p.textMuted,
+    outline: p.stoneBorder,
+    outlineVariant: p.stoneBorder,
   );
   final base = ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: scheme,
     fontFamily: fontFamily,
-    scaffoldBackgroundColor: const Color(0xFFF4F7FB),
+    scaffoldBackgroundColor: p.stoneCanvas,
+    extensions: const [PersianColors.sunlit],
   );
   return base.copyWith(
     appBarTheme: AppBarTheme(
-      backgroundColor: const Color(0xFFF3F6FC),
+      backgroundColor: p.stoneElevated,
       surfaceTintColor: Colors.transparent,
-      foregroundColor: scheme.onSurface,
+      foregroundColor: p.textPrimary,
       elevation: 0,
       centerTitle: false,
       titleTextStyle: base.textTheme.titleLarge?.copyWith(
         fontWeight: FontWeight.w700,
-        color: scheme.onSurface,
+        color: p.textPrimary,
       ),
     ),
     cardTheme: CardThemeData(
       elevation: 0,
-      color: Colors.white,
+      color: p.stoneSurface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: p.stoneBorder),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: const Color(0xF5FFFFFF),
+      backgroundColor: p.stoneSurface,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: scheme.primary.withValues(alpha: 0.14),
+      indicatorColor: p.goldAccent.withValues(alpha: 0.16),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Colors.white,
+      fillColor: p.stoneSurface,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFDCE4F0)),
+        borderSide: BorderSide(color: p.stoneBorder),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFDCE4F0)),
+        borderSide: BorderSide(color: p.stoneBorder),
       ),
     ),
   );

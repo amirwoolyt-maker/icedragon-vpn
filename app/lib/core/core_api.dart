@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'models.dart';
 import 'relay_test.dart';
+export 'dns_models.dart';
 
 /// Where the core's API listens and the local token that authorizes the
 /// app (`X-Local-Token`, read from `local-api.token` in the data folder).
@@ -346,7 +347,15 @@ class CoreApi {
 
   /// Turns the proxy on or off; off closes its port and gives Windows its
   /// own proxy setting back. The API keeps running.
-  Future<void> setPower(bool on) => _json('POST', '/api/power', {'on': on});
+  Future<void> setPower(bool on, {bool? browserProxy}) => _json('POST', '/api/power', {
+    'on': on,
+    'browser_proxy': ?browserProxy,
+  });
+
+  /// Arms or disarms browser extension proxy synchronization without toggling
+  /// the entire proxy engine off if already running.
+  Future<void> setBrowserProxyArmed(bool armed) =>
+      _json('POST', '/api/proxy/browser', {'armed': armed});
 
   /// Turns the proxy on as the app's auto-connect at startup: with the
   /// system proxy set, the core sets it only once a test passes.
@@ -683,6 +692,35 @@ class CoreApi {
     'preset_id': presetId,
     'custom_servers': customServers,
   });
+
+  /// Runs parallel latency/reachability/anti-poisoning DNS probes without
+  /// consuming manual test quotas.
+  Future<SmartDnsAutoResult> probeAutoDns({String probeDomain = ''}) async =>
+      SmartDnsAutoResult.fromJson(
+        await _json('POST', '/api/dns/auto-probe', {
+          if (probeDomain.isNotEmpty) 'probe_domain': probeDomain,
+        }, _slow),
+      );
+
+  /// Enables or disables standalone Core DNS-only forwarder & OS system DNS.
+  Future<SystemDnsStatus> setSystemDns({
+    required bool active,
+    String presetId = '',
+    List<String> customServers = const [],
+    bool refreshAuto = false,
+  }) async {
+    final json = await _json('POST', '/api/dns/system', {
+      'active': active,
+      if (presetId.isNotEmpty) 'preset_id': presetId,
+      if (customServers.isNotEmpty) 'custom_servers': customServers,
+      if (refreshAuto) 'refresh_auto': true,
+    }, _slow);
+    final inner = json['system_dns'];
+    if (inner is Map<String, Object?>) {
+      return SystemDnsStatus.fromJson(inner);
+    }
+    return SystemDnsStatus.fromJson(json);
+  }
 
   /// A country's flag (SVG) by its two-letter code, from the core: built
   /// in there, or downloaded once and kept. Null when it has none.

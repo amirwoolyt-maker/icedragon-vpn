@@ -1063,23 +1063,30 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(
-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      0,
-    );
+    expect(find.byKey(const Key('scroll_tab_vpn')), findsOneWidget);
+    expect(find.byKey(const Key('scroll_tab_dns')), findsOneWidget);
+    expect(find.byKey(const Key('scroll_tab_proxy')), findsOneWidget);
 
-    for (final (idx, icon) in [
-      (1, Icons.settings_outlined),
-      (0, Icons.home_outlined),
-    ]) {
-      await tester.tap(find.byIcon(icon));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        idx,
-      );
-    }
+    await tester.tap(find.byKey(const Key('scroll_tab_dns')));
+    await tester.pump();
+    expect(settings.homeConnectionMode, 'dns');
+
+    await tester.tap(find.byKey(const Key('scroll_tab_proxy')));
+    await tester.pump();
+    expect(settings.homeConnectionMode, 'proxy');
+
+    await tester.tap(find.byKey(const Key('scroll_tab_vpn')));
+    await tester.pump();
+    expect(settings.homeConnectionMode, 'vpn');
+
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('General'), findsWidgets);
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('scroll_tab_vpn')), findsOneWidget);
 
     await core.setOn(true);
     expect(api.on, isTrue);

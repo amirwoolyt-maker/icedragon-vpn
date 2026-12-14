@@ -3,7 +3,7 @@
 
 export function createMessageHandler(engine) {
   const actions = {
-    state: () => engine.getState(),
+    state: () => engine.reconcileProxyState(),
     refresh: () => engine.refresh(),
     connect: () => engine.connect(),
     disconnect: () => engine.disconnect(),

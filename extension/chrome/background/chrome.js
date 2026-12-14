@@ -3,46 +3,59 @@
 
 import { Engine } from "../shared/engine.js";
 import { createMessageHandler } from "../shared/messages.js";
-import { generatePac } from "../shared/routing.js";
+import { createChromeProxyAdapter } from "../shared/chrome_proxy.js";
+import { CORE } from "../shared/constants.js";
 
 const api = chrome;
+const EVENTS_URL = CORE.statusUrl.replace(/\/status$/, "/events");
+
+function setIcon(on) {
+  const s = on ? "" : "-off";
+  api.action?.setIcon?.({
+    path: {
+      16: `assets/icons/icon${s}16.png`,
+      32: `assets/icons/icon${s}32.png`,
+      48: `assets/icons/icon${s}48.png`,
+    },
+  });
+}
+
+const proxy = createChromeProxyAdapter(api.proxy.settings, setIcon);
 
 const storage = {
   get: (keys) => api.storage.local.get(keys),
   set: (obj) => api.storage.local.set(obj),
 };
 
-const proxy = {
-  async enable({ host, port, routeCfg }) {
-    const data = generatePac({ host, port }, routeCfg);
-    await api.proxy.settings.set({ value: { mode: "pac_script", pacScript: { data, mandatory: true } }, scope: "regular" });
-    setIcon(true);
-  },
-  async disable() {
-    await api.proxy.settings.clear({ scope: "regular" });
-    setIcon(false);
-  },
-};
-
 const privacy = {
-  async protect(on) {
+  async apply(cfg) {
+    try {
+      const p = api.privacy?.network?.webRTCIPHandlingPolicy;
+      if (!p || !cfg?.webrtcProtect) return;
+      await p.set({ value: "disable_non_proxied_udp" });
+    } catch {
+      /* optional */
+    }
+  },
+  async restore() {
     try {
       const p = api.privacy?.network?.webRTCIPHandlingPolicy;
       if (!p) return;
-      if (on) await p.set({ value: "disable_non_proxied_udp" });
-      else await p.clear({});
+      await p.clear({});
     } catch {
       /* optional */
     }
   },
 };
 
-function setIcon(on) {
-  const s = on ? "" : "-off";
-  api.action.setIcon({ path: { 16: `assets/icons/icon${s}16.png`, 32: `assets/icons/icon${s}32.png`, 48: `assets/icons/icon${s}48.png` } });
-}
-
-const engine = new Engine({ storage, proxy, privacy });
+const engine = new Engine({ storage, proxy, privacy }, {
+  onChange: (state) => {
+    setIcon(
+      (state.conn.status === "connected" && state.core.kind === "ready") ||
+      Boolean(state.conn.browserControlled)
+    );
+  },
+});
 const handle = createMessageHandler(engine);
 
 api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -50,10 +63,84 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true;
 });
 
+if (api.proxy?.settings?.onChange) {
+  api.proxy.settings.onChange.addListener(() => {
+    engine.reconcileProxyState();
+  });
+}
+
 api.alarms.create("icedragon-tick", { periodInMinutes: 1 });
 api.alarms.onAlarm.addListener((a) => {
-  if (a.name === "icedragon-tick") engine.tick();
+  if (a.name === "icedragon-tick") {
+    engine.tick();
+    ensureEventStream();
+  }
 });
-api.runtime.onStartup.addListener(() => engine.maybeAutoConnect());
+api.runtime.onStartup.addListener(() => {
+  engine.maybeAutoConnect();
+  ensureEventStream();
+});
+api.runtime.onInstalled?.addListener(() => {
+  engine.refresh();
+  ensureEventStream();
+});
 
-engine.ready.then(() => setIcon(engine.s.conn.status === "connected"));
+let sseAbort = null;
+let sseRunning = false;
+let sseRetryDelay = 1500;
+
+async function ensureEventStream() {
+  if (sseRunning) return;
+  sseRunning = true;
+  try {
+    while (true) {
+      sseAbort = new AbortController();
+      try {
+        const res = await fetch(EVENTS_URL, { cache: "no-store", credentials: "omit", signal: sseAbort.signal });
+        if (!res.ok || !res.body) {
+          await engine.refresh();
+          throw new Error(`sse status ${res.status}`);
+        }
+        sseRetryDelay = 1500;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() || "";
+          for (const frame of frames) {
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("data: ")) {
+                try {
+                  const json = JSON.parse(line.slice(6));
+                  await engine.applyCoreSnapshot(json);
+                } catch {
+                  // ignore malformed event frame
+                }
+              }
+            }
+          }
+        }
+        // Stream ended (Core stopped or restarted) -> immediately clear proxy if down.
+        await engine.refresh();
+      } catch {
+        await engine.refresh();
+      }
+      await new Promise((r) => setTimeout(r, sseRetryDelay));
+      sseRetryDelay = Math.min(sseRetryDelay * 2, 15000);
+    }
+  } finally {
+    sseRunning = false;
+  }
+}
+
+engine.ready.then(() => {
+  setIcon(
+    (engine.s.conn.status === "connected" && engine.s.core.kind === "ready") ||
+    Boolean(engine.s.conn.browserControlled)
+  );
+  ensureEventStream();
+});

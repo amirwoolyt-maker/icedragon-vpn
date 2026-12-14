@@ -12,6 +12,8 @@ import (
 // serve listens on the service's channel for the users that users names,
 // again after a failure, until the server closes.
 func serve(server *Server, users func() []string) {
+	// Recover any OS system DNS backup left behind if the service died abruptly.
+	_ = clearOSSystemDNS()
 	for {
 		ln, err := tunapi.Listen(users())
 		if err != nil {

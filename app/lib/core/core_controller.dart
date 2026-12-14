@@ -251,14 +251,18 @@ class CoreController extends ChangeNotifier {
 
   /// Turns the proxy on or off ([turnOn] on the phone, the core's API on the
   /// computer) and waits, briefly, until the core reports it.
-  Future<void> setOn(bool on) => _act(() async {
+  Future<void> setOn(bool on, {bool? browserProxy}) => _act(() async {
     if (on && Updates.isCriticalLocked) {
       return;
     }
     switchingProxy = true;
     notifyListeners();
     try {
-      await (turnOn ?? _require().setPower)(on);
+      if (turnOn != null) {
+        await turnOn!(on);
+      } else {
+        await _require().setPower(on, browserProxy: browserProxy);
+      }
       final api = _require();
       for (var i = 0; i < 20; i++) {
         final next = await api.status();
@@ -272,6 +276,9 @@ class CoreController extends ChangeNotifier {
       switchingProxy = false;
     }
   });
+
+  Future<void> setBrowserProxyArmed(bool armed) =>
+      _act(() => _require().setBrowserProxyArmed(armed));
 
   /// The user is looking (the app came to the front): the core tries the
   /// next connection at once instead of waiting after a failure. At most
@@ -594,6 +601,27 @@ class CoreController extends ChangeNotifier {
   }) => _act(
     () => _require().applySmartDns(presetId, customServers: customServers),
   );
+
+  Future<SmartDnsAutoResult> probeAutoDns({String probeDomain = ''}) =>
+      _require().probeAutoDns(probeDomain: probeDomain);
+
+  Future<SystemDnsStatus> setSystemDns({
+    required bool active,
+    String presetId = '',
+    List<String> customServers = const [],
+    bool refreshAuto = false,
+  }) async {
+    late SystemDnsStatus res;
+    await _act(() async {
+      res = await _require().setSystemDns(
+        active: active,
+        presetId: presetId,
+        customServers: customServers,
+        refreshAuto: refreshAuto,
+      );
+    });
+    return res;
+  }
 
   @override
   void dispose() {

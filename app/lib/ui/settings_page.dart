@@ -15,6 +15,7 @@ import '../core/tun_service.dart';
 import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/connection_doctor.dart';
+import '../mobile/dns_catalog.dart';
 import '../mobile/mobile_strings.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
@@ -34,14 +35,38 @@ Future<String?> Function(String title, String label) pickProgramFile = (
   label,
 ) => DesktopBridge.pickProgram(title: title, label: label);
 
-/// The DNS presets the web dashboard offers (core/internal/service/web/app.js).
-const _dnsPresets = <String, List<String>>{
-  'system': [],
-  'auto': [
-    'https://1.1.1.1/dns-query',
-    'https://8.8.8.8/dns-query',
-    'https://9.9.9.9/dns-query',
-  ],
+/// The DNS presets: legacy dashboard presets merged with the consolidated SmartDNS catalog.
+final Map<String, List<String>> _dnsPresets = () {
+  final out = <String, List<String>>{
+    'system': const [],
+    'auto': const [
+      'https://1.1.1.1/dns-query',
+      'https://8.8.8.8/dns-query',
+      'https://9.9.9.9/dns-query',
+    ],
+  };
+  for (final e in DnsCatalog.builtinProviders) {
+    out[e.id] = e.resolverSpecs;
+  }
+  const legacy = <String, List<String>>{
+    'cloudflare': ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'],
+    'google': ['https://8.8.8.8/dns-query', 'https://8.8.4.4/dns-query'],
+    'quad9': ['https://9.9.9.9/dns-query', 'https://149.112.112.112/dns-query'],
+    'cloudflare_dot': ['tls://1.1.1.1', 'tls://1.0.0.1'],
+    'opendns': ['208.67.222.222', '208.67.220.220'],
+    'cleanbrowsing': ['185.228.168.9', '185.228.169.9'],
+    'shecan': ['178.22.122.100', '185.51.200.2'],
+    'electro': ['78.157.42.100', '78.157.42.101'],
+    'begzar': ['185.55.226.26', '185.55.225.25'],
+    'radar_game': ['10.202.10.10'],
+  };
+  for (final e in legacy.entries) {
+    out.putIfAbsent(e.key, () => e.value);
+  }
+  return out;
+}();
+
+const _legacyDnsSpecs = <String, List<String>>{
   'cloudflare': ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'],
   'google': ['https://8.8.8.8/dns-query', 'https://8.8.4.4/dns-query'],
   'quad9': ['https://9.9.9.9/dns-query', 'https://149.112.112.112/dns-query'],
@@ -585,6 +610,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   core: _core,
                   config: _config!,
                   onSaveConfig: _save,
+                  settings: widget.settings,
                 ),
                 SettingsSection.telegramProxy => TelegramProxySettingsPanel(
                   core: _core,
@@ -1686,28 +1712,35 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _dns(AppLocalizations l) {
     final servers = _list(['dns', 'servers']);
+    final joined = servers.join(',');
     final saved =
         _dnsPresets.entries
-            .where((e) => e.value.join(',') == servers.join(','))
+            .where((e) => e.value.join(',') == joined)
+            .firstOrNull
+            ?.key ??
+        _legacyDnsSpecs.entries
+            .where((e) => e.value.join(',') == joined)
             .firstOrNull
             ?.key ??
         'custom';
     final preset = _dnsPreset ?? saved;
-    final names = {
+    final names = <String, String>{
       'system': l.dnsSystem,
       'auto': l.dnsAuto,
-      'cloudflare': 'Cloudflare',
-      'google': 'Google',
-      'quad9': 'Quad9',
-      'cloudflare_dot': 'Cloudflare (DNS over TLS)',
-      'opendns': 'OpenDNS',
-      'cleanbrowsing': 'CleanBrowsing',
-      'shecan': 'Shecan',
-      'electro': 'Electro',
-      'begzar': 'Begzar',
-      'radar_game': 'Radar Game',
+      for (final e in DnsCatalog.builtinProviders)
+        e.id: '${e.name} (${e.protocolLabel})',
       'custom': l.dnsCustom,
     };
+    names.putIfAbsent('cloudflare', () => 'Cloudflare');
+    names.putIfAbsent('google', () => 'Google');
+    names.putIfAbsent('quad9', () => 'Quad9');
+    names.putIfAbsent('cloudflare_dot', () => 'Cloudflare (DNS over TLS)');
+    names.putIfAbsent('opendns', () => 'OpenDNS');
+    names.putIfAbsent('cleanbrowsing', () => 'CleanBrowsing');
+    names.putIfAbsent('shecan', () => 'Shecan');
+    names.putIfAbsent('electro', () => 'Electro');
+    names.putIfAbsent('begzar', () => 'Begzar');
+    names.putIfAbsent('radar_game', () => 'Radar Game');
     return Panel(
       title: l.sectionDns,
       icon: Icons.dns_rounded,
@@ -2078,8 +2111,14 @@ class _SettingsPageState extends State<SettingsPage> {
   void _openExtensionFolder() {
     try {
       final appDir = File(Platform.resolvedExecutable).parent.path;
-      final extDir = Directory('$appDir${Platform.pathSeparator}extension');
-      if (extDir.existsSync()) {
+      final sep = Platform.pathSeparator;
+      final candidates = <Directory>[
+        if (Platform.isMacOS)
+          Directory('$appDir$sep..${sep}Resources${sep}extension'),
+        Directory('$appDir${sep}extension'),
+      ];
+      for (final extDir in candidates) {
+        if (!extDir.existsSync()) continue;
         if (Platform.isWindows) {
           Process.run('explorer.exe', [extDir.path]);
           return;

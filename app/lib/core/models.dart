@@ -2,6 +2,9 @@
 // are lenient: a missing or mistyped field becomes an empty value, so a
 // newer core never crashes the app.
 
+import 'dns_models.dart';
+export 'dns_models.dart';
+
 part 'models_more.dart';
 
 String _str(Object? v) => v is String ? v : '';
@@ -504,7 +507,17 @@ class CoreStatus {
         final m? => TgProxyStats.fromJson(m),
         null => null,
       },
-      smartDnsPreset = _str(j['smart_dns_preset']);
+      smartDnsPreset = _str(j['smart_dns_preset']),
+      proxyReady = j.containsKey('proxy_ready')
+          ? _bool(j['proxy_ready'])
+          : (_phase(_str(_map(j['state'])['phase'])) == Phase.running &&
+                _mapOrNull(j['proxy']) != null &&
+                _str(j['engine_mode']) != 'tg_proxy'),
+      browserProxyArmed = _bool(j['browser_proxy_armed']),
+      systemDns = switch (_mapOrNull(j['system_dns'])) {
+        final m? => SystemDnsStatus.fromJson(m),
+        null => null,
+      };
 
   final EngineState state;
   final ProxyInfo? proxy;
@@ -628,6 +641,9 @@ class CoreStatus {
   final VpnProfile? activeProfile;
   final TgProxyStats? telegramProxy;
   final String smartDnsPreset;
+  final bool proxyReady;
+  final bool browserProxyArmed;
+  final SystemDnsStatus? systemDns;
 
   int get totalAccounts => accountCounts['total'] ?? 0;
   int get readyAccounts => accountCounts[AccountStatus.ready] ?? 0;

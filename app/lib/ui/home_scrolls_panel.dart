@@ -1,0 +1,1690 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../app_settings.dart';
+import '../core/android_core.dart';
+import '../core/core_controller.dart';
+import '../core/models.dart';
+import '../l10n/app_localizations.dart';
+import '../mobile/dns_catalog.dart';
+import 'country_names.dart';
+import 'local_country_names.dart';
+import 'multi_engine_sections.dart';
+import 'persian_theme_widgets.dart';
+import 'qr_code.dart';
+import 'widgets.dart';
+
+/// Pure helpers governing Select-First / Disconnect-First staging across
+/// the three ancient parchment scrolls (`VPN`, `DNS`, `Proxy`).
+class StagingOrchestrator {
+  /// Returns which scroll currently owns the live/active connection, or `null`
+  /// when completely disconnected.
+  static PersianScrollTab? activeConnectedScroll(
+    CoreStatus? status,
+    AppSettings settings, {
+    bool androidDnsOnly = false,
+  }) {
+    final dnsActive =
+        androidDnsOnly ||
+        (status?.systemDns?.active ?? false) ||
+        (settings.homeDnsEnabled && !(status?.proxyOn ?? false));
+    if (dnsActive) return PersianScrollTab.dns;
+
+    if (status != null && status.proxyOn) {
+      if (status.engineMode == 'tg_proxy' || status.browserProxyArmed) {
+        return PersianScrollTab.proxy;
+      }
+      return PersianScrollTab.vpn;
+    }
+    return null;
+  }
+
+  static PersianScrollTab selectedScrollTab(AppSettings settings) {
+    return switch (settings.homeConnectionMode) {
+      'dns' => PersianScrollTab.dns,
+      'proxy' || 'tg_proxy' => PersianScrollTab.proxy,
+      _ => PersianScrollTab.vpn,
+    };
+  }
+
+  /// True when a connection is running AND the user has staged a different
+  /// scroll or target while keeping Disconnect-First discipline intact.
+  static bool hasStagedDiffWhileConnected(
+    CoreStatus? status,
+    AppSettings settings, {
+    bool androidDnsOnly = false,
+  }) {
+    final active = activeConnectedScroll(
+      status,
+      settings,
+      androidDnsOnly: androidDnsOnly,
+    );
+    if (active == null) return false;
+    final selected = selectedScrollTab(settings);
+    if (active != selected) return true;
+
+    if (active == PersianScrollTab.vpn && status != null) {
+      final stagedEngine = settings.stagedVpnEngine;
+      if (stagedEngine == 'profiles') {
+        if (status.engineMode != 'profiles') return true;
+        if (settings.stagedProfileId.isNotEmpty &&
+            settings.stagedProfileId != (status.activeProfile?.id ?? '')) {
+          return true;
+        }
+      } else if (stagedEngine == 'mozilla') {
+        if (status.engineMode != 'mozilla') return true;
+        final stagedLoc = settings.stagedMozillaCountry == 'REC'
+            ? ''
+            : settings.stagedMozillaCountry;
+        final activeLoc = status.selection == 'REC' ? '' : status.selection;
+        if (stagedLoc != activeLoc) return true;
+      }
+    } else if (active == PersianScrollTab.proxy && status != null) {
+      final sub = settings.stagedProxySubMode;
+      final isTg = status.engineMode == 'tg_proxy';
+      if ((sub == 'telegram') != isTg) return true;
+    } else if (active == PersianScrollTab.dns) {
+      final activePreset = status?.systemDns?.presetId ?? '';
+      if (activePreset.isNotEmpty &&
+          settings.stagedDnsPresetId.isNotEmpty &&
+          activePreset != settings.stagedDnsPresetId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Executes the SINGLE primary Power orb action:
+  /// - If anything is connected (VPN / Proxy / DNS): disconnects cleanly first.
+  /// - If disconnected: activates ONLY the currently staged scroll target.
+  static Future<void> handleMasterPowerTap(
+    BuildContext context, {
+    required CoreController core,
+    required AppSettings settings,
+    required bool androidDnsOnly,
+    VoidCallback? onDnsStateChanged,
+    ValueChanged<String>? onError,
+  }) async {
+    final active = activeConnectedScroll(
+      core.status,
+      settings,
+      androidDnsOnly: androidDnsOnly,
+    );
+
+    if (active != null) {
+      // Strict Disconnect-First: turn OFF whichever backend is running.
+      try {
+        if (Platform.isAndroid && await AndroidCore.isDnsOnly()) {
+          await AndroidCore.setDnsOn(false);
+        }
+        if (!Platform.isAndroid && (core.status?.systemDns?.active ?? false)) {
+          await core.setSystemDns(active: false);
+        }
+        settings.update(homeDnsEnabled: false);
+        if (core.status?.proxyOn ?? false) {
+          await core.setOn(false);
+        }
+        await core.refresh();
+        onDnsStateChanged?.call();
+      } on Exception catch (e) {
+        onError?.call(e.toString());
+      }
+      return;
+    }
+
+    // Disconnected -> Activate ONLY the currently staged scroll & target.
+    final targetTab = selectedScrollTab(settings);
+    try {
+      switch (targetTab) {
+        case PersianScrollTab.vpn:
+          await _connectStagedVpn(core, settings);
+        case PersianScrollTab.dns:
+          await _connectStagedDns(core, settings);
+        case PersianScrollTab.proxy:
+          await _connectStagedProxy(core, settings);
+      }
+      await core.refresh();
+      onDnsStateChanged?.call();
+    } on Exception catch (e) {
+      onError?.call(e.toString());
+    }
+  }
+
+  static Future<void> _connectStagedVpn(
+    CoreController core,
+    AppSettings settings,
+  ) async {
+    settings.update(homeDnsEnabled: false);
+    if (Platform.isAndroid) {
+      await AndroidCore.setMode('vpn');
+    }
+
+    final stagedEngine = settings.stagedVpnEngine;
+    final currentEngine = core.status?.engineMode ?? 'mozilla';
+    if (stagedEngine == 'profiles' ||
+        (stagedEngine.isEmpty &&
+            currentEngine == 'profiles' &&
+            settings.stagedProfileId.isNotEmpty)) {
+      await core.activateProfile(
+        settings.stagedProfileId,
+        engineMode: 'profiles',
+      );
+    } else {
+      if (currentEngine != 'mozilla') {
+        await core.activateProfile('', engineMode: 'mozilla');
+      }
+      final desiredCountry = settings.stagedMozillaCountry == 'REC'
+          ? ''
+          : settings.stagedMozillaCountry;
+      if (desiredCountry != (core.status?.selection ?? '')) {
+        await core.setLocation(desiredCountry);
+      }
+    }
+    await core.setOn(true, browserProxy: false);
+  }
+
+  static Future<void> _connectStagedDns(
+    CoreController core,
+    AppSettings settings,
+  ) async {
+    var presetId = settings.stagedDnsPresetId.trim();
+    if (presetId.isEmpty) presetId = 'auto';
+
+    var dnsName = settings.homeDnsName;
+    var dnsSpecs = settings.homeDnsServers;
+    var fallbackIps = settings.homeDnsFallbackIps;
+
+    if (presetId == 'auto') {
+      final res = await core.probeAutoDns();
+      if (res.healthyCount == 0 || res.resolverSpecs.isEmpty) {
+        throw Exception('No reachable healthy DNS servers found during probe.');
+      }
+      dnsName = res.selectedName;
+      dnsSpecs = res.resolverSpecs;
+      fallbackIps = res.udpServers;
+      settings.update(
+        homeDnsName: dnsName,
+        homeDnsServers: dnsSpecs,
+        homeDnsFallbackIps: fallbackIps,
+        lastAutoDnsName: res.selectedName,
+        lastAutoDnsProtocol: res.protocol,
+        lastAutoDnsLatencyMs: res.latencyMs,
+        lastAutoDnsLossPercent: res.lossPercent,
+        lastAutoDnsEndpoint: res.endpoint,
+      );
+    } else if (presetId != 'custom') {
+      final entry = DnsCatalog.findById(presetId);
+      if (entry != null) {
+        dnsName = entry.name;
+        dnsSpecs = entry.resolverSpecs;
+        fallbackIps = entry.fallbackIps;
+        settings.update(
+          homeDnsName: dnsName,
+          homeDnsServers: dnsSpecs,
+          homeDnsFallbackIps: fallbackIps,
+        );
+      }
+    }
+
+    if (Platform.isAndroid) {
+      if (presetId != 'auto') {
+        try {
+          await core.applySmartDns(
+            presetId == 'custom' ? 'custom' : presetId,
+            customServers: dnsSpecs,
+          );
+        } on Exception {
+          // Core API optional while CoreService starts DNS-only tunnel.
+        }
+      }
+      settings.update(homeDnsEnabled: true);
+      await settings.flush();
+      await AndroidCore.setDnsOn(true);
+    } else {
+      await core.setSystemDns(
+        active: true,
+        presetId: presetId,
+        customServers: presetId == 'custom' ? dnsSpecs : const [],
+      );
+      settings.update(homeDnsEnabled: true);
+    }
+  }
+
+  static Future<void> _connectStagedProxy(
+    CoreController core,
+    AppSettings settings,
+  ) async {
+    settings.update(homeDnsEnabled: false);
+    final sub = settings.stagedProxySubMode;
+    if (sub == 'telegram') {
+      await core.activateProfile('', engineMode: 'tg_proxy');
+      await core.setOn(true, browserProxy: false);
+      return;
+    }
+
+    // Standard Browser / Extension Proxy
+    if (Platform.isAndroid) {
+      await AndroidCore.setMode('proxy');
+    } else if ((core.status?.systemProxySet ?? false) ||
+        (core.status?.tunMode ?? false)) {
+      await core.setSystemProxy('clear');
+    }
+
+    final stagedEngine = settings.stagedVpnEngine;
+    final currentEngine = core.status?.engineMode ?? 'mozilla';
+    final useProfiles =
+        (stagedEngine == 'profiles' && settings.stagedProfileId.isNotEmpty) ||
+        (stagedEngine == 'profiles' &&
+            currentEngine == 'profiles' &&
+            core.status?.activeProfile != null) ||
+        (stagedEngine.isEmpty &&
+            currentEngine == 'profiles' &&
+            settings.stagedProfileId.isNotEmpty);
+
+    if (useProfiles) {
+      if (currentEngine != 'profiles' ||
+          (settings.stagedProfileId.isNotEmpty &&
+              settings.stagedProfileId !=
+                  (core.status?.activeProfile?.id ?? ''))) {
+        await core.activateProfile(
+          settings.stagedProfileId,
+          engineMode: 'profiles',
+        );
+      }
+    } else {
+      if (currentEngine != 'mozilla') {
+        await core.activateProfile('', engineMode: 'mozilla');
+      }
+      final desiredCountry = settings.stagedMozillaCountry == 'REC'
+          ? ''
+          : settings.stagedMozillaCountry;
+      if (desiredCountry != (core.status?.selection ?? '')) {
+        await core.setLocation(desiredCountry);
+      }
+    }
+    await core.setOn(true, browserProxy: true);
+  }
+}
+
+/// Interactive Ancient Persian Scroll Workspace showing the staged/active items
+/// for the selected scroll (`VPN`, `DNS`, or `Proxy`) with strict Select-First.
+class HomeScrollContent extends StatefulWidget {
+  const HomeScrollContent({
+    super.key,
+    required this.tab,
+    required this.core,
+    required this.settings,
+    required this.androidDnsOnly,
+    this.onNotify,
+  });
+
+  final PersianScrollTab tab;
+  final CoreController core;
+  final AppSettings settings;
+  final bool androidDnsOnly;
+  final ValueChanged<String>? onNotify;
+
+  @override
+  State<HomeScrollContent> createState() => _HomeScrollContentState();
+}
+
+class _HomeScrollContentState extends State<HomeScrollContent> {
+  String _vpnCategory = 'all'; // all | mozilla | warp | v2ray
+  String _vpnSearch = '';
+  DnsCategory? _dnsCategory;
+  bool _probingAuto = false;
+  bool _loadingProfiles = false;
+  bool _loadingTg = false;
+  ProfileList? _profileList;
+  LocationList? _locationList;
+  TgProxyStatusView? _tgStatus;
+  final TextEditingController _customDnsNameCtrl = TextEditingController();
+  final TextEditingController _customDnsServersCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScrollContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tab != widget.tab) {
+      _loadData();
+    }
+  }
+
+  @override
+  void dispose() {
+    _customDnsNameCtrl.dispose();
+    _customDnsServersCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _probeAutoOnly() async {
+    if (_probingAuto) return;
+    setState(() => _probingAuto = true);
+    try {
+      final res = await widget.core.probeAutoDns();
+      if (res.healthyCount > 0) {
+        widget.settings.update(
+          stagedDnsPresetId: 'auto',
+          homeDnsName: res.selectedName,
+          homeDnsServers: res.resolverSpecs,
+          homeDnsFallbackIps: res.udpServers,
+          lastAutoDnsName: res.selectedName,
+          lastAutoDnsProtocol: res.protocol,
+          lastAutoDnsLatencyMs: res.latencyMs,
+          lastAutoDnsLossPercent: res.lossPercent,
+          lastAutoDnsEndpoint: res.endpoint,
+        );
+      }
+    } on Exception catch (e) {
+      widget.onNotify?.call('$e');
+    } finally {
+      if (mounted) setState(() => _probingAuto = false);
+    }
+  }
+
+  Future<void> _loadData() async {
+    if (widget.tab == PersianScrollTab.vpn) {
+      if (_loadingProfiles) return;
+      setState(() => _loadingProfiles = true);
+      try {
+        final list = await widget.core.listProfiles();
+        LocationList? locs;
+        try {
+          locs = await widget.core.call((api) => api.locations());
+        } on Exception {
+          // Accounts may not be signed in yet.
+        }
+        if (mounted) {
+          setState(() {
+            _profileList = list;
+            if (locs != null) _locationList = locs;
+          });
+        }
+      } on Exception {
+        // Core may still be starting.
+      } finally {
+        if (mounted) setState(() => _loadingProfiles = false);
+      }
+    } else if (widget.tab == PersianScrollTab.proxy) {
+      if (_loadingTg) return;
+      setState(() => _loadingTg = true);
+      try {
+        final st = await widget.core.tgProxyStatus();
+        if (mounted) setState(() => _tgStatus = st);
+      } on Exception {
+        // Core may still be starting.
+      } finally {
+        if (mounted) setState(() => _loadingTg = false);
+      }
+    }
+  }
+
+  void _notifyStaged(String targetName) {
+    final active = StagingOrchestrator.activeConnectedScroll(
+      widget.core.status,
+      widget.settings,
+      androidDnsOnly: widget.androidDnsOnly,
+    );
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final msg = active != null
+        ? (isFa
+              ? '«$targetName» انتخاب شد — برای اتصال، ابتدا دکمه خاموش/روشن بالا را بزنید.'
+              : 'Staged "$targetName" — press the top Power button to disconnect first.')
+        : (isFa
+              ? '«$targetName» انتخاب شد — دکمه خاموش/روشن بالا را بزنید.'
+              : 'Staged "$targetName" — press Power above to connect.');
+    if (widget.onNotify != null) {
+      widget.onNotify!(msg);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PersianColors.of(context);
+    final active = StagingOrchestrator.activeConnectedScroll(
+      widget.core.status,
+      widget.settings,
+      androidDnsOnly: widget.androidDnsOnly,
+    );
+    final hasDiff = StagingOrchestrator.hasStagedDiffWhileConnected(
+      widget.core.status,
+      widget.settings,
+      androidDnsOnly: widget.androidDnsOnly,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hasDiff && active != null) ...[
+          _DisconnectFirstBanner(activeTab: active, stagedTab: widget.tab),
+          const SizedBox(height: 10),
+        ],
+        CustomPaint(
+          size: const Size(double.infinity, 14),
+          painter: TileworkFriezePainter(color: c.goldAccent),
+        ),
+        const SizedBox(height: 10),
+        switch (widget.tab) {
+          PersianScrollTab.vpn => _buildVpnScroll(context),
+          PersianScrollTab.dns => _buildDnsScroll(context),
+          PersianScrollTab.proxy => _buildProxyScroll(context),
+        },
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. VPN SCROLL (Mozilla + WARP/MASQUE + V2Ray & Multi-Protocol)
+  // ---------------------------------------------------------------------------
+  Widget _buildVpnScroll(BuildContext context) {
+    final c = PersianColors.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final status = widget.core.status;
+    final activeScroll = StagingOrchestrator.activeConnectedScroll(
+      status,
+      widget.settings,
+      androidDnsOnly: widget.androidDnsOnly,
+    );
+    final isVpnConnected = activeScroll == PersianScrollTab.vpn;
+
+    final profiles = _profileList?.profiles ?? const <VpnProfile>[];
+    final warpProfiles = profiles
+        .where((p) => p.protocol == 'warp' || p.protocol == 'masque')
+        .toList();
+    final v2rayProfiles = profiles
+        .where((p) => p.protocol != 'warp' && p.protocol != 'masque')
+        .toList();
+    final countries = _locationList?.locations ?? const <Location>[];
+
+    final stagedEngine = widget.settings.stagedVpnEngine.isEmpty
+        ? (status?.engineMode == 'profiles' ? 'profiles' : 'mozilla')
+        : widget.settings.stagedVpnEngine;
+    final stagedCountry = widget.settings.stagedMozillaCountry;
+    final stagedProfileId = widget.settings.stagedProfileId.isNotEmpty
+        ? widget.settings.stagedProfileId
+        : (_profileList?.activeProfileId ?? status?.activeProfile?.id ?? '');
+
+    final q = _vpnSearch.trim().toLowerCase();
+    bool matchesSearch(String text) =>
+        q.isEmpty || text.toLowerCase().contains(q);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in [
+              ('all', isFa ? 'همه' : 'All'),
+              ('mozilla', 'Mozilla'),
+              ('warp', 'WARP / MASQUE'),
+              ('v2ray', 'V2Ray & Multi-Protocol'),
+            ])
+              ChoiceChip(
+                key: Key('vpn_cat_${item.$1}'),
+                label: Text(item.$2),
+                selected: _vpnCategory == item.$1,
+                onSelected: (_) => setState(() => _vpnCategory = item.$1),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                decoration: InputDecoration(
+                  hintText: isFa
+                      ? 'جستجوی کشور یا سرور…'
+                      : 'Search country, server or protocol…',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  isDense: true,
+                ),
+                onChanged: (v) => setState(() => _vpnSearch = v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await showProfileImportDialog(
+                  context,
+                  widget.core,
+                  activateOnImport: false,
+                );
+                await _loadData();
+                if (!mounted) return;
+                final latest = _profileList?.profiles;
+                if (latest != null && latest.isNotEmpty) {
+                  final p = latest.last;
+                  widget.settings.update(
+                    stagedVpnEngine: 'profiles',
+                    stagedProfileId: p.id,
+                  );
+                  _notifyStaged(p.name);
+                }
+              },
+              icon: const Icon(Icons.add_link_rounded, size: 17),
+              label: Text(isFa ? 'افزودن' : 'Import'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        if (_vpnCategory == 'all' || _vpnCategory == 'warp') ...[
+          _SectionTitle(
+            title: isFa
+                ? 'کلودفلر WARP و MASQUE (HTTP/3)'
+                : 'Cloudflare WARP & MASQUE (HTTP/3)',
+            ink: c.goldAccent,
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final p = await widget.core.registerWarp(
+                        activate: false,
+                        mode: 'wireguard',
+                      );
+                      await _loadData();
+                      widget.settings.update(
+                        stagedVpnEngine: 'profiles',
+                        stagedProfileId: p.id,
+                      );
+                      _notifyStaged(p.name);
+                    } on Exception catch (e) {
+                      widget.onNotify?.call('$e');
+                    }
+                  },
+                  icon: const Icon(Icons.cloud_outlined, size: 16),
+                  label: Text(
+                    isFa ? 'ثبت WARP رایگان' : 'Add WARP (WireGuard)',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final p = await widget.core.registerWarp(
+                        activate: false,
+                        mode: 'masque',
+                      );
+                      await _loadData();
+                      widget.settings.update(
+                        stagedVpnEngine: 'profiles',
+                        stagedProfileId: p.id,
+                      );
+                      _notifyStaged(p.name);
+                    } on Exception catch (e) {
+                      widget.onNotify?.call('$e');
+                    }
+                  },
+                  icon: const Icon(Icons.speed_rounded, size: 16),
+                  label: Text(
+                    isFa ? 'ثبت MASQUE' : 'Add MASQUE (HTTP/3)',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final p in warpProfiles.where(
+            (e) => matchesSearch('${e.name} ${e.protocol} ${e.server}'),
+          ))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _VpnProfileTile(
+                profile: p,
+                isConnected:
+                    isVpnConnected &&
+                    status?.engineMode == 'profiles' &&
+                    status?.activeProfile?.id == p.id,
+                isStaged:
+                    stagedEngine == 'profiles' && stagedProfileId == p.id,
+                onTap: () {
+                  widget.settings.update(
+                    stagedVpnEngine: 'profiles',
+                    stagedProfileId: p.id,
+                  );
+                  _notifyStaged(p.name);
+                },
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+
+        if (_vpnCategory == 'all' || _vpnCategory == 'v2ray') ...[
+          Row(
+            children: [
+              Expanded(
+                child: _SectionTitle(
+                  title: isFa
+                      ? 'V2Ray و پروتکل‌های چندگانه (${v2rayProfiles.length})'
+                      : 'V2Ray & Multi-Protocol (${v2rayProfiles.length})',
+                  ink: c.goldAccent,
+                ),
+              ),
+              if (v2rayProfiles.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () async {
+                    await widget.core.pingProfiles(autoSelect: false);
+                    await _loadData();
+                  },
+                  icon: const Icon(Icons.network_ping_rounded, size: 15),
+                  label: Text(isFa ? 'تست پینگ' : 'Ping All'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (v2rayProfiles.isEmpty && !_loadingProfiles)
+            PersepolisColumnCard(
+              child: Text(
+                isFa
+                    ? 'پروفیلی اضافه نشده است. دکمه افزودن را بزنید تا VLESS / VMess / Trojan / Hysteria2 / SSH / WireGuard اضافه شود.'
+                    : 'No custom profiles yet. Use Import to add VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SSH, WireGuard, AmneziaWG or OpenVPN configs.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            )
+          else
+            for (final p in v2rayProfiles.where(
+              (e) => matchesSearch('${e.name} ${e.protocol} ${e.server}'),
+            ))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _VpnProfileTile(
+                  profile: p,
+                  isConnected:
+                      isVpnConnected &&
+                      status?.engineMode == 'profiles' &&
+                      status?.activeProfile?.id == p.id,
+                  isStaged:
+                      stagedEngine == 'profiles' && stagedProfileId == p.id,
+                  onTap: () {
+                    widget.settings.update(
+                      stagedVpnEngine: 'profiles',
+                      stagedProfileId: p.id,
+                    );
+                    _notifyStaged(p.name);
+                  },
+                ),
+              ),
+          const SizedBox(height: 8),
+        ],
+
+        if (_vpnCategory == 'all' || _vpnCategory == 'mozilla') ...[
+          _SectionTitle(
+            title: isFa ? 'سرورهای موزیلا (Fastly)' : 'Mozilla VPN Locations',
+            ink: c.goldAccent,
+          ),
+          const SizedBox(height: 6),
+          for (final preset in [
+            ('', isFa ? 'موقعیت پیشنهادی' : 'Recommended Location', 'REC'),
+            ('fastest', isFa ? 'سریع‌ترین سرور' : 'Fastest Location', 'FASTEST'),
+          ])
+            if (matchesSearch(preset.$2))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: PersepolisColumnCard(
+                  isConnected:
+                      isVpnConnected &&
+                      status?.engineMode == 'mozilla' &&
+                      (status?.selection ?? '') == preset.$1,
+                  isStaged:
+                      stagedEngine == 'mozilla' &&
+                      (stagedCountry == preset.$1 ||
+                          (preset.$1.isEmpty && stagedCountry == 'REC')),
+                  onTap: () {
+                    widget.settings.update(
+                      stagedVpnEngine: 'mozilla',
+                      stagedMozillaCountry: preset.$1,
+                    );
+                    _notifyStaged(preset.$2);
+                  },
+                  child: Row(
+                    children: [
+                      Icon(
+                        preset.$1 == 'fastest'
+                            ? Icons.flash_on_rounded
+                            : Icons.public_rounded,
+                        color: c.goldAccent,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          preset.$2,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      StageStateBadge(
+                        isConnected:
+                            isVpnConnected &&
+                            status?.engineMode == 'mozilla' &&
+                            (status?.selection ?? '') == preset.$1,
+                        isStaged:
+                            stagedEngine == 'mozilla' &&
+                            (stagedCountry == preset.$1 ||
+                                (preset.$1.isEmpty && stagedCountry == 'REC')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          for (final loc in countries.where((loc) {
+            final name = _localizedCountry(context, loc.code, loc.name);
+            return matchesSearch('${loc.code} $name ${loc.city}');
+          }))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: PersepolisColumnCard(
+                isConnected:
+                    isVpnConnected &&
+                    status?.engineMode == 'mozilla' &&
+                    (status?.selection ?? '').toUpperCase() ==
+                        loc.code.toUpperCase(),
+                isStaged:
+                    stagedEngine == 'mozilla' &&
+                    stagedCountry.toUpperCase() == loc.code.toUpperCase(),
+                onTap: () {
+                  widget.settings.update(
+                    stagedVpnEngine: 'mozilla',
+                    stagedMozillaCountry: loc.code.toUpperCase(),
+                  );
+                  _notifyStaged(_localizedCountry(context, loc.code, loc.name));
+                },
+                child: Row(
+                  children: [
+                    CountryFlag(code: loc.code, width: 26),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _localizedCountry(context, loc.code, loc.name),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          if (loc.city.isNotEmpty)
+                            Text(
+                              loc.city,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (loc.pingMs > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Text(
+                          '${loc.pingMs} ms',
+                          style: TextStyle(
+                            color: c.emeraldActive,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    StageStateBadge(
+                      isConnected:
+                          isVpnConnected &&
+                          status?.engineMode == 'mozilla' &&
+                          (status?.selection ?? '').toUpperCase() ==
+                              loc.code.toUpperCase(),
+                      isStaged:
+                          stagedEngine == 'mozilla' &&
+                          stagedCountry.toUpperCase() == loc.code.toUpperCase(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. DNS SCROLL (Legacy + New + Deterministic Automatic Mode)
+  // ---------------------------------------------------------------------------
+  Widget _buildDnsScroll(BuildContext context) {
+    final c = PersianColors.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final status = widget.core.status;
+    final sysDns = status?.systemDns;
+    final dnsActive =
+        widget.androidDnsOnly ||
+        (sysDns?.active ?? false) ||
+        (widget.settings.homeDnsEnabled && !(status?.proxyOn ?? false));
+
+    final stagedId = widget.settings.stagedDnsPresetId.isNotEmpty
+        ? widget.settings.stagedDnsPresetId
+        : DnsCatalog.matchPresetId(
+            widget.settings.homeDnsName,
+            widget.settings.homeDnsServers,
+          );
+    final activeId = (sysDns?.active ?? false)
+        ? sysDns!.presetId
+        : (dnsActive
+              ? DnsCatalog.matchPresetId(
+                  widget.settings.homeDnsName,
+                  widget.settings.homeDnsServers,
+                )
+              : '');
+
+    final autoProbe = sysDns?.autoProbe;
+    final autoName = autoProbe?.selectedName.isNotEmpty == true
+        ? autoProbe!.selectedName
+        : widget.settings.lastAutoDnsName;
+    final autoProto = autoProbe?.protocol.isNotEmpty == true
+        ? autoProbe!.protocol
+        : widget.settings.lastAutoDnsProtocol;
+    final autoLatency = (autoProbe?.latencyMs ?? 0) > 0
+        ? autoProbe!.latencyMs
+        : widget.settings.lastAutoDnsLatencyMs;
+
+    final filteredProviders = DnsCatalog.builtinProviders.where((p) {
+      if (_dnsCategory == null) return true;
+      return p.category == _dnsCategory;
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (dnsActive) ...[
+          PersepolisColumnCard(
+            isConnected: true,
+            accentColor: c.lapisAccent,
+            child: Row(
+              children: [
+                Icon(Icons.verified_user_rounded, color: c.emeraldActive),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        sysDns?.scope == 'os_system'
+                            ? (isFa
+                                  ? 'DNS سیستم فعال است (سراسر سیستم)'
+                                  : 'OS System DNS Active')
+                            : (isFa
+                                  ? 'DNS رمزگذاری‌شده هسته فعال است'
+                                  : 'Core Failover DNS Active'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        [
+                          if (sysDns != null && sysDns.presetName.isNotEmpty)
+                            sysDns.presetName
+                          else if (widget.settings.homeDnsName.isNotEmpty)
+                            widget.settings.homeDnsName,
+                          if (sysDns != null && sysDns.protocol.isNotEmpty)
+                            sysDns.protocol,
+                          if (sysDns != null && sysDns.latencyMs > 0)
+                            '${sysDns.latencyMs} ms',
+                          if (sysDns != null && sysDns.listenAddr.isNotEmpty)
+                            sysDns.listenAddr,
+                        ].join(' · '),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // Smart Automatic DNS card (Select-First + Probe Button)
+        PersepolisColumnCard(
+          key: const Key('dns_card_auto'),
+          isConnected: dnsActive && activeId == 'auto',
+          isStaged: stagedId == 'auto',
+          accentColor: c.lapisAccent,
+          onTap: () {
+            widget.settings.update(
+              stagedDnsPresetId: 'auto',
+              homeDnsName: autoName.isNotEmpty ? autoName : 'Automatic',
+            );
+            _notifyStaged(DnsCatalog.automaticEntry.name);
+            if (autoName.isEmpty && !_probingAuto) {
+              _probeAutoOnly().ignore();
+            }
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, color: c.lapisAccent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      DnsCatalog.automaticEntry.name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  StageStateBadge(
+                    isConnected: dnsActive && activeId == 'auto',
+                    isStaged: stagedId == 'auto',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                DnsCatalog.automaticEntry.description,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (autoName.isNotEmpty)
+                    Chip(
+                      avatar: Icon(
+                        Icons.bolt_rounded,
+                        size: 16,
+                        color: c.emeraldActive,
+                      ),
+                      label: Text(
+                        '$autoName · ${autoProto.isEmpty ? "DoH" : autoProto}${autoLatency > 0 ? " · $autoLatency ms" : ""}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    key: const Key('dns_auto_probe_btn'),
+                    onPressed: _probingAuto ? null : _probeAutoOnly,
+                    icon: _probingAuto
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.radar_rounded, size: 16),
+                    label: Text(
+                      isFa ? 'سنجش سریع‌ترین سرور' : 'Probe Fastest DNS',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: Text(isFa ? 'همه (${DnsCatalog.builtinProviders.length})' : 'All (${DnsCatalog.builtinProviders.length})'),
+              selected: _dnsCategory == null,
+              onSelected: (_) => setState(() => _dnsCategory = null),
+            ),
+            for (final cat in [
+              DnsCategory.fastGlobal,
+              DnsCategory.privacy,
+              DnsCategory.sanctionBypass,
+              DnsCategory.ai,
+              DnsCategory.gaming,
+            ])
+              ChoiceChip(
+                label: Text(DnsCatalog.categoryLabel(cat)),
+                selected: _dnsCategory == cat,
+                onSelected: (_) => setState(() => _dnsCategory = cat),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        for (final entry in filteredProviders)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: PersepolisColumnCard(
+              key: Key('dns_card_${entry.id}'),
+              isConnected: dnsActive && activeId == entry.id,
+              isStaged: stagedId == entry.id,
+              accentColor: c.lapisAccent,
+              onTap: () {
+                widget.settings.update(
+                  stagedDnsPresetId: entry.id,
+                  homeDnsName: entry.name,
+                  homeDnsServers: entry.resolverSpecs,
+                  homeDnsFallbackIps: entry.fallbackIps,
+                );
+                _notifyStaged(entry.name);
+              },
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.lapisAccent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      entry.protocolLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: c.lapisAccent,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                entry.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              DnsCatalog.categoryLabel(entry.category),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: c.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          entry.description,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        Text(
+                          entry.resolverSpecs.take(2).join(' · '),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: c.goldAccent,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  StageStateBadge(
+                    isConnected: dnsActive && activeId == entry.id,
+                    isStaged: stagedId == entry.id,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // User-saved custom DNS providers
+        for (final custom in widget.settings.customDnsProviders)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _CustomSavedDnsTile(
+              name: custom['name'] as String? ?? 'Custom',
+              servers:
+                  (custom['servers'] as List<Object?>?)
+                      ?.whereType<String>()
+                      .toList() ??
+                  const [],
+              isConnected:
+                  dnsActive &&
+                  widget.settings.homeDnsName == (custom['name'] as String?),
+              isStaged:
+                  stagedId == 'custom' &&
+                  widget.settings.homeDnsName == (custom['name'] as String?),
+              accentColor: c.lapisAccent,
+              onTap: () {
+                final name = custom['name'] as String? ?? 'Custom';
+                final servers =
+                    (custom['servers'] as List<Object?>?)
+                        ?.whereType<String>()
+                        .toList() ??
+                    const <String>[];
+                widget.settings.update(
+                  stagedDnsPresetId: 'custom',
+                  homeDnsName: name,
+                  homeDnsServers: servers,
+                  homeDnsFallbackIps: servers
+                      .where((s) => !s.contains('://'))
+                      .toList(),
+                );
+                _notifyStaged(name);
+              },
+            ),
+          ),
+
+        // Add / Stage Custom DNS Card
+        PersepolisColumnCard(
+          key: const Key('dns_card_custom'),
+          isStaged: stagedId == 'custom',
+          isConnected: dnsActive && activeId == 'custom',
+          accentColor: c.lapisAccent,
+          onTap: () => _showCustomDnsDialog(context),
+          child: Row(
+            children: [
+              Icon(Icons.tune_rounded, color: c.lapisAccent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      DnsCatalog.customEntry.name,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      DnsCatalog.customEntry.description,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              StageStateBadge(
+                isConnected: dnsActive && activeId == 'custom',
+                isStaged: stagedId == 'custom',
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showCustomDnsDialog(BuildContext context) async {
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    _customDnsNameCtrl.text = widget.settings.homeDnsName.isNotEmpty &&
+            widget.settings.stagedDnsPresetId == 'custom'
+        ? widget.settings.homeDnsName
+        : 'Custom DNS';
+    _customDnsServersCtrl.text =
+        widget.settings.stagedDnsPresetId == 'custom'
+        ? widget.settings.homeDnsServers.join(', ')
+        : 'https://1.1.1.1/dns-query, 1.0.0.1';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isFa ? 'افزودن DNS سفارشی' : 'Stage Custom DNS'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _customDnsNameCtrl,
+              decoration: InputDecoration(
+                labelText: isFa ? 'نام پروفایل' : 'Provider Name',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _customDnsServersCtrl,
+              decoration: InputDecoration(
+                labelText: isFa
+                    ? 'سرورها (با کاما جدا کنید)'
+                    : 'Servers (comma-separated)',
+                hintText: 'https://1.1.1.1/dns-query, tls://1.1.1.1, 8.8.8.8',
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppLocalizations.of(context).cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isFa ? 'انتخاب (آماده اتصال)' : 'Stage DNS'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final name = _customDnsNameCtrl.text.trim().isEmpty
+        ? 'Custom DNS'
+        : _customDnsNameCtrl.text.trim();
+    final servers = _customDnsServersCtrl.text
+        .split(RegExp(r'[\s,;]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (servers.isEmpty) return;
+
+    final saved = List<Map<String, Object?>>.from(
+      widget.settings.customDnsProviders,
+    );
+    if (!saved.any((e) => e['name'] == name)) {
+      saved.add({'name': name, 'servers': servers});
+    }
+    widget.settings.update(
+      stagedDnsPresetId: 'custom',
+      homeDnsName: name,
+      homeDnsServers: servers,
+      homeDnsFallbackIps: servers.where((s) => !s.contains('://')).toList(),
+      customDnsProviders: saved,
+    );
+    _notifyStaged(name);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. PROXY SCROLL (Standard Browser / Extension Proxy + Telegram Proxy)
+  // ---------------------------------------------------------------------------
+  Widget _buildProxyScroll(BuildContext context) {
+    final c = PersianColors.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final status = widget.core.status;
+    final activeScroll = StagingOrchestrator.activeConnectedScroll(
+      status,
+      widget.settings,
+      androidDnsOnly: widget.androidDnsOnly,
+    );
+    final isProxyConnected = activeScroll == PersianScrollTab.proxy;
+    final isBrowserConnected =
+        isProxyConnected && status?.engineMode != 'tg_proxy';
+    final isTgConnected =
+        isProxyConnected && status?.engineMode == 'tg_proxy';
+    final stagedSub = widget.settings.stagedProxySubMode;
+
+    final tgStats = status?.telegramProxy ?? _tgStatus?.stats;
+    final mtprotoLink = tgStats?.mtprotoLink ?? '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 3A. Standard Browser / Extension Proxy
+        PersepolisColumnCard(
+          key: const Key('proxy_submode_browser'),
+          isConnected: isBrowserConnected,
+          isStaged: stagedSub == 'browser_extension',
+          accentColor: c.crimsonAccent,
+          onTap: () {
+            widget.settings.update(stagedProxySubMode: 'browser_extension');
+            _notifyStaged(
+              isFa
+                  ? 'پروکسی استاندارد مرورگر / افزونه'
+                  : 'Standard Browser / Extension Proxy',
+            );
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.language_rounded, color: c.crimsonAccent),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isFa
+                          ? 'پروکسی استاندارد مرورگر (Chrome / Firefox)'
+                          : 'Standard Browser / Extension Proxy',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  StageStateBadge(
+                    isConnected: isBrowserConnected,
+                    isStaged: stagedSub == 'browser_extension',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isFa
+                    ? 'همگام‌سازی خودکار با افزونه کروم و فایرفاکس روی 127.0.0.1:10810. با قطع اتصال، تنظیمات پروکسی کروم فوراً پاک می‌شود.'
+                    : 'Synced single-source-of-truth with Chrome & Firefox extensions (127.0.0.1:10810). Disconnecting or switching immediately clears chrome.proxy.settings.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Chip(
+                    avatar: Icon(
+                      (status?.proxyReady ?? false) &&
+                              (status?.browserProxyArmed ?? false)
+                          ? Icons.sync_rounded
+                          : Icons.sync_disabled_rounded,
+                      size: 15,
+                      color:
+                          (status?.proxyReady ?? false) &&
+                              (status?.browserProxyArmed ?? false)
+                          ? c.emeraldActive
+                          : c.textMuted,
+                    ),
+                    label: Text(
+                      (status?.proxyReady ?? false) &&
+                              (status?.browserProxyArmed ?? false)
+                          ? (isFa
+                                ? 'افزونه کروم: مسلح و همگام'
+                                : 'Extension Sync: Armed & Active')
+                          : (isFa
+                                ? 'افزونه کروم: آزاد (بدون پروکسی)'
+                                : 'Extension Sync: Disarmed (Direct)'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 3B. Telegram Proxy (MTProto FakeTLS + SOCKS5)
+        PersepolisColumnCard(
+          key: const Key('proxy_submode_telegram'),
+          isConnected: isTgConnected,
+          isStaged: stagedSub == 'telegram',
+          accentColor: c.crimsonAccent,
+          onTap: () {
+            widget.settings.update(stagedProxySubMode: 'telegram');
+            _notifyStaged(
+              isFa
+                  ? 'پروکسی اختصاصی تلگرام (MTProto + SOCKS5)'
+                  : 'Telegram Proxy (MTProto + SOCKS5)',
+            );
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.send_rounded, color: c.crimsonAccent),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isFa
+                          ? 'پروکسی تلگرام (MTProto FakeTLS + SOCKS5)'
+                          : 'Telegram Proxy (MTProto + SOCKS5)',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  StageStateBadge(
+                    isConnected: isTgConnected,
+                    isStaged: stagedSub == 'telegram',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isFa
+                    ? 'این کارت فقط حالت تلگرام را انتخاب می‌کند؛ برای شروع یا توقف، دکمه خاموش/روشن بالا را بزنید.'
+                    : 'Select to stage Telegram Proxy mode cleanly. Use the main Power button to turn MTProto & SOCKS5 listeners on or off.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'MTProto: ${tgStats?.listenAddr.isNotEmpty == true ? tgStats!.listenAddr : "127.0.0.1:1443"} · '
+                'SOCKS5: ${tgStats?.socksListenAddr.isNotEmpty == true ? tgStats!.socksListenAddr : "127.0.0.1:10808"}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.goldAccent,
+                ),
+              ),
+              if (mtprotoLink.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: mtprotoLink));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(AppLocalizations.of(context).saved),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: Text(isFa ? 'کپی لینک MTProto' : 'Copy Link'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showQrShareDialog(
+                        context,
+                        title: isFa ? 'کد QR تلگرام' : 'Telegram Proxy QR',
+                        payload: mtprotoLink,
+                      ),
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 15),
+                      label: const Text('QR'),
+                    ),
+                    if (isTgConnected)
+                      FilledButton.icon(
+                        onPressed: () => showLink(context, mtprotoLink),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                        label: Text(isFa ? 'باز کردن در تلگرام' : 'Open in Telegram'),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DisconnectFirstBanner extends StatelessWidget {
+  const _DisconnectFirstBanner({
+    required this.activeTab,
+    required this.stagedTab,
+  });
+
+  final PersianScrollTab activeTab;
+  final PersianScrollTab stagedTab;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PersianColors.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    String label(PersianScrollTab t) => switch (t) {
+      PersianScrollTab.vpn => 'VPN',
+      PersianScrollTab.dns => 'DNS',
+      PersianScrollTab.proxy => 'Proxy',
+    };
+    return Container(
+      key: const Key('disconnect_first_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.goldAccent.withValues(alpha: c.isDark ? 0.16 : 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.goldAccent, width: 1.2),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline_rounded, color: c.goldAccent, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isFa
+                  ? 'در حال حاضر ${label(activeTab)} متصل است. هدف جدید (${label(stagedTab)}) آماده شد — برای تغییر، ابتدا دکمه خاموش/روشن بالا را بزنید تا قطع شود.'
+                  : 'Connected via ${label(activeTab)}. New target staged (${label(stagedTab)}) — press the top Power button to disconnect first.',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: c.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.title, required this.ink});
+
+  final String title;
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    title,
+    style: TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 0.4,
+      color: ink,
+    ),
+  );
+}
+
+class _VpnProfileTile extends StatelessWidget {
+  const _VpnProfileTile({
+    required this.profile,
+    required this.isConnected,
+    required this.isStaged,
+    required this.onTap,
+  });
+
+  final VpnProfile profile;
+  final bool isConnected;
+  final bool isStaged;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PersianColors.of(context);
+    return PersepolisColumnCard(
+      isConnected: isConnected,
+      isStaged: isStaged,
+      onTap: onTap,
+      child: Row(
+        children: [
+          ProfileFlagBadge(
+            countryCode: profile.countryCode,
+            name: profile.name,
+            protocol: profile.protocol,
+            width: 28,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  profile.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  '${profile.protocol.toUpperCase()} · ${profile.server}:${profile.port}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          if (profile.latencyMs > 0)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Text(
+                '${profile.latencyMs} ms',
+                style: TextStyle(
+                  color: c.emeraldActive,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          StageStateBadge(isConnected: isConnected, isStaged: isStaged),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomSavedDnsTile extends StatelessWidget {
+  const _CustomSavedDnsTile({
+    required this.name,
+    required this.servers,
+    required this.isConnected,
+    required this.isStaged,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final String name;
+  final List<String> servers;
+  final bool isConnected;
+  final bool isStaged;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => PersepolisColumnCard(
+    isConnected: isConnected,
+    isStaged: isStaged,
+    accentColor: accentColor,
+    onTap: onTap,
+    child: Row(
+      children: [
+        Icon(Icons.dns_rounded, color: accentColor, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                servers.join(' · '),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        StageStateBadge(isConnected: isConnected, isStaged: isStaged),
+      ],
+    ),
+  );
+}
+
+String _localizedCountry(BuildContext context, String code, String fallback) {
+  final lang = Localizations.localeOf(context).languageCode;
+  final upper = code.toUpperCase();
+  return localCountryNames[lang]?[upper] ??
+      countryNames[upper] ??
+      (fallback.isNotEmpty ? fallback : upper);
+}

@@ -30,29 +30,40 @@ function fmtGB(n) {
   return (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + " GB";
 }
 
-const CORE_MSG = { offline: "coreOffline", login: "coreLogin", off: "coreOff", starting: "coreStarting", error: "coreError" };
+const CORE_MSG = {
+  offline: "coreOffline",
+  unreachable: "coreOffline",
+  login: "coreLogin",
+  off: "coreOff",
+  starting: "coreStarting",
+  error: "coreError",
+};
 
 function render() {
   setLang(state.settings.lang);
   applyI18n();
   const { conn, core } = state;
   const st = conn.status;
-  const lost = st === "connected" && core.kind !== "ready";
-  const cls = lost ? "err" : st === "connected" ? "on" : st === "connecting" ? "busy" : st === "error" ? "err" : "off";
+  const controlled = Boolean(conn.browserControlled);
+  const lost = (st === "connected" || controlled) && core.kind !== "ready";
+  const cls = lost ? "err" : st === "connected" ? "on" : st === "connecting" ? "busy" : (st === "error" || controlled) ? "err" : "off";
+  const labelStatus = (controlled && st === "disconnected") ? "error" : st;
   $("#pill").className = "pill " + cls;
-  $("#pill-text").textContent = t(st);
-  $("#power").className = "power " + (cls === "err" || cls === "off" ? "off" : cls);
-  $("#status-text").textContent = t(st);
-  $("#status-sub").textContent = st === "connected" ? t("tapDisconnect") : t("tapConnect");
+  $("#pill-text").textContent = t(labelStatus);
+  $("#power").className = "power " + (cls === "err" || cls === "off" ? (controlled ? "err" : "off") : cls);
+  $("#status-text").textContent = t(labelStatus);
+  $("#status-sub").textContent = (st === "connected" || controlled) ? t("tapDisconnect") : t("tapConnect");
 
-  // Message: core problems first, then the last connect error.
   let msg = "";
-  if (lost) msg = t(core.kind === "offline" ? "coreLost" : CORE_MSG[core.kind]);
+  if (lost) msg = conn.error || t(core.kind === "offline" ? "coreLost" : (CORE_MSG[core.kind] || "coreError"));
+  else if (conn.error) msg = conn.error;
   else if (st !== "connected" && core.kind !== "ready" && core.kind !== undefined) msg = t(CORE_MSG[core.kind] || "coreWaiting");
   $("#conn-err").hidden = !msg;
   $("#conn-err").textContent = msg;
 
-  const c = core.country || { code: "", name: "", city: "" };
+  const c = core.country && typeof core.country === "object"
+    ? core.country
+    : { code: core.country || "", name: core.countryName || "", city: core.city || "" };
   const ready = core.kind === "ready";
   $("#server-host").textContent = (ready && core.ip) || "-";
   $("#loc-name").textContent = (ready && c.name) || "-";
@@ -117,7 +128,10 @@ async function runBusy(fn) {
 }
 
 $("#power").addEventListener("click", () =>
-  runBusy(() => call({ t: state.conn.status === "connected" ? "disconnect" : "connect" }))
+  runBusy(() => {
+    const shouldDisconnect = state?.conn.status === "connected" || Boolean(state?.conn.browserControlled);
+    return call({ t: shouldDisconnect ? "disconnect" : "connect" });
+  })
 );
 $("#btn-settings").addEventListener("click", openOptions);
 document.querySelectorAll("#modes button").forEach((b) =>

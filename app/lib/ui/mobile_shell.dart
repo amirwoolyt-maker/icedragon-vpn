@@ -11,7 +11,9 @@ import '../mobile/mobile_strings.dart';
 import 'about_page.dart';
 import 'announcement_panel.dart';
 import 'accounts_page.dart';
+import 'home_scrolls_panel.dart';
 import 'logs_page.dart';
+import 'persian_theme_widgets.dart';
 import 'overview_page.dart';
 import 'pro_page.dart';
 import 'servers_page.dart';
@@ -59,7 +61,12 @@ class _MobileShellState extends State<MobileShell> {
     });
   }
 
-  void _openHome() => setState(() => _tab = 0);
+  void _openHome() {
+    if (mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      setState(() => _tab = 0);
+    }
+  }
   void _openPro() {
     Navigator.of(context).push(
       PageRouteBuilder<void>(
@@ -149,89 +156,83 @@ class _MobileShellState extends State<MobileShell> {
         section: SettingsSection.upstreamProxy,
       ),
     );
-    final page =
-        widget.noCore ??
-        (_tab == 0
-            ? OverviewPage(
-                core: core,
-                settings: settings,
-                onOpenServers: openServers,
-                onOpenAccounts: openAccounts,
-                onOpenConnection: openConnection,
-                onOpenUpstreamProxy: openUpstreamProxy,
-                onOpenDns: openDns,
-                onOpenPro: openPro,
-                onOpenSettings: () => setState(() => _tab = 1),
-                phone: true,
-              )
-            : _readable(
-                _SettingsList(
-                  onOpenServers: openServers,
-                  onOpenAccounts: openAccounts,
-                  push: _push,
-                  core: core,
-                  settings: settings,
-                ),
-              ));
-    return PopScope(
-      canPop: _tab == 0,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(() => _tab = 0);
-      },
-      child: Scaffold(
-        body: SafeArea(
-          // The home page's hero reaches under the status bar.
-          top: _tab != 0 || widget.noCore != null || widget.banner != null,
-          child: AnnouncementOverlay(
-            settings: settings,
-            onOpenUpdates: () => _push(
-              l.checkUpdates,
-              () => AboutPage(core: core, settings: settings),
-            ),
-            child: Column(
-              children: [
-                ?widget.banner,
-                Expanded(child: page),
-              ],
-            ),
-          ),
-        ),
-        bottomNavigationBar: _themed(
-          context,
-          // The dark home page has its own night colors.
-          home:
-              _tab == 0 &&
-              widget.noCore == null &&
-              Theme.of(context).brightness == Brightness.dark,
-          child: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(Icons.home_outlined),
-                selectedIcon: const Icon(Icons.home_rounded),
-                label: l.navHome,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.settings_outlined),
-                selectedIcon: const Icon(Icons.settings_rounded),
-                label: l.navSettings,
-              ),
-            ],
-          ),
-        ),
+    void openLogs() =>
+        _push(l.navLogs, () => LogsPage(core: core, settings: settings));
+    void openSettingsSheet() => _push(
+      l.navSettings,
+      () => _SettingsList(
+        onOpenServers: openServers,
+        onOpenAccounts: openAccounts,
+        push: _push,
+        core: core,
+        settings: settings,
       ),
     );
+    return ListenableBuilder(
+      listenable: Listenable.merge([core, settings]),
+      builder: (context, _) {
+        final page =
+            widget.noCore ??
+            OverviewPage(
+              core: core,
+              settings: settings,
+              onOpenServers: openServers,
+              onOpenAccounts: openAccounts,
+              onOpenConnection: openConnection,
+              onOpenUpstreamProxy: openUpstreamProxy,
+              onOpenDns: openDns,
+              onOpenPro: openPro,
+              onOpenLogs: openLogs,
+              onOpenSettings: openSettingsSheet,
+              phone: true,
+            );
+        return PopScope(
+          canPop: _tab == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setState(() => _tab = 0);
+          },
+          child: Scaffold(
+            body: SafeArea(
+              top: widget.noCore != null || widget.banner != null,
+              child: AnnouncementOverlay(
+                settings: settings,
+                onOpenUpdates: () => _push(
+                  l.checkUpdates,
+                  () => AboutPage(core: core, settings: settings),
+                ),
+                child: Column(
+                  children: [
+                    ?widget.banner,
+                    Expanded(child: page),
+                  ],
+                ),
+              ),
+            ),
+            bottomNavigationBar: widget.noCore != null
+                ? null
+                : ParchmentScrollNav(
+                    compact: MediaQuery.sizeOf(context).width < 380,
+                    selected: StagingOrchestrator.selectedScrollTab(settings),
+                    activeTab: StagingOrchestrator.activeConnectedScroll(
+                      core.status,
+                      settings,
+                    ),
+                    vpnLabel: 'VPN',
+                    dnsLabel: 'DNS',
+                    proxyLabel: 'Proxy',
+                    onSelect: (tab) => settings.update(
+                      homeConnectionMode: switch (tab) {
+                        PersianScrollTab.vpn => 'vpn',
+                        PersianScrollTab.dns => 'dns',
+                        PersianScrollTab.proxy => 'proxy',
+                      },
+                    ),
+                  ),
+          ),
+        );
+      },
+    );
   }
-
-  /// The home page's midnight theme around [child] while home shows.
-  Widget _themed(
-    BuildContext context, {
-    required bool home,
-    required Widget child,
-  }) => home
-      ? Theme(data: midnightTheme(Theme.of(context)), child: child)
-      : child;
 }
 
 /// The Settings tab: what the app manages, the groups of settings, and the
@@ -352,7 +353,10 @@ class _SettingsList extends StatelessWidget {
             tile(
               Icons.receipt_long_outlined,
               l.navLogs,
-              () => push(l.navLogs, () => LogsPage(core: core)),
+              () => push(
+                l.navLogs,
+                () => LogsPage(core: core, settings: settings),
+              ),
             ),
             tile(
               Icons.info_outline_rounded,

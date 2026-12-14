@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_settings.dart';
 import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
@@ -35,38 +36,6 @@ Future<void> openTelegramDeepLink(BuildContext context, String rawLink) async {
       duration: const Duration(seconds: 2),
     ),
   );
-}
-
-/// Ensures the built-in Telegram proxy is enabled and running cleanly before
-/// returning a fresh, ready-to-connect link (MTProto `tg://proxy` or SOCKS5).
-Future<String> ensureTgProxyAndGetLink(
-  CoreController core, {
-  bool socks = false,
-}) async {
-  var st = await core.tgProxyStatus();
-  if (!st.stats.running) {
-    final currentEngine = core.status?.engineMode ?? 'mozilla';
-    if (currentEngine == 'mozilla' || currentEngine == 'tg_proxy') {
-      await core.activateProfile('', engineMode: 'tg_proxy');
-    } else {
-      await core.editSettings((cfg) {
-        final tg = Map<String, Object?>.from(
-          (cfg['telegram_proxy'] as Map<String, Object?>?) ?? const {},
-        );
-        tg['enabled'] = true;
-        cfg['telegram_proxy'] = tg;
-      });
-    }
-    if (!(core.status?.proxyOn ?? false)) {
-      await core.setOn(true);
-    }
-    for (var i = 0; i < 12; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      st = await core.tgProxyStatus();
-      if (st.stats.running) break;
-    }
-  }
-  return socks ? st.stats.socksLink : st.stats.mtprotoLink;
 }
 
 /// Interactive Import Config / Link / Subscription dialog shared across Home & Settings.
@@ -513,23 +482,33 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      FilledButton.icon(
+                      OutlinedButton.icon(
                         onPressed: () async {
-                          if (running && proxyOnly) {
-                            await widget.core.setOn(false);
-                          } else {
-                            await widget.core.activateProfile('', engineMode: 'tg_proxy');
-                            if (!(widget.core.status?.proxyOn ?? false)) {
-                              await widget.core.setOn(true);
-                            }
-                          }
+                          await widget.onSaveConfig({
+                            ['engine_mode']: 'tg_proxy',
+                            ['telegram_proxy', 'enabled']: true,
+                            ['telegram_proxy', 'proxy_only']: true,
+                          });
                           await _refresh();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isFa
+                                      ? 'حالت پروکسی تلگرام آماده شد — اتصال/قطع فقط با دکمه پاور صفحه اصلی انجام می‌شود'
+                                      : 'Telegram Proxy staged — use the main Power button on Home to connect or disconnect',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
                         },
-                        icon: Icon(running ? Icons.power_off_rounded : Icons.power_settings_new_rounded, size: 18),
+                        icon: const Icon(Icons.bookmark_added_outlined, size: 18),
                         label: Text(
                           running
-                              ? (isFa ? 'قطع پروکسی تلگرام' : 'Disconnect Telegram Proxy')
-                              : (isFa ? 'اتصال پروکسی تلگرام' : 'Connect Telegram Proxy'),
+                              ? (isFa ? 'پروکسی تلگرام متصل است (از صفحه اصلی قطع کنید)' : 'Telegram Proxy Active (Use Home Power to Disconnect)')
+                              : (isFa ? 'آماده‌سازی پروکسی تلگرام (اتصال با دکمه پاور)' : 'Stage Telegram Proxy (Connect on Home)'),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -539,20 +518,44 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                         children: [
                           FilledButton.tonalIcon(
                             onPressed: () async {
-                              final link = await ensureTgProxyAndGetLink(widget.core);
-                              await _refresh();
-                              if (!context.mounted) return;
-                              await openTelegramDeepLink(context, link.isNotEmpty ? link : effectiveMt);
+                              if (!running) {
+                                await Clipboard.setData(ClipboardData(text: effectiveMt));
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'لینک MTProto کپی شد. ابتدا پروکسی را با دکمه پاور صفحه اصلی روشن کنید.'
+                                          : 'MTProto link copied. Turn on Proxy via the Home Power button first.',
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                                return;
+                              }
+                              await openTelegramDeepLink(context, effectiveMt);
                             },
                             icon: const Icon(Icons.send_rounded, size: 18),
                             label: Text(isFa ? 'باز کردن در تلگرام (MTProto)' : 'Connect MTProto'),
                           ),
                           OutlinedButton.icon(
                             onPressed: () async {
-                              final link = await ensureTgProxyAndGetLink(widget.core, socks: true);
-                              await _refresh();
-                              if (!context.mounted) return;
-                              await openTelegramDeepLink(context, link.isNotEmpty ? link : effectiveSocks);
+                              if (!running) {
+                                await Clipboard.setData(ClipboardData(text: effectiveSocks));
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'لینک SOCKS5 کپی شد. ابتدا پروکسی را با دکمه پاور صفحه اصلی روشن کنید.'
+                                          : 'SOCKS5 link copied. Turn on Proxy via the Home Power button first.',
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                                return;
+                              }
+                              await openTelegramDeepLink(context, effectiveSocks);
                             },
                             icon: const Icon(Icons.call_rounded, size: 18),
                             label: Text(isFa ? 'اتصال SOCKS5 (تماس)' : 'Connect SOCKS5'),
@@ -709,11 +712,13 @@ class ProtocolsSettingsPanel extends StatefulWidget {
     required this.core,
     required this.config,
     required this.onSaveConfig,
+    this.settings,
   });
 
   final CoreController core;
   final Map<String, Object?> config;
   final Future<bool> Function(Map<List<String>, Object?>) onSaveConfig;
+  final AppSettings? settings;
 
   @override
   State<ProtocolsSettingsPanel> createState() => _ProtocolsSettingsPanelState();
@@ -764,25 +769,65 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
               ChoiceChip(
                 label: Text(isFa ? 'موزیلا VPN' : 'Mozilla VPN'),
                 selected: mode == 'mozilla' || mode.isEmpty,
-                onSelected: (_) async {
-                  await widget.core.activateProfile('', engineMode: 'mozilla');
-                  await _load();
+                onSelected: (_) {
+                  widget.settings?.update(
+                    homeConnectionMode: 'vpn',
+                    stagedVpnEngine: 'mozilla',
+                  );
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isFa
+                              ? 'موزیلا انتخاب شد — دکمه خاموش/روشن صفحه اصلی را بزنید.'
+                              : 'Mozilla VPN staged — use the main Power button to connect.',
+                        ),
+                      ),
+                    );
                 },
               ),
               ChoiceChip(
                 label: Text(isFa ? 'V2Ray / چندپروتکله' : 'V2Ray & Other VPNs'),
                 selected: mode == 'profiles',
-                onSelected: (_) async {
-                  await widget.core.activateProfile(activeId, engineMode: 'profiles');
-                  await _load();
+                onSelected: (_) {
+                  widget.settings?.update(
+                    homeConnectionMode: 'vpn',
+                    stagedVpnEngine: 'profiles',
+                    stagedProfileId: activeId,
+                  );
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isFa
+                              ? 'حالت V2Ray انتخاب شد — دکمه خاموش/روشن صفحه اصلی را بزنید.'
+                              : 'V2Ray / Profiles staged — use the main Power button to connect.',
+                        ),
+                      ),
+                    );
                 },
               ),
               ChoiceChip(
                 label: Text(isFa ? 'فقط پروکسی تلگرام' : 'Telegram Proxy Only'),
                 selected: mode == 'tg_proxy',
-                onSelected: (_) async {
-                  await widget.core.activateProfile('', engineMode: 'tg_proxy');
-                  await _load();
+                onSelected: (_) {
+                  widget.settings?.update(
+                    homeConnectionMode: 'proxy',
+                    stagedProxySubMode: 'telegram',
+                  );
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          isFa
+                              ? 'پروکسی تلگرام انتخاب شد — دکمه خاموش/روشن صفحه اصلی را بزنید.'
+                              : 'Telegram Proxy staged — use the main Power button to connect.',
+                        ),
+                      ),
+                    );
                 },
               ),
             ],
@@ -802,7 +847,7 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                     onPressed: _busy
                         ? null
                         : () async {
-                            await showProfileImportDialog(context, widget.core, activateOnImport: true);
+                            await showProfileImportDialog(context, widget.core, activateOnImport: false);
                             await _load();
                           },
                     icon: const Icon(Icons.add_rounded, size: 18),
@@ -816,7 +861,7 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                             try {
                               await runShowingErrors(
                                 context,
-                                () => widget.core.pingProfiles(autoSelect: true),
+                                () => widget.core.pingProfiles(autoSelect: false),
                               );
                               await _load();
                             } finally {
@@ -853,7 +898,7 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                                 context,
                                 () => widget.core.registerWarp(
                                   licenseKey: _warpLicCtrl.text.trim(),
-                                  activate: true,
+                                  activate: false,
                                 ),
                               );
                               if (ok && mounted) {
@@ -861,8 +906,8 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                                   SnackBar(
                                     content: Text(
                                       isFa
-                                          ? 'اکانت WARP با موفقیت ساخته و فعال شد'
-                                          : 'Cloudflare WARP created & activated',
+                                          ? 'اکانت WARP با موفقیت ساخته شد'
+                                          : 'Cloudflare WARP created',
                                     ),
                                   ),
                                 );
@@ -889,7 +934,7 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                             context,
                             () => widget.core.registerWarp(
                               licenseKey: _warpLicCtrl.text.trim(),
-                              activate: true,
+                              activate: false,
                               mode: 'masque',
                             ),
                           );
@@ -898,8 +943,8 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                               SnackBar(
                                 content: Text(
                                   isFa
-                                      ? 'اکانت WARP MASQUE (HTTP/3) ساخته و فعال شد'
-                                      : 'Cloudflare MASQUE (HTTP/3) created & activated',
+                                      ? 'اکانت WARP MASQUE (HTTP/3) ساخته شد'
+                                      : 'Cloudflare MASQUE (HTTP/3) created',
                                 ),
                               ),
                             );
@@ -986,12 +1031,23 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                         ),
                       ],
                     ),
-                    onTap: () async {
-                      await runShowingErrors(
-                        context,
-                        () => widget.core.activateProfile(p.id, engineMode: 'profiles'),
+                    onTap: () {
+                      widget.settings?.update(
+                        homeConnectionMode: 'vpn',
+                        stagedVpnEngine: 'profiles',
+                        stagedProfileId: p.id,
                       );
-                      await _load();
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              isFa
+                                  ? '«${p.name}» انتخاب شد — برای اتصال دکمه اصلی را بزنید.'
+                                  : 'Staged "${p.name}" — use the main Power button to connect.',
+                            ),
+                          ),
+                        );
                     },
                   ),
                 ],

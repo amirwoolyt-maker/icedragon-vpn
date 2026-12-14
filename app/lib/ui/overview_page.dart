@@ -1,9 +1,10 @@
-import '../mobile/connection_timer.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'home_scrolls_panel.dart';
+import 'persian_theme_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -16,93 +17,14 @@ import '../core/models.dart';
 import '../core/ports.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/connection_doctor.dart';
-import '../mobile/location_ping_cache.dart';
 import '../mobile/mobile_strings.dart';
-import '../mobile/mobile_theme.dart';
 import '../mobile/speed_sparkline.dart';
 import '../platform.dart';
 import 'browser_signin.dart';
 import 'connection_mode.dart';
-import 'dns_servers_page.dart';
 import 'format.dart';
-import 'multi_engine_sections.dart';
 import 'port_dialog.dart';
-import 'qr_code.dart';
 import 'widgets.dart';
-
-const _homeDnsPresets = <String, List<String>>{
-  'Automatic': [
-    'https://1.1.1.1/dns-query',
-    'https://8.8.8.8/dns-query',
-    'https://9.9.9.9/dns-query',
-  ],
-  'Cloudflare': ['https://1.1.1.1/dns-query', 'https://1.0.0.1/dns-query'],
-  'Google': ['https://8.8.8.8/dns-query', 'https://8.8.4.4/dns-query'],
-  'Quad9': ['https://9.9.9.9/dns-query', 'https://149.112.112.112/dns-query'],
-  'OpenDNS': ['208.67.222.222', '208.67.220.220'],
-  'CleanBrowsing': ['185.228.168.9', '185.228.169.9'],
-  'Shecan': ['178.22.122.100', '185.51.200.2'],
-  'Electro': ['78.157.42.100', '78.157.42.101'],
-  'Begzar': ['185.55.226.26', '185.55.225.25'],
-  'Radar Game': ['10.202.10.10'],
-  'AdGuard': ['94.140.14.14', '94.140.15.15'],
-  'AdGuard Family': ['94.140.14.15', '94.140.15.16'],
-  'NextDNS': ['45.90.28.0', '45.90.30.0'],
-  'Verisign': ['64.6.64.6', '64.6.65.6'],
-  'Comodo Secure': ['8.26.56.26', '8.20.247.20'],
-  'UncensoredDNS': ['91.239.100.100', '89.233.43.71'],
-  'Control D': ['76.76.2.0', '76.76.10.0'],
-  'Neustar': ['156.154.70.1', '156.154.71.1'],
-};
-
-Future<void> _saveHomeDns(CoreController core, List<String> servers) async {
-  await core.editSettings((config) {
-    final dns = config['dns'];
-    if (dns is Map<String, Object?>) {
-      dns['servers'] = servers;
-    } else {
-      config['dns'] = {'servers': servers};
-    }
-  });
-}
-
-Future<void> _chooseHomeDns(
-  BuildContext context,
-  CoreController core,
-  AppSettings settings, {
-  bool findFastest = false,
-}) async {
-  final providers = <({String name, List<String> servers})>[
-    for (final entry in _homeDnsPresets.entries)
-      (name: entry.key, servers: entry.value),
-    for (final provider in settings.customDnsProviders)
-      (
-        name: provider['name'] as String,
-        servers: [
-          for (final server in provider['servers'] as List<Object?>) '$server',
-        ],
-      ),
-  ];
-  await Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) => DnsServersPage(
-        core: core,
-        settings: settings,
-        providers: providers,
-        findFastest: findFastest,
-        onChoose: (chosen) async {
-          await _saveHomeDns(core, chosen.servers);
-          settings.update(
-            homeDnsName: chosen.name,
-            homeDnsServers: chosen.servers,
-            homeConnectionMode: 'dns',
-            homeDnsEnabled: true,
-          );
-        },
-      ),
-    ),
-  );
-}
 
 /// The home page: the switch, the state, where the traffic goes, and the
 /// data used; the phone's (_PhoneHome) and the computer's (_DesktopHome)
@@ -120,6 +42,8 @@ class OverviewPage extends StatelessWidget {
     this.onOpenPro,
     this.onOpenSettings,
     this.onOpenExtension,
+    this.onOpenLogs,
+    this.onOpenAbout,
     this.phone = false,
   });
 
@@ -143,6 +67,8 @@ class OverviewPage extends StatelessWidget {
 
   /// Opens the browser extension section in settings.
   final VoidCallback? onOpenExtension;
+  final VoidCallback? onOpenLogs;
+  final VoidCallback? onOpenAbout;
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +91,7 @@ class OverviewPage extends StatelessWidget {
         onOpenPro: onOpenPro,
         onOpenSettings: onOpenSettings,
         onOpenExtension: onOpenExtension,
+        onOpenLogs: onOpenLogs,
       );
     }
     return _DesktopHome(
@@ -178,7 +105,10 @@ class OverviewPage extends StatelessWidget {
       onOpenUpstreamProxy: onOpenUpstreamProxy,
       onOpenDns: onOpenDns,
       onOpenPro: onOpenPro,
+      onOpenSettings: onOpenSettings,
       onOpenExtension: onOpenExtension,
+      onOpenLogs: onOpenLogs,
+      onOpenAbout: onOpenAbout,
     );
   }
 }
@@ -428,7 +358,10 @@ class _DesktopHome extends StatelessWidget {
     this.onOpenUpstreamProxy,
     this.onOpenDns,
     this.onOpenPro,
+    this.onOpenSettings,
     this.onOpenExtension,
+    this.onOpenLogs,
+    this.onOpenAbout,
   });
 
   final CoreController core;
@@ -443,43 +376,14 @@ class _DesktopHome extends StatelessWidget {
   final VoidCallback? onOpenUpstreamProxy;
   final VoidCallback? onOpenDns;
   final VoidCallback? onOpenPro;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenExtension;
+  final VoidCallback? onOpenLogs;
+  final VoidCallback? onOpenAbout;
 
   /// The connection mode shown as chosen; changing it (chooseConnectionMode)
   /// keeps the proxy running and connected.
   String get _mode => connectionModeShown(status);
-
-  /// The button: off, or on with a test that confirms the connection.
-  Future<void> _power(bool on) async {
-    if (on && Updates.isCriticalLocked) return;
-    if (on && defaultTargetPlatform == TargetPlatform.android) {
-      if (settings.homeConnectionMode == 'dns') {
-        settings.update(homeConnectionMode: 'vpn', homeDnsEnabled: false);
-      }
-    }
-    await core.setOn(on);
-    if (on) {
-      _testAfterPowerOn(core);
-      unawaited(LicenseService.syncStatus(settings));
-    }
-  }
-
-  Future<void> _setDnsMode(BuildContext context, bool on) async {
-    if (on && Updates.isCriticalLocked) return;
-    if (on && settings.homeDnsServers.isEmpty) {
-      await _chooseHomeDns(context, core, settings);
-      return;
-    }
-    settings.update(homeConnectionMode: 'dns', homeDnsEnabled: on);
-    if (on) {
-      unawaited(LicenseService.syncStatus(settings));
-    }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      try {
-        await AndroidCore.setDnsOn(on);
-      } catch (_) {}
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -589,32 +493,25 @@ class _DesktopHome extends StatelessWidget {
           )
         : null;
     final gaveUp = !on && status.connectFailure.isNotEmpty;
-    final dnsMode = settings.homeConnectionMode == 'dns';
-    final dnsOn = dnsMode && settings.homeDnsEnabled;
+    final desktopActiveScroll = StagingOrchestrator.activeConnectedScroll(
+      status,
+      settings,
+    );
+    final dnsMode =
+        desktopActiveScroll == PersianScrollTab.dns ||
+        (desktopActiveScroll == null && settings.homeConnectionMode == 'dns');
     final connected = !dnsMode && on && _running && !confirming;
-    final accent = dnsMode ? p.second : _accent(p);
+    final accent =
+        (desktopActiveScroll == PersianScrollTab.dns ||
+            (desktopActiveScroll == null && dnsMode))
+        ? p.second
+        : _accent(p);
     final ip = !showIp
         ? ''
         : status.exit?.ipv4.isNotEmpty == true
         ? status.exit!.ipv4
         : status.exit?.ipv6 ?? '';
-    final place = homeLocation(l, status, connected: connected);
     final mismatch = exitMismatchText(l, status);
-    final cards = [
-      _PlaceCard(
-        palette: p,
-        compact: true,
-        place: place,
-        accent: accent,
-        onTap: onOpenServers,
-      ),
-      _HomeData(
-        status: status,
-        palette: p,
-        onTap: onOpenAccounts,
-        compact: true,
-      ),
-    ];
 
     final engineBadgeText = dnsMode
         ? 'DNS'
@@ -624,187 +521,257 @@ class _DesktopHome extends StatelessWidget {
         ? status.activeProfile!.protocol.toUpperCase()
         : 'MOZILLA';
 
-    final timerActive =
-        settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch;
-
     final topBar = Row(
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: p.card,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: accent.withValues(alpha: 0.45)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Text(
-                engineBadgeText,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: p.text,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              if (connected && proxy != null && proxy.transport.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Text(
-                  '· ${ltr(proxy.transport.toUpperCase())}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: accent,
-                    fontWeight: FontWeight.w700,
+        Expanded(
+          flex: 5,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CustomPaint(
+                    size: const Size(28, 14),
+                    painter: SimurghCrestPainter(
+                      goldColor: PersianColors.of(context).goldAccent,
+                      lapisColor: PersianColors.of(context).lapisAccent,
+                    ),
                   ),
-                ),
-              ],
-            ],
+                  const SizedBox(width: 6),
+                  Text(
+                    l.appTitle,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: PersianColors.of(context).goldAccent,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          engineBadgeText,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: p.text,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (connected &&
+                            proxy != null &&
+                            proxy.transport.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            '· ${ltr(proxy.transport.toUpperCase())}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _HomePill(
+                    palette: p,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          l.totalTraffic,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: p.muted,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          formatBytes(
+                            (status.traffic?.up ?? 0) +
+                                (status.traffic?.down ?? 0),
+                          ),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: p.text,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-        const Spacer(),
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 6,
+          child: Align(
             alignment: AlignmentDirectional.centerEnd,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (onOpenExtension != null) ...[
-                  _ExtensionPill(palette: p, onTap: onOpenExtension!),
-                  const SizedBox(width: 8),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerEnd,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+        if (onOpenExtension != null) ...[
+          _ExtensionPill(palette: p, onTap: onOpenExtension!),
+          const SizedBox(width: 6),
+        ],
+        if (onOpenAccounts != null)
+          IconButton(
+            key: const Key('util_accounts_btn'),
+            tooltip: l.navAccounts,
+            onPressed: onOpenAccounts,
+            icon: Icon(Icons.people_outline_rounded, size: 19, color: p.muted),
+          ),
+        if (onOpenLogs != null)
+          IconButton(
+            key: const Key('util_logs_btn'),
+            tooltip: l.navLogs,
+            onPressed: onOpenLogs,
+            icon: Icon(Icons.receipt_long_outlined, size: 19, color: p.muted),
+          ),
+        if (onOpenSettings != null)
+          IconButton(
+            key: const Key('util_settings_btn'),
+            tooltip: l.navSettings,
+            onPressed: onOpenSettings,
+            icon: Icon(Icons.settings_outlined, size: 19, color: p.muted),
+          ),
+        if (onOpenAbout != null)
+          IconButton(
+            key: const Key('util_about_btn'),
+            tooltip: l.navAbout,
+            onPressed: onOpenAbout,
+            icon: Icon(Icons.info_outline_rounded, size: 19, color: p.muted),
+          ),
+        IconButton(
+          key: const Key('util_theme_btn'),
+          tooltip: settings.themeMode == ThemeMode.light
+              ? 'Obsidian Night Basalt'
+              : 'Sunlit Parchment',
+          onPressed: () {
+            final isLight = Theme.of(context).brightness == Brightness.light;
+            settings.update(
+              themeMode: isLight ? ThemeMode.dark : ThemeMode.light,
+              themeStyle: isLight ? AppThemeStyle.aurora : AppThemeStyle.light,
+            );
+          },
+          icon: Icon(
+            Theme.of(context).brightness == Brightness.light
+                ? Icons.dark_mode_outlined
+                : Icons.light_mode_outlined,
+            size: 19,
+            color: PersianColors.of(context).goldAccent,
+          ),
+        ),
+        if (onOpenPro != null) ...[
+          const SizedBox(width: 6),
+          _ProPill(palette: p, onTap: onOpenPro!),
+        ],
                 ],
-                if (status.totalAccounts > 0 || isProfileEngine) ...[
-                  _HomePill(
-                    palette: p,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () => showConnectionDoctorSheet(context, core),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.auto_fix_high_rounded, size: 16, color: p.second),
-                            const SizedBox(width: 6),
-                            Text(
-                              ms.smartDoctorShort,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: p.text,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _HomePill(
-                    palette: p,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () {
-                          if (!settings.proActive) {
-                            onOpenPro?.call();
-                            return;
-                          }
-                          showConnectionTimerSheet(
-                            context: context,
-                            settings: settings,
-                            core: core,
-                          );
-                        },
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.timer_outlined,
-                              size: 16,
-                              color: timerActive ? p.busy : p.second,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              timerActive
-                                  ? ConnectionTimerManager.remainingFormatted(
-                                      settings.connectionTimerEndMillis,
-                                    )
-                                  : (isFa ? 'تایمر' : 'Timer'),
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: timerActive ? p.busy : p.text,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                if (onOpenPro != null) ...[
-                  const SizedBox(width: 8),
-                  _ProPill(palette: p, onTap: onOpenPro!),
-                ],
-              ],
+              ),
             ),
           ),
         ),
       ],
     );
 
-    final heroDeck = Container(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-      decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: (dnsMode ? dnsOn : on)
-              ? accent.withValues(alpha: 0.45)
-              : p.cardBorder,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: (p.dark ? Colors.black : const Color(0xFF1E293B))
-                .withValues(alpha: p.dark ? 0.35 : 0.06),
-            blurRadius: 28,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
+    final activeScrollTab = StagingOrchestrator.activeConnectedScroll(
+      status,
+      settings,
+    );
+    final selectedScrollTab = StagingOrchestrator.selectedScrollTab(settings);
+    final anyConnected = activeScrollTab != null;
+    final orbOn = anyConnected;
+
+    final heroDeck = PersepolisColumnCard(
+      isConnected: anyConnected,
+      accentColor: accent,
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
             child: _PowerOrb(
               palette: p,
-              on: dnsMode ? dnsOn : on,
+              on: anyConnected,
               confirming: !dnsMode && confirming,
               accent: accent,
               busy: core.switchingProxy,
               scale: wide ? 0.94 : 1.0,
-              tooltip: dnsMode ? ms.modeDnsHint : on ? l.tapToDisconnect : l.tapToConnect,
+              tooltip: anyConnected
+                  ? l.tapToDisconnect
+                  : (dnsMode ? ms.modeDnsHint : l.tapToConnect),
               onPressed: () {
-                if (dnsMode) {
-                  runShowingErrors(context, () => _setDnsMode(context, !dnsOn));
-                } else if (status.engineMode == 'mozilla' &&
-                    status.totalAccounts == 0 &&
-                    status.activeProfile == null) {
+                final willUseMozilla =
+                    settings.stagedVpnEngine == 'mozilla' ||
+                    (settings.stagedVpnEngine.isEmpty &&
+                        !(status.engineMode == 'profiles' &&
+                            settings.stagedProfileId.isNotEmpty) &&
+                        status.activeProfile == null);
+                final canRedirectToAccount =
+                    activeScrollTab == null ||
+                    (activeScrollTab == PersianScrollTab.vpn &&
+                        status.engineMode == 'mozilla' &&
+                        status.activeProfile == null);
+                final stagedVpnIsMozilla =
+                    canRedirectToAccount &&
+                    selectedScrollTab == PersianScrollTab.vpn &&
+                    willUseMozilla &&
+                    status.totalAccounts == 0;
+                if (stagedVpnIsMozilla) {
                   _openAccounts(context, core, settings, onOpenAccounts);
                 } else {
-                  runShowingErrors(context, () => _power(!on));
+                  runShowingErrors(
+                    context,
+                    () => StagingOrchestrator.handleMasterPowerTap(
+                      context,
+                      core: core,
+                      settings: settings,
+                      androidDnsOnly: false,
+                    ),
+                  );
                 }
               },
             ),
           ),
           const SizedBox(height: 10),
           Text(
-            dnsMode
-                ? dnsOn ? ms.dnsModeEnabled : ms.dnsModeDisabled
+            activeScrollTab == PersianScrollTab.dns
+                ? ms.dnsModeEnabled
+                : activeScrollTab == PersianScrollTab.proxy
+                ? (status.engineMode == 'tg_proxy'
+                      ? 'Telegram Proxy Active'
+                      : 'Browser Proxy Active')
+                : dnsMode && !anyConnected
+                ? ms.dnsModeDisabled
                 : confirming
                 ? l.stateConnecting
                 : connected
@@ -813,7 +780,7 @@ class _DesktopHome extends StatelessWidget {
             textAlign: TextAlign.center,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
-              color: (dnsMode ? dnsOn : on) ? accent : p.text,
+              color: orbOn ? accent : p.text,
             ),
           ),
           const SizedBox(height: 8),
@@ -945,24 +912,9 @@ class _DesktopHome extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          Divider(height: 1, color: p.cardBorder),
-          const SizedBox(height: 14),
-          Center(
-            child: _MainModeSwitch(
-              palette: p,
-              accent: accent,
-              core: core,
-              status: status,
-              settings: settings,
-              dnsMode: dnsMode,
-              onChooseDns: () => _setDnsMode(context, true),
-            ),
-          ),
-          if (!dnsMode &&
-              status.engineMode != 'tg_proxy' &&
+          if (selectedScrollTab == PersianScrollTab.vpn &&
               (status.systemProxySupported || status.tunSupported)) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Center(
               child: _ModeSwitch(
                 palette: p,
@@ -1000,10 +952,14 @@ class _DesktopHome extends StatelessWidget {
           ],
           const SizedBox(height: 8),
           Text(
-            dnsMode
+            selectedScrollTab == PersianScrollTab.dns
                 ? ms.modeDnsHint
-                : status.engineMode == 'tg_proxy'
-                ? ms.sectionTelegramProxy
+                : selectedScrollTab == PersianScrollTab.proxy
+                ? (settings.stagedProxySubMode == 'telegram'
+                      ? ms.sectionTelegramProxy
+                      : (isFa
+                            ? 'پروکسی استاندارد مرورگر و افزونه'
+                            : 'Browser & Extension Proxy Mode'))
                 : connectionModeHint(
                     l,
                     status,
@@ -1022,7 +978,10 @@ class _DesktopHome extends StatelessWidget {
               tooltip: tooltip,
             ),
           ),
-          if (!dnsMode && _running && proxy != null && sharedWithLan(proxy.listen)) ...[
+          if (!dnsMode &&
+              _running &&
+              proxy != null &&
+              sharedWithLan(proxy.listen)) ...[
             const SizedBox(height: 10),
             Center(child: _LanChip(port: portOf(proxy.listen) ?? 10810)),
           ],
@@ -1043,32 +1002,40 @@ class _DesktopHome extends StatelessWidget {
           connected: connected,
           palette: p,
         ),
-        if (dnsMode) ...[
-          _HomeDnsCard(
-            palette: p,
-            settings: settings,
-            core: core,
-            onTap: () => _chooseHomeDns(context, core, settings),
-            active: dnsOn,
-            showStatus: dnsOn,
+        if (selectedScrollTab == PersianScrollTab.vpn) ...[
+          Row(
+            children: [
+              Expanded(
+                child: _PlaceCard(
+                  palette: p,
+                  place: homeLocation(l, status, connected: connected),
+                  accent: accent,
+                  compact: true,
+                  onTap: onOpenServers,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _HomeData(
+                  status: status,
+                  palette: p,
+                  compact: true,
+                  onTap: onOpenAccounts,
+                ),
+              ),
+            ],
           ),
-        ] else if (status.engineMode == 'tg_proxy') ...[
-          _TgProxyHomeCard(palette: p, accent: accent, core: core, status: status),
-        ] else ...[
-          _UnifiedVpnServerSection(
-            palette: p,
-            accent: accent,
-            core: core,
-            status: status,
-            settings: settings,
-            place: place,
-            connected: connected,
-            onOpenServers: onOpenServers,
-            onOpenAccounts: onOpenAccounts,
-            dataCard: cards[1],
-            placeCard: cards[0],
-          ),
+          const SizedBox(height: 12),
         ],
+        ListenableBuilder(
+          listenable: settings,
+          builder: (context, _) => HomeScrollContent(
+            tab: StagingOrchestrator.selectedScrollTab(settings),
+            core: core,
+            settings: settings,
+            androidDnsOnly: false,
+          ),
+        ),
         if (!dnsMode && on && status.traffic != null && settings.showSpeedChart) ...[
           const SizedBox(height: 12),
           LiveSpeedCard(
@@ -1079,34 +1046,6 @@ class _DesktopHome extends StatelessWidget {
             textColor: p.text,
             mutedColor: p.muted,
           ),
-          if (settings.speedLimitEnabled && settings.speedLimitKbps > 0) ...[
-            const SizedBox(height: 8),
-            Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: p.second.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: p.second.withValues(alpha: 0.35)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.speed_rounded, size: 14, color: p.second),
-                    const SizedBox(width: 6),
-                    Text(
-                      'سقف سرعت فعال: ${settings.speedLimitKbps >= 1024 ? "${(settings.speedLimitKbps / 1024).toStringAsFixed(settings.speedLimitKbps % 1024 == 0 ? 0 : 1)} MB/s" : "${settings.speedLimitKbps} KB/s"}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: p.second,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
         ],
       ],
     );
@@ -1116,20 +1055,19 @@ class _DesktopHome extends StatelessWidget {
       children: [
         topBar,
         const SizedBox(height: 14),
-        if (wide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(flex: 5, child: heroDeck),
-              const SizedBox(width: 18),
-              Expanded(flex: 6, child: sideDeck),
-            ],
-          )
-        else ...[
-          heroDeck,
-          const SizedBox(height: 14),
-          sideDeck,
-        ],
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 660),
+            child: heroDeck,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 880),
+            child: sideDeck,
+          ),
+        ),
       ],
     );
   }
@@ -1230,86 +1168,6 @@ class _ProPill extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _HomeDnsCard extends StatefulWidget {
-  const _HomeDnsCard({
-    required this.palette,
-    required this.settings,
-    required this.core,
-    required this.onTap,
-    required this.active,
-    this.showStatus = true,
-  });
-
-  final _HomePalette palette;
-  final AppSettings settings;
-  final CoreController core;
-  final VoidCallback onTap;
-  final bool active;
-  final bool showStatus;
-
-  @override
-  State<_HomeDnsCard> createState() => _HomeDnsCardState();
-}
-
-class _HomeDnsCardState extends State<_HomeDnsCard> {
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final theme = Theme.of(context);
-    final ping = dnsProviderDelays[widget.settings.homeDnsServers.join(',')];
-    return _HomeCard(
-      palette: p,
-      onTap: widget.onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 84),
-        child: Row(
-          children: [
-            Icon(
-              Icons.dns_rounded,
-              size: 34,
-              color: widget.active ? p.connected : p.muted,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    MobileStrings.of(context).modeDns,
-                    style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
-                  ),
-                  Text(
-                    widget.settings.homeDnsName.isEmpty
-                        ? MobileStrings.of(context).dnsQuickSelect
-                        : widget.settings.homeDnsName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: p.text,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (widget.showStatus)
-                    Text(
-                      ping == null
-                          ? MobileStrings.of(context).dnsProviderHint
-                          : MobileStrings.of(context).dnsProviderPing(ping),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
-                    ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: p.muted),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// A small frosted pill on the home background.
@@ -1668,56 +1526,56 @@ class _HomePalette {
 
   static const night = _HomePalette(
     dark: true,
-    top: DarkGlassPalette.bgTop,
-    bottom: DarkGlassPalette.bgBottom,
-    text: DarkGlassPalette.text,
-    muted: DarkGlassPalette.muted,
-    card: Color(0xD9101726),
-    cardBorder: DarkGlassPalette.cardBorder,
-    idle: DarkGlassPalette.purple,
-    connected: DarkGlassPalette.mint,
-    busy: DarkGlassPalette.amber,
-    error: DarkGlassPalette.coral,
-    second: DarkGlassPalette.cyan,
-    third: Color(0xFF60A5FA),
-    discOff: [Color(0xFF172236), Color(0xFF0E1422)],
-    discOffEdge: Color(0x4D3B82F6),
+    top: Color(0xFF171310),
+    bottom: Color(0xFF12100E),
+    text: Color(0xFFF3E9D8),
+    muted: Color(0xFFB7AA96),
+    card: Color(0xEB1C1815),
+    cardBorder: Color(0xFF4A3D2B),
+    idle: Color(0xFFD4AF37),
+    connected: Color(0xFF3E9C73),
+    busy: Color(0xFFD99B26),
+    error: Color(0xFFA82C2E),
+    second: Color(0xFF2855A8),
+    third: Color(0xFFB08D57),
+    discOff: [Color(0xFF28221D), Color(0xFF171310)],
+    discOffEdge: Color(0x66D4AF37),
   );
 
   static const classicDark = _HomePalette(
     dark: true,
-    top: ClassicDarkPalette.bgTop,
-    bottom: ClassicDarkPalette.bgBottom,
-    text: Color(0xFFF8FAFC),
-    muted: ClassicDarkPalette.muted,
-    card: Color(0xE011141B),
-    cardBorder: ClassicDarkPalette.cardBorder,
-    idle: ClassicDarkPalette.primary,
-    connected: Color(0xFF22C55E),
-    busy: Color(0xFFF59E0B),
-    error: Color(0xFFF43F5E),
-    second: ClassicDarkPalette.secondary,
-    third: Color(0xFF94A3B8),
-    discOff: [Color(0xFF1A1F29), Color(0xFF10131A)],
-    discOffEdge: Color(0x4560A5FA),
+    top: Color(0xFF14110F),
+    bottom: Color(0xFF0C0A09),
+    text: Color(0xFFF3E9D8),
+    muted: Color(0xFFB7AA96),
+    card: Color(0xEB1A1613),
+    cardBorder: Color(0xFF3E3324),
+    idle: Color(0xFFD4AF37),
+    connected: Color(0xFF3E9C73),
+    busy: Color(0xFFD99B26),
+    error: Color(0xFFA82C2E),
+    second: Color(0xFF2855A8),
+    third: Color(0xFFB08D57),
+    discOff: [Color(0xFF241E19), Color(0xFF120F0D)],
+    discOffEdge: Color(0x55D4AF37),
   );
 
   static const day = _HomePalette(
     dark: false,
-    top: Color(0xFFF4F7FB),
-    bottom: Color(0xFFEDF2F8),
-    text: Color(0xFF0F172A),
-    muted: Color(0xFF64748B),
-    card: Color(0xF5FFFFFF),
-    cardBorder: Color(0xFFE2E8F0),
-    idle: Color(0xFF2563EB),
-    connected: Color(0xFF059669),
-    busy: Color(0xFFD97706),
-    error: Color(0xFFE11D48),
-    second: Color(0xFF0D9488),
-    third: Color(0xFF3B82F6),
-    discOff: [Colors.white, Color(0xFFF1F5F9)],
-    discOffEdge: Color(0x382563EB),
+    top: Color(0xFFF4EAD5),
+    bottom: Color(0xFFEDE0C6),
+    text: Color(0xFF1F1D1A),
+    muted: Color(0xFF5F5342),
+    card: Color(0xF8FAF3E3),
+    cardBorder: Color(0xFFC5AB80),
+    idle: Color(0xFF9C721E),
+    connected: Color(0xFF1D7A52),
+    busy: Color(0xFFB4690E),
+    error: Color(0xFF7B1113),
+    second: Color(0xFF122B6B),
+    third: Color(0xFF7C5926),
+    discOff: [Color(0xFFFAF3E3), Color(0xFFE7D4AC)],
+    discOffEdge: Color(0x559C721E),
   );
 
   static _HomePalette resolve(Brightness brightness, AppThemeStyle style) {
@@ -1744,6 +1602,7 @@ class _PhoneHome extends StatelessWidget {
     this.onOpenPro,
     this.onOpenSettings,
     this.onOpenExtension,
+    this.onOpenLogs,
   });
 
   final CoreController core;
@@ -1760,6 +1619,7 @@ class _PhoneHome extends StatelessWidget {
   final VoidCallback? onOpenPro;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenExtension;
+  final VoidCallback? onOpenLogs;
 
   bool get _switchSystemProxy =>
       status.systemProxySupported &&
@@ -1768,23 +1628,21 @@ class _PhoneHome extends StatelessWidget {
 
   bool get _dnsMode => settings.homeConnectionMode == 'dns';
 
-  Future<void> _chooseDns(BuildContext context) =>
-      _chooseHomeDns(context, core, settings);
-
-  Future<void> _toggle(bool on) async {
+  Future<void> _toggle(BuildContext context, bool anyOn) async {
     unawaited(HapticFeedback.mediumImpact());
     if (Updates.isCriticalLocked) {
-      if (_dnsMode && !settings.homeDnsEnabled) return;
-      if (!_dnsMode && !on) return;
+      if (_dnsMode && !settings.homeDnsEnabled && !anyOn) return;
+      if (!anyOn) return;
     }
-    if (_dnsMode) {
-      settings.update(homeDnsEnabled: !settings.homeDnsEnabled);
-    } else if (_switchSystemProxy) {
-      await core.setSystemProxy(on ? 'clear' : 'set');
-    } else {
-      await core.setOn(!on);
-    }
-    if (!on && !_dnsMode) {
+    final isAndroidDns = Platform.isAndroid && await AndroidCore.isDnsOnly();
+    if (!context.mounted) return;
+    await StagingOrchestrator.handleMasterPowerTap(
+      context,
+      core: core,
+      settings: settings,
+      androidDnsOnly: isAndroidDns || settings.homeDnsEnabled,
+    );
+    if (!anyOn && settings.homeConnectionMode != 'dns') {
       _testAfterPowerOn(core);
       unawaited(LicenseService.syncStatus(settings));
     }
@@ -1817,7 +1675,7 @@ class _PhoneHome extends StatelessWidget {
           builder: (context, box) => SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: IntrinsicHeight(child: _content(context, p, box)),
+              child: _content(context, p, box),
             ),
           ),
         ),
@@ -1848,13 +1706,23 @@ class _PhoneHome extends StatelessWidget {
     );
     // A computer's narrow window: on while the system proxy or TUN mode
     // carries the apps.
-    final dnsMode = _dnsMode;
-    final dnsOn = dnsMode && settings.homeDnsEnabled;
+    final activeScrollTab = StagingOrchestrator.activeConnectedScroll(
+      status,
+      settings,
+    );
+    final dnsOn =
+        activeScrollTab == PersianScrollTab.dns ||
+        (settings.homeConnectionMode == 'dns' && settings.homeDnsEnabled);
+    final dnsMode =
+        activeScrollTab == PersianScrollTab.dns ||
+        (activeScrollTab == null && settings.homeConnectionMode == 'dns');
+    final proxyActive = activeScrollTab == PersianScrollTab.proxy;
     final on = dnsMode
         ? dnsOn
-        : _switchSystemProxy
-        ? status.systemProxySet || status.tunMode
-        : status.proxyOn;
+        : (proxyActive ||
+              (_switchSystemProxy
+                  ? status.systemProxySet || status.tunMode
+                  : status.proxyOn));
     final proxy = status.proxy;
     // The phone's VPN is "Connecting", in orange, until a test confirms it
     // works (the controller tests again meanwhile): with no internet it
@@ -1884,8 +1752,12 @@ class _PhoneHome extends StatelessWidget {
         : null;
     // The last connect was given up: why, until the next one.
     final gaveUp = !on && status.connectFailure.isNotEmpty;
-    final connected = !dnsMode &&
-        on && running && (status.computerUsesVpn || !canSwitch) && !confirming;
+    final connected =
+        !dnsMode &&
+        on &&
+        running &&
+        (proxyActive || status.computerUsesVpn || !canSwitch) &&
+        !confirming;
     final ip = !showIp
         ? ''
         : status.exit?.ipv4.isNotEmpty == true
@@ -1907,7 +1779,13 @@ class _PhoneHome extends StatelessWidget {
           };
     final ms = MobileStrings.of(context);
     final label = dnsMode
-        ? dnsOn ? ms.dnsModeEnabled : ms.dnsModeDisabled
+        ? dnsOn
+              ? ms.dnsModeEnabled
+              : ms.dnsModeDisabled
+        : proxyActive
+        ? (status.engineMode == 'tg_proxy'
+              ? 'Telegram Proxy Active'
+              : 'Browser Proxy Active')
         : confirming
         ? l.stateConnecting
         : look.label;
@@ -1918,7 +1796,6 @@ class _PhoneHome extends StatelessWidget {
         : on
         ? (tv ? l.tapToDisconnectTv : l.tapToDisconnectPhone)
         : (tv ? l.tapToConnectTv : l.tapToConnectPhone);
-    final place = homeLocation(l, status, connected: connected);
     final mismatch = exitMismatchText(l, status);
     final top = MediaQuery.paddingOf(context).top;
     final activeHero = dnsMode ? dnsOn : on;
@@ -1954,7 +1831,13 @@ class _PhoneHome extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const AppLogo(size: 26),
+                  CustomPaint(
+                    size: const Size(32, 16),
+                    painter: SimurghCrestPainter(
+                      goldColor: PersianColors.of(context).goldAccent,
+                      lapisColor: PersianColors.of(context).lapisAccent,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FittedBox(
@@ -1965,42 +1848,67 @@ class _PhoneHome extends StatelessWidget {
                         maxLines: 1,
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w800,
-                          color: p.text,
+                          color: PersianColors.of(context).goldAccent,
                         ),
                       ),
                     ),
                   ),
-                  if (onOpenExtension != null)
+                  if (onOpenAccounts != null)
                     IconButton(
-                      tooltip: isFa ? 'افزونه مرورگر' : 'Browser Extension',
+                      key: const Key('util_accounts_btn'),
+                      tooltip: l.navAccounts,
                       visualDensity: VisualDensity.compact,
-                      onPressed: onOpenExtension,
+                      onPressed: onOpenAccounts,
                       icon: Icon(
-                        Icons.extension_rounded,
-                        size: 20,
-                        color: p.second,
-                      ),
-                    ),
-                  if (status.totalAccounts > 0 || isProfileEngine)
-                    IconButton(
-                      tooltip: ms.smartDoctor,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => showConnectionDoctorSheet(context, core),
-                      icon: Icon(
-                        Icons.auto_fix_high_rounded,
+                        Icons.people_outline_rounded,
                         size: 20,
                         color: p.muted,
                       ),
                     ),
-                  if (onOpenPro != null)
-                    _ProPill(palette: p, onTap: onOpenPro!),
+                  if (onOpenLogs != null)
+                    IconButton(
+                      key: const Key('util_logs_btn'),
+                      tooltip: l.navLogs,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onOpenLogs,
+                      icon: Icon(
+                        Icons.receipt_long_outlined,
+                        size: 20,
+                        color: p.muted,
+                      ),
+                    ),
+                  IconButton(
+                    key: const Key('util_theme_btn'),
+                    tooltip: Theme.of(context).brightness == Brightness.light
+                        ? 'Obsidian Night Basalt'
+                        : 'Sunlit Parchment',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      final isLight =
+                          Theme.of(context).brightness == Brightness.light;
+                      settings.update(
+                        themeMode: isLight ? ThemeMode.dark : ThemeMode.light,
+                        themeStyle: isLight
+                            ? AppThemeStyle.aurora
+                            : AppThemeStyle.light,
+                      );
+                    },
+                    icon: Icon(
+                      Theme.of(context).brightness == Brightness.light
+                          ? Icons.dark_mode_outlined
+                          : Icons.light_mode_outlined,
+                      size: 19,
+                      color: PersianColors.of(context).goldAccent,
+                    ),
+                  ),
                   if (onOpenSettings != null)
                     IconButton(
+                      key: const Key('util_settings_btn'),
                       tooltip: l.navSettings,
                       visualDensity: VisualDensity.compact,
                       onPressed: onOpenSettings,
                       icon: Icon(
-                        Icons.tune_rounded,
+                        Icons.settings_outlined,
                         size: 20,
                         color: p.muted,
                       ),
@@ -2008,25 +1916,15 @@ class _PhoneHome extends StatelessWidget {
                 ],
               ),
               SizedBox(height: short ? 8 : 14),
-              // Hero Bento Shield Console Card
-              Container(
-                padding: EdgeInsets.fromLTRB(16, short ? 12 : 16, 16, short ? 12 : 16),
-                decoration: BoxDecoration(
-                  color: p.card,
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(
-                    color: activeHero
-                        ? accent.withValues(alpha: 0.45)
-                        : p.cardBorder,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: (p.dark ? Colors.black : const Color(0xFF1E293B))
-                          .withValues(alpha: p.dark ? 0.34 : 0.06),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
+              // Top-Center Persepolis Hero Console Card
+              PersepolisColumnCard(
+                isConnected: activeHero,
+                accentColor: accent,
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  short ? 12 : 16,
+                  16,
+                  short ? 12 : 16,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2089,30 +1987,49 @@ class _PhoneHome extends StatelessWidget {
                         palette: p,
                         scale: short ? 0.64 : 0.88,
                         autofocus: Platform.isAndroid && AndroidCore.isTv,
-                        on: dnsMode ? dnsOn : on,
+                        on: activeScrollTab != null,
                         confirming: !dnsMode && confirming,
                         accent: accent,
                         busy: core.switchingProxy,
                         tooltip: press,
-                        onPressed: () => dnsMode
-                            ? settings.homeDnsServers.isEmpty
-                                  ? _chooseDns(context)
-                                  : runShowingErrors(context, () => _toggle(on))
-                            : status.engineMode == 'mozilla' &&
-                                    status.totalAccounts == 0 &&
-                                    status.activeProfile == null
-                                ? _openAccounts(
-                                    context,
-                                    core,
-                                    settings,
-                                    onOpenAccounts,
-                                  )
-                                : runShowingErrors(context, () => _toggle(on)),
+                        onPressed: () {
+                          final stagedTab =
+                              StagingOrchestrator.selectedScrollTab(settings);
+                          final willUseMozilla =
+                              settings.stagedVpnEngine == 'mozilla' ||
+                              (settings.stagedVpnEngine.isEmpty &&
+                                  !(status.engineMode == 'profiles' &&
+                                      settings.stagedProfileId.isNotEmpty) &&
+                                  status.activeProfile == null);
+                          final canRedirectToAccount =
+                              activeScrollTab == null ||
+                              (activeScrollTab == PersianScrollTab.vpn &&
+                                  status.engineMode == 'mozilla' &&
+                                  status.activeProfile == null);
+                          final needsAccount =
+                              canRedirectToAccount &&
+                              stagedTab == PersianScrollTab.vpn &&
+                              willUseMozilla &&
+                              status.totalAccounts == 0;
+                          if (needsAccount) {
+                            _openAccounts(
+                              context,
+                              core,
+                              settings,
+                              onOpenAccounts,
+                            );
+                          } else {
+                            runShowingErrors(
+                              context,
+                              () => _toggle(context, activeScrollTab != null),
+                            );
+                          }
+                        },
                       ),
                     ),
                     SizedBox(height: short ? 4 : 8),
                     Text(
-                      dnsMode
+                      dnsMode || proxyActive
                           ? label
                           : confirming
                           ? l.stateConnecting
@@ -2303,23 +2220,6 @@ class _PhoneHome extends StatelessWidget {
                         child: _LanChip(port: portOf(proxy.listen) ?? 10810),
                       ),
                     ],
-                    const SizedBox(height: 14),
-                    Divider(height: 1, color: p.cardBorder),
-                    const SizedBox(height: 12),
-                    Center(
-                      child: _MainModeSwitch(
-                        palette: p,
-                        accent: accent,
-                        core: core,
-                        status: status,
-                        settings: settings,
-                        dnsMode: dnsMode,
-                        onChooseDns: () {
-                          unawaited(HapticFeedback.selectionClick());
-                          settings.update(homeConnectionMode: 'dns');
-                        },
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -2388,101 +2288,41 @@ class _PhoneHome extends StatelessWidget {
                 connected: connected,
                 palette: p,
               ),
-              const Spacer(),
-              if (dnsMode) ...[
-                SizedBox(
-                  height: 34,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: settings,
+                builder: (context, _) {
+                  final tab = StagingOrchestrator.selectedScrollTab(settings);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _HomeQuickChip(
-                        palette: p,
-                        accent: p.idle,
-                        selected:
-                            settings.homeDnsName == _homeDnsPresets.keys.first,
-                        leading: Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 14,
-                          color:
-                              settings.homeDnsName == _homeDnsPresets.keys.first
-                              ? p.idle
-                              : p.muted,
-                        ),
-                        label: ms.quickAuto,
-                        onTap: () => runShowingErrors(context, () async {
-                          final servers = _homeDnsPresets.values.first;
-                          await _saveHomeDns(core, servers);
-                          settings.update(
-                            homeDnsName: _homeDnsPresets.keys.first,
-                            homeDnsServers: servers,
-                            homeDnsEnabled: true,
-                          );
-                        }),
+                      HomeScrollContent(
+                        tab: tab,
+                        core: core,
+                        settings: settings,
+                        androidDnsOnly: dnsOn,
                       ),
-                      const SizedBox(width: 8),
-                      _HomeQuickChip(
-                        palette: p,
-                        accent: p.idle,
-                        selected: false,
-                        leading: Icon(
-                          Icons.bolt_rounded,
-                          size: 15,
-                          color: p.muted,
+                      if (tab == PersianScrollTab.vpn) ...[
+                        const SizedBox(height: 12),
+                        _PlaceCard(
+                          palette: p,
+                          place: homeLocation(l, status, connected: connected),
+                          accent: accent,
+                          compact: true,
+                          onTap: onOpenServers,
                         ),
-                        label: ms.quickFastest,
-                        onTap: () => _chooseHomeDns(
-                          context,
-                          core,
-                          settings,
-                          findFastest: true,
+                        const SizedBox(height: 10),
+                        _HomeData(
+                          status: status,
+                          palette: p,
+                          compact: true,
+                          onTap: onOpenAccounts,
                         ),
-                      ),
+                      ],
                     ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _HomeDnsCard(
-                  palette: p,
-                  settings: settings,
-                  core: core,
-                  onTap: () => _chooseDns(context),
-                  active: dnsOn,
-                  showStatus: dnsOn,
-                ),
-              ] else if (status.engineMode == 'tg_proxy')
-                _TgProxyHomeCard(
-                  palette: p,
-                  accent: accent,
-                  core: core,
-                  status: status,
-                  compact: short,
-                )
-              else
-                _UnifiedVpnServerSection(
-                  palette: p,
-                  accent: accent,
-                  core: core,
-                  status: status,
-                  settings: settings,
-                  place: place,
-                  connected: connected,
-                  compact: short,
-                  onOpenServers: onOpenServers,
-                  onOpenAccounts: onOpenAccounts,
-                  placeCard: _PlaceCard(
-                    palette: p,
-                    place: place,
-                    accent: accent,
-                    onTap: onOpenServers,
-                    compact: short,
-                  ),
-                  dataCard: _HomeData(
-                    status: status,
-                    palette: p,
-                    onTap: onOpenAccounts,
-                    compact: short,
-                  ),
-                ),
+                  );
+                },
+              ),
             ],
           ),
         ),
@@ -2723,14 +2563,29 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
     final area = 236.0 * scale;
     final ring = 178.0 * scale;
     final disc = 142.0 * scale;
+    final persian = PersianColors.of(context);
 
     return Tooltip(
       message: widget.tooltip,
       child: SizedBox.square(
+        key: const Key('power_orb_area'),
         dimension: area,
         child: Stack(
           alignment: Alignment.center,
           children: [
+            // 12-petal Achaemenid Persepolis Lotus Rosette behind the HUD bezel.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: LotusRosettePainter(
+                    ringColor: accent,
+                    goldColor: persian.goldAccent,
+                    active: activeOrb,
+                    connecting: widget.busy || widget.confirming,
+                  ),
+                ),
+              ),
+            ),
             // Precision architectural radar bezel and coordinate ticks.
             Positioned.fill(
               child: IgnorePointer(
@@ -3882,661 +3737,6 @@ class _LowQuotaNoticeState extends State<_LowQuotaNotice> {
   }
 }
 
-/// Horizontal quick-pick bar for Auto (Recommended), Fastest, and any pinned
-/// favorite countries right on the phone Home screen, showing cached real
-/// latency (ms) next to favorite countries once measured.
-class _HomeQuickChip extends StatelessWidget {
-  const _HomeQuickChip({
-    required this.palette,
-    required this.accent,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.leading,
-    this.textDirection,
-    this.pingMs,
-  });
-
-  final _HomePalette palette;
-  final Color accent;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Widget leading;
-  final TextDirection? textDirection;
-  final int? pingMs;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ping = pingMs;
-    return Material(
-      color: selected ? accent.withValues(alpha: 0.22) : palette.card,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: selected ? accent.withValues(alpha: 0.65) : palette.cardBorder,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              leading,
-              const SizedBox(width: 6),
-              Text(
-                label,
-                textDirection: textDirection,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: selected ? palette.text : palette.muted,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                ),
-              ),
-              if (ping != null && ping > 0) ...[
-                const SizedBox(width: 5),
-                Text(
-                  '${ping}ms',
-                  textDirection: TextDirection.ltr,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: delayColor(ping),
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickLocationChips extends StatefulWidget {
-  const _QuickLocationChips({
-    required this.core,
-    required this.settings,
-    required this.selection,
-    required this.palette,
-    required this.accent,
-    this.onOpenServers,
-  });
-
-  final CoreController core;
-  final AppSettings settings;
-  final String selection;
-  final _HomePalette palette;
-  final Color accent;
-  final VoidCallback? onOpenServers;
-
-  @override
-  State<_QuickLocationChips> createState() => _QuickLocationChipsState();
-}
-
-class _QuickLocationChipsState extends State<_QuickLocationChips> {
-  bool _fetched = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _maybePrefetch();
-  }
-
-  @override
-  void didUpdateWidget(covariant _QuickLocationChips oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.core != widget.core ||
-        !listEquals(
-          oldWidget.settings.favoriteCountries,
-          widget.settings.favoriteCountries,
-        )) {
-      _maybePrefetch();
-    }
-  }
-
-  void _maybePrefetch() {
-    if (_fetched ||
-        widget.settings.favoriteCountries.isEmpty ||
-        LocationPingCache.latencies.value.isNotEmpty) {
-      return;
-    }
-    final api = widget.core.api;
-    if (api == null) return;
-    _fetched = true;
-    unawaited(() async {
-      try {
-        final list = await api.locations();
-        LocationPingCache.recordAll(list.locations);
-      } on Exception {
-        // Best-effort prefetch; Servers page updates latency on open or ping.
-      }
-    }());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ms = MobileStrings.of(context);
-    final chosen = widget.selection.trim().toLowerCase();
-    final favorites = widget.settings.favoriteCountries;
-    final palette = widget.palette;
-    final accent = widget.accent;
-    final core = widget.core;
-    final onOpenServers = widget.onOpenServers;
-
-    Widget chip({
-      required String label,
-      required bool selected,
-      required VoidCallback onTap,
-      required Widget leading,
-      TextDirection? textDirection,
-      int? pingMs,
-    }) => _HomeQuickChip(
-      palette: palette,
-      accent: accent,
-      label: label,
-      selected: selected,
-      onTap: onTap,
-      leading: leading,
-      textDirection: textDirection,
-      pingMs: pingMs,
-    );
-
-    return ValueListenableBuilder<Map<String, int>>(
-      valueListenable: LocationPingCache.latencies,
-      builder: (context, pings, _) => SizedBox(
-        height: 34,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          children: [
-            chip(
-              label: ms.quickFastest,
-              selected: chosen == 'fastest',
-              leading: Icon(
-                Icons.bolt_rounded,
-                size: 15,
-                color: chosen == 'fastest' ? accent : palette.muted,
-              ),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                runShowingErrors(context, () => core.setLocation('fastest'));
-              },
-            ),
-            const SizedBox(width: 8),
-            chip(
-              label: ms.quickAuto,
-              selected: chosen.isEmpty,
-              leading: Icon(
-                Icons.auto_awesome_rounded,
-                size: 14,
-                color: chosen.isEmpty ? accent : palette.muted,
-              ),
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                runShowingErrors(context, () => core.setLocation(''));
-              },
-            ),
-            for (final code in favorites) ...[
-              const SizedBox(width: 8),
-              chip(
-                label: code,
-                textDirection: TextDirection.ltr,
-                selected: chosen == code.toLowerCase(),
-                leading: CountryFlag(code: code, width: 18),
-                pingMs: pings[code.trim().toUpperCase()],
-                onTap: () {
-                  unawaited(HapticFeedback.selectionClick());
-                  runShowingErrors(context, () => core.setLocation(code));
-                },
-              ),
-            ],
-            if (onOpenServers != null) ...[
-              const SizedBox(width: 8),
-              chip(
-                label: ms.allServersShort,
-                selected: false,
-                leading: Icon(
-                  Icons.public_rounded,
-                  size: 14,
-                  color: palette.muted,
-                ),
-                onTap: onOpenServers,
-              ),
-            ],
-
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Compact scrollable capsule switcher separating Engine Selection (Mozilla VPN,
-/// V2Ray/Multi-Protocol, Telegram Proxy) from transport/mode capsules so narrow
-/// phones never crowd or clip buttons.
-/// Unified 3-mode switch: One primary VPN mode uniting Mozilla, WARP, and
-/// V2Ray/WireGuard/OpenVPN/SSH servers, plus Proxy-Only Telegram and Private DNS.
-class _MainModeSwitch extends StatelessWidget {
-  const _MainModeSwitch({
-    required this.palette,
-    required this.accent,
-    required this.core,
-    required this.status,
-    required this.settings,
-    required this.dnsMode,
-    required this.onChooseDns,
-  });
-
-  final _HomePalette palette;
-  final Color accent;
-  final CoreController core;
-  final CoreStatus status;
-  final AppSettings settings;
-  final bool dnsMode;
-  final VoidCallback onChooseDns;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final ms = MobileStrings.of(context);
-    final theme = Theme.of(context);
-    final selected = dnsMode
-        ? 'dns'
-        : status.engineMode == 'tg_proxy'
-        ? 'tg_proxy'
-        : 'vpn';
-
-    Widget option({
-      required String id,
-      required IconData icon,
-      required String label,
-      required VoidCallback onTap,
-    }) {
-      final active = selected == id;
-      return Expanded(
-        child: Material(
-          key: Key('mode_pill_$id'),
-          color: active ? accent.withValues(alpha: 0.22) : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(20),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 16, color: active ? accent : palette.muted),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      softWrap: false,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: active ? palette.text : palette.muted,
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440),
-      child: Container(
-        key: const Key('main_mode_switch'),
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: palette.card,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-          ),
-        ),
-        child: Row(
-          children: [
-            option(
-              id: 'vpn',
-              icon: Icons.vpn_lock_rounded,
-              label: l.modeVpn,
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                if (dnsMode) settings.update(homeConnectionMode: 'vpn');
-                if (status.engineMode == 'tg_proxy') {
-                  final targetEngine = status.activeProfile != null
-                      ? 'profiles'
-                      : status.totalAccounts > 0
-                      ? 'mozilla'
-                      : 'profiles';
-                  runShowingErrors(
-                    context,
-                    () => core.activateProfile(
-                      status.activeProfile?.id ?? '',
-                      engineMode: targetEngine,
-                    ),
-                  );
-                }
-              },
-            ),
-            const SizedBox(width: 2),
-            option(
-              id: 'tg_proxy',
-              icon: Icons.send_rounded,
-              label: ms.engineTgProxyShort,
-              onTap: () {
-                unawaited(HapticFeedback.selectionClick());
-                if (dnsMode) settings.update(homeConnectionMode: 'vpn');
-                runShowingErrors(
-                  context,
-                  () => core.activateProfile('', engineMode: 'tg_proxy'),
-                );
-              },
-            ),
-            const SizedBox(width: 2),
-            option(
-              id: 'dns',
-              icon: Icons.dns_rounded,
-              label: ms.modeDns,
-              onTap: onChooseDns,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Unified Home Server Hero Card + Quick Actions across Mozilla, WARP, and V2Ray/OVPN/WG.
-class _UnifiedVpnServerSection extends StatelessWidget {
-  const _UnifiedVpnServerSection({
-    required this.palette,
-    required this.accent,
-    required this.core,
-    required this.status,
-    required this.settings,
-    required this.place,
-    required this.connected,
-    required this.placeCard,
-    required this.dataCard,
-    this.compact = false,
-    this.onOpenServers,
-    this.onOpenAccounts,
-  });
-
-  final _HomePalette palette;
-  final Color accent;
-  final CoreController core;
-  final CoreStatus status;
-  final AppSettings settings;
-  final HomePlace place;
-  final bool connected;
-  final Widget placeCard;
-  final Widget dataCard;
-  final bool compact;
-  final VoidCallback? onOpenServers;
-  final VoidCallback? onOpenAccounts;
-
-  @override
-  Widget build(BuildContext context) {
-    final isFa = Localizations.localeOf(context).languageCode == 'fa';
-    final isProfileEngine = status.engineMode == 'profiles';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!isProfileEngine && status.totalAccounts > 0 && !compact) ...[
-          _QuickLocationChips(
-            core: core,
-            settings: settings,
-            selection: status.selection,
-            palette: palette,
-            accent: accent,
-            onOpenServers: onOpenServers,
-          ),
-          const SizedBox(height: 10),
-        ],
-        if (compact)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: placeCard),
-                const SizedBox(width: 12),
-                Expanded(child: dataCard),
-              ],
-            ),
-          )
-        else if (MediaQuery.sizeOf(context).width >= 660)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: placeCard),
-                const SizedBox(width: 12),
-                Expanded(child: dataCard),
-              ],
-            ),
-          )
-        else ...[
-          placeCard,
-          const SizedBox(height: 10),
-          dataCard,
-        ],
-        if (!compact &&
-            ((isProfileEngine && status.activeProfile == null) ||
-                (!isProfileEngine && status.totalAccounts == 0))) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.registerWarp(activate: true),
-                ),
-                icon: const Icon(Icons.cloud_done_rounded, size: 17),
-                label: Text(isFa ? 'ساخت WARP رایگان' : 'Free WARP'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => showProfileImportDialog(
-                  context,
-                  core,
-                  activateOnImport: true,
-                ),
-                icon: const Icon(Icons.add_link_rounded, size: 17),
-                label: Text(isFa ? 'افزودن V2Ray / اشتراک' : 'Import / Sub'),
-              ),
-            ],
-          ),
-        ] else if (!compact) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (onOpenServers != null)
-                _HomeQuickChip(
-                  palette: palette,
-                  accent: accent,
-                  selected: false,
-                  leading: Icon(Icons.public_rounded, size: 15, color: accent),
-                  label: isFa ? 'همه سرورها و پینگ' : 'All Servers',
-                  onTap: onOpenServers!,
-                ),
-              _HomeQuickChip(
-                palette: palette,
-                accent: accent,
-                selected: false,
-                leading: Icon(Icons.cloud_done_rounded, size: 15, color: palette.second),
-                label: isFa ? 'ساخت WARP رایگان' : 'Free WARP',
-                onTap: () => runShowingErrors(
-                  context,
-                  () => core.registerWarp(activate: true),
-                ),
-              ),
-              _HomeQuickChip(
-                palette: palette,
-                accent: accent,
-                selected: false,
-                leading: Icon(Icons.add_link_rounded, size: 15, color: palette.muted),
-                label: isFa ? 'افزودن V2Ray / اشتراک' : 'Import / Sub',
-                onTap: () => showProfileImportDialog(
-                  context,
-                  core,
-                  activateOnImport: true,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _TgProxyHomeCard extends StatelessWidget {
-  const _TgProxyHomeCard({
-    required this.palette,
-    required this.accent,
-    required this.core,
-    required this.status,
-    this.compact = false,
-  });
-
-  final _HomePalette palette;
-  final Color accent;
-  final CoreController core;
-  final CoreStatus status;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final ms = MobileStrings.of(context);
-    final isFa = Localizations.localeOf(context).languageCode == 'fa';
-    final tg = status.telegramProxy;
-    final listen = (tg?.listenAddr.isNotEmpty ?? false)
-        ? tg!.listenAddr
-        : '127.0.0.1:1443';
-    final mtLink = (tg?.mtprotoLink.isNotEmpty ?? false)
-        ? tg!.mtprotoLink
-        : 'tg://proxy?server=127.0.0.1&port=1443&secret=dd00000000000000000000000000000000';
-    final socksLink = (tg?.socksLink.isNotEmpty ?? false)
-        ? tg!.socksLink
-        : 'tg://socks?server=127.0.0.1&port=10808';
-
-    return _HomeCard(
-      palette: palette,
-      compact: compact,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.send_rounded, color: accent, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      ms.sectionTelegramProxy,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: palette.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${ltr(listen)} · ${(tg?.fakeTlsActive ?? false) ? "FakeTLS ee" : "Obfs dd"}'
-                      '${(tg?.mediaRescue ?? true) ? " · Media Rescue" : ""}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: () => runShowingErrors(context, () async {
-              if (tg?.running == true && status.engineMode == 'tg_proxy') {
-                await core.setOn(false);
-              } else {
-                await ensureTgProxyAndGetLink(core);
-              }
-            }),
-            icon: Icon(
-              tg?.running == true
-                  ? Icons.power_off_rounded
-                  : Icons.power_settings_new_rounded,
-              size: 18,
-            ),
-            label: Text(
-              tg?.running == true
-                  ? (isFa ? 'قطع پروکسی تلگرام' : 'Disconnect Telegram Proxy')
-                  : (isFa ? 'اتصال پروکسی تلگرام' : 'Connect Telegram Proxy'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: () => runShowingErrors(context, () async {
-                  final link = await ensureTgProxyAndGetLink(core);
-                  if (!context.mounted) return;
-                  await openTelegramDeepLink(context, link.isNotEmpty ? link : mtLink);
-                }),
-                icon: const Icon(Icons.telegram, size: 18),
-                label: Text(ms.connectTelegramTap),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => runShowingErrors(context, () async {
-                  final link = await ensureTgProxyAndGetLink(core, socks: true);
-                  if (!context.mounted) return;
-                  await openTelegramDeepLink(context, link.isNotEmpty ? link : socksLink);
-                }),
-                icon: const Icon(Icons.call_rounded, size: 16),
-                label: Text(ms.connectTelegramSocksTap),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => showQrShareDialog(
-                  context,
-                  title: isFa ? 'بارکد QR پروکسی تلگرام' : 'Telegram Proxy QR',
-                  payload: mtLink,
-                  subtitle: listen,
-                ),
-                icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-                label: Text(isFa ? 'بارکد QR' : 'QR'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => runShowingErrors(
-                  context,
-                  () => core.runAutoPilot(apply: true),
-                ),
-                icon: const Icon(Icons.auto_mode_rounded, size: 16),
-                label: Text(isFa ? 'اتوپایلت' : 'Auto-Pilot'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
+// Legacy _MainModeSwitch, _UnifiedVpnServerSection, _HomeDnsCard,
+// _QuickLocationChips, and _TgProxyHomeCard were replaced by
+// HomeScrollContent and ParchmentScrollNav (Select-First UI).

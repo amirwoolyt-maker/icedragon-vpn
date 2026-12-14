@@ -164,6 +164,10 @@ type Daemon struct {
 	// Updater installs new versions of the desktop app (update.go); nil
 	// when this copy does not update itself (update.Supported).
 	Updater *update.Manager
+	// ApplySystemDNS and ClearSystemDNS wire elevated OS DNS configuration
+	// (desktop/sysdns.go -> tunservice); nil falls back cleanly to Core DNS.
+	ApplySystemDNS func(servers []string) error
+	ClearSystemDNS func() error
 	// tun is the TUN mode's listener and state (tun.go).
 	tun struct {
 		mu             sync.Mutex
@@ -189,7 +193,13 @@ type Daemon struct {
 	mu  sync.Mutex
 	cfg config.Config
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
-	off bool
+	off               bool
+	browserProxyArmed bool
+	browserProxySeq   uint64
+
+	eventsMu  sync.Mutex
+	eventSubs map[chan struct{}]struct{}
+	sysDNS    sysDNSManager
 	// autoConnect is set while the system proxy waits for auto-connect's
 	// connection test (autoconnect.go).
 	autoConnect chan struct{}
@@ -323,7 +333,19 @@ func (d *Daemon) Run() error {
 // Shutdown stops the proxy engine and the dashboard and waits (bounded)
 // for run to return.
 func (d *Daemon) Shutdown() {
-	d.stopOnce.Do(func() { close(d.stop) })
+	d.stopOnce.Do(func() {
+		_ = d.DisableSystemDNS()
+		d.mu.Lock()
+		d.off = true
+		d.browserProxyArmed = false
+		d.state = engineState{Phase: PhaseOff, Message: "Service stopping", Since: time.Now()}
+		d.mu.Unlock()
+		d.notifyStatusChanged()
+		if d.hasStatusSubscribers() {
+			time.Sleep(40 * time.Millisecond)
+		}
+		close(d.stop)
+	})
 	select {
 	case <-d.finished:
 	case <-time.After(15 * time.Second):
@@ -483,6 +505,11 @@ func (d *Daemon) waitForNetwork() bool {
 func (d *Daemon) SetOn(on bool) {
 	d.endAutoConnect()
 	d.endConnect()
+	if on {
+		_ = d.DisableSystemDNS()
+	} else {
+		d.SetBrowserProxyArmed(false)
+	}
 	d.setOn(on)
 }
 
@@ -490,12 +517,15 @@ func (d *Daemon) setOn(on bool) {
 	d.mu.Lock()
 	changed := d.off == on
 	d.off = !on
-	if on {
+	if !on {
+		d.browserProxyArmed = false
+	} else {
 		d.connectFailure = ""
 	}
 	d.mu.Unlock()
 	if changed {
 		logx.Info("proxy turned on=%t", on)
+		d.notifyStatusChanged()
 		d.RequestRestart()
 	}
 }
@@ -677,10 +707,12 @@ func (d *Daemon) Speed() (down, up int64) {
 func (d *Daemon) Off() {
 	d.mu.Lock()
 	d.off = true
+	d.browserProxyArmed = false
 	if d.engine == nil {
 		d.state = engineState{Phase: PhaseOff, Message: "Proxy off", Since: time.Now()}
 	}
 	d.mu.Unlock()
+	d.notifyStatusChanged()
 }
 
 // IsOn reports whether the proxy is on (SetOn, Connect).
@@ -721,12 +753,13 @@ func (d *Daemon) setState(phase, message string, retryAt time.Time) {
 // stay.
 func (d *Daemon) setStateCode(s engineState) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	s.Since = d.state.Since
 	if d.state.Phase != s.Phase || d.state.Message != s.Message {
 		s.Since = time.Now()
 	}
 	d.state = s
+	d.mu.Unlock()
+	d.notifyStatusChanged()
 }
 
 func (d *Daemon) config() config.Config {
@@ -1057,6 +1090,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		}
 		d.RequestRestart()
 	}
+	d.notifyStatusChanged()
 	return change, nil
 }
 

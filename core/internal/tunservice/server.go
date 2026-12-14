@@ -74,9 +74,13 @@ type Server struct {
 	// allowed reports whether a client may use the service (a Unix
 	// socket's peer; on Windows the pipe's access list decided).
 	allowed func(net.Conn) bool
+	// System DNS hooks; replaced in tests.
+	applySysDNS func(servers []string) error
+	clearSysDNS func() error
 
 	mu       sync.Mutex
 	session  *session
+	dnsOwner *tunapi.Conn
 	closing  bool
 	listener net.Listener
 	conns    map[*tunapi.Conn]struct{}
@@ -196,8 +200,9 @@ func (s *Server) serveConn(raw net.Conn) {
 		s.mu.Lock()
 		delete(s.conns, c)
 		s.mu.Unlock()
-		// A session ends with its core's connection, whatever the reason.
+		// A session or standalone system DNS override ends with its core's connection.
 		s.closeSession(c)
+		s.releaseSystemDNS(c)
 		c.Close()
 	}()
 
@@ -239,7 +244,7 @@ func (s *Server) serveConn(raw net.Conn) {
 			out = s.update(m.Path)
 		case tunapi.TypeUninstall:
 			out = s.uninstall()
-		case tunapi.TypeOpen, tunapi.TypeRoute, tunapi.TypeClose, tunapi.TypePrograms:
+		case tunapi.TypeOpen, tunapi.TypeRoute, tunapi.TypeClose, tunapi.TypePrograms, tunapi.TypeSetDNS, tunapi.TypeClearDNS:
 			if !compatible {
 				out = tunapi.Errorf(tunapi.CodeProtocol, "no common protocol")
 				break
@@ -251,6 +256,10 @@ func (s *Server) serveConn(raw net.Conn) {
 				out = s.route(c)
 			case tunapi.TypePrograms:
 				out = s.programs(c, m.Programs)
+			case tunapi.TypeSetDNS:
+				out = s.setSystemDNS(c, m.DNSServers)
+			case tunapi.TypeClearDNS:
+				out = s.clearSystemDNS(c)
 			default:
 				s.closeSession(c)
 				out = tunapi.Message{Type: tunapi.TypeClosed}

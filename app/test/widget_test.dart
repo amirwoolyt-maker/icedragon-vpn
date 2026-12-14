@@ -161,6 +161,20 @@ class FakeApi implements CoreApi {
       'exit': {'ipv4': '192.0.2.7', 'country_code': 'BE', 'city': 'Brussels'},
     if (engineMode != 'mozilla') 'engine_mode': engineMode,
     if (smartDnsPreset.isNotEmpty) 'smart_dns_preset': smartDnsPreset,
+    'proxy_ready': on && engineMode != 'tg_proxy',
+    'browser_proxy_armed': on && browserProxyArmed && engineMode != 'tg_proxy',
+    if (systemDnsActive)
+      'system_dns': {
+        'active': true,
+        'mode': 'tunservice_encrypted_forwarder',
+        'scope': 'os_system',
+        'preset_id': systemDnsPresetId,
+        'preset_name': systemDnsName,
+        'protocol': 'DoH',
+        'latency_ms': 14,
+        'loss_percent': 0,
+        'listen_addr': '127.0.0.1:53',
+      },
     if (engineMode == 'tg_proxy')
       'telegram_proxy': {
         'running': on,
@@ -216,8 +230,27 @@ class FakeApi implements CoreApi {
     this.mode = mode;
   }
 
+  bool browserProxyArmed = false;
+  bool systemDnsActive = false;
+  String systemDnsPresetId = 'auto';
+  String systemDnsName = 'Cloudflare';
+  int autoProbeCalls = 0;
+
   @override
-  Future<void> setPower(bool on) async => this.on = on;
+  Future<void> setPower(bool on, {bool? browserProxy}) async {
+    this.on = on;
+    if (on) {
+      systemDnsActive = false;
+      if (browserProxy != null) browserProxyArmed = browserProxy;
+    } else {
+      browserProxyArmed = false;
+    }
+  }
+
+  @override
+  Future<void> setBrowserProxyArmed(bool armed) async {
+    browserProxyArmed = armed;
+  }
 
   /// The status's `update` (the Windows app's own update), and what the app
   /// asked of it.
@@ -588,6 +621,69 @@ class FakeApi implements CoreApi {
   }
 
   @override
+  Future<SmartDnsAutoResult> probeAutoDns({String probeDomain = ''}) async {
+    autoProbeCalls++;
+    return const SmartDnsAutoResult(
+      selectedId: 'cloudflare',
+      selectedName: 'Cloudflare',
+      protocol: 'DoH',
+      endpoint: 'https://cloudflare-dns.com/dns-query',
+      latencyMs: 14,
+      lossPercent: 0,
+      resolverSpecs: ['https://cloudflare-dns.com/dns-query', '1.1.1.1'],
+      udpServers: ['1.1.1.1', '1.0.0.1'],
+      fallbackIds: ['quad9', 'google'],
+      fallbackSpecs: ['https://dns.quad9.net/dns-query', 'https://dns.google/dns-query'],
+      ranked: [
+        DnsProbeCandidateView(
+          id: 'cloudflare',
+          name: 'Cloudflare',
+          category: 'fast_global',
+          protocol: 'DoH',
+          endpoint: 'https://cloudflare-dns.com/dns-query',
+          resolverSpecs: ['https://cloudflare-dns.com/dns-query', '1.1.1.1'],
+          udpServers: ['1.1.1.1', '1.0.0.1'],
+          healthy: true,
+          poisoned: false,
+          latencyMs: 14,
+          lossPercent: 0,
+          error: '',
+        ),
+      ],
+      healthyCount: 1,
+    );
+  }
+
+  @override
+  Future<SystemDnsStatus> setSystemDns({
+    required bool active,
+    String presetId = '',
+    List<String> customServers = const [],
+    bool refreshAuto = false,
+  }) async {
+    systemDnsActive = active;
+    if (active) {
+      browserProxyArmed = false;
+      systemDnsPresetId = presetId.isEmpty ? 'auto' : presetId;
+      systemDnsName = presetId == 'auto' ? 'Cloudflare' : presetId;
+    }
+    return SystemDnsStatus(
+      active: systemDnsActive,
+      mode: active ? 'tunservice_encrypted_forwarder' : '',
+      scope: active ? 'os_system' : '',
+      presetId: systemDnsPresetId,
+      presetName: systemDnsName,
+      protocol: 'DoH',
+      latencyMs: 14,
+      lossPercent: 0,
+      listenAddr: active ? '127.0.0.1:53' : '',
+      upstreamSpecs: const ['https://cloudflare-dns.com/dns-query'],
+      udpServers: const ['1.1.1.1'],
+      fallbackReason: '',
+    );
+  }
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -619,23 +715,22 @@ void main() {
 
     expect(find.text('Connected'), findsOneWidget);
     // Where the traffic goes: the country, under how it was chosen.
-    expect(find.text('Netherlands'), findsOneWidget);
+    expect(find.text('Netherlands'), findsWidgets);
     expect(find.text('Recommended location'), findsOneWidget);
-    expect(find.textContaining('Amsterdam'), findsNothing);
     // The data used rather than the email.
     expect(find.text('Data used'), findsOneWidget);
     expect(find.textContaining('@example.com'), findsNothing);
     // The two modes, picked by name; System proxy is on.
-    expect(find.text('Proxy'), findsOneWidget);
+    expect(find.text('Proxy'), findsWidgets);
     expect(find.text('System proxy'), findsOneWidget);
     expect(find.textContaining('Windows and most apps'), findsOneWidget);
 
     // Proxy mode: Windows is left alone, and nothing disconnects.
-    await tester.tap(find.text('Proxy'));
+    await tester.tap(find.text('Proxy').first);
     await tester.pumpAndSettle();
     expect(api.mode, 'clear');
     expect(find.text('Connected'), findsOneWidget);
-    expect(find.text('Netherlands'), findsOneWidget);
+    expect(find.text('Netherlands'), findsWidgets);
     // The proxy's address shows when the mouse is over Proxy.
     expect(
       find.byTooltip('Proxy service active · 127.0.0.1:10810'),
@@ -658,7 +753,7 @@ void main() {
     expect(api.on, isTrue);
     expect(find.text('Connected'), findsOneWidget);
 
-    await tester.tap(find.text('Accounts').first);
+    await tester.tap(find.byKey(const Key('util_accounts_btn')));
     await tester.pumpAndSettle();
     expect(find.text('alice@example.com'), findsOneWidget);
     expect(find.text('Needs sign-in'), findsOneWidget);
@@ -1354,9 +1449,9 @@ void main() {
     expect(find.textContaining('Tunnel'), findsNothing);
     expect(find.text('HTTP 204'), findsNothing);
     // The logs are there for everyone.
-    expect(find.text('Logs'), findsOneWidget);
+    expect(find.byKey(const Key('util_logs_btn')), findsOneWidget);
 
-    await tester.tap(find.text('Logs'));
+    await tester.tap(find.byKey(const Key('util_logs_btn')));
     await tester.pumpAndSettle();
     expect(find.textContaining('proxy started'), findsOneWidget);
     expect(find.textContaining('renewal slow'), findsOneWidget);
@@ -1433,11 +1528,12 @@ void main() {
       () async => api,
       pollInterval: const Duration(hours: 1),
     );
-    await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
+    final settings = AppSettings();
+    await tester.pumpWidget(VpnApp(core: core, settings: settings));
     core.start();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Servers'));
+    await tester.tap(find.text('Recommended location'));
     await tester.pumpAndSettle();
     // Never measured: the page measures the delays as it opens.
     expect(api.pings, 1);
@@ -1453,16 +1549,17 @@ void main() {
     expect(find.textContaining('locked'), findsNothing);
     expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
 
-    // A tap on a row chooses it.
+    // Strict Select-First: a tap stages the location without live switching.
     await tester.tap(find.text('Germany'));
     await tester.pumpAndSettle();
-    expect(api.location, 'DE');
+    expect(settings.stagedMozillaCountry, 'DE');
     await tester.tap(find.text('Recommended'));
     await tester.pumpAndSettle();
-    expect(api.location, '');
+    expect(settings.stagedMozillaCountry, '');
     await tester.tap(find.text('Japan'));
     await tester.pumpAndSettle();
-    expect(api.location, 'JP');
+    expect(settings.stagedMozillaCountry, 'JP');
+    expect(api.location, '');
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();
@@ -1482,7 +1579,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
 
     final tops = [
@@ -1538,7 +1635,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Accounts').first);
+    await tester.tap(find.byKey(const Key('util_accounts_btn')));
     await tester.pumpAndSettle();
 
     // Beside Add account, in plain sight.
@@ -1574,7 +1671,7 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Accounts').first);
+      await tester.tap(find.byKey(const Key('util_accounts_btn')));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('0 MB'), findsOneWidget);
@@ -1640,7 +1737,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
 
     final list = find.byType(SettingsGroup);
@@ -1687,7 +1784,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Relay server'));
     await tester.pumpAndSettle();
@@ -1737,7 +1834,7 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Relay server'));
       await tester.pumpAndSettle();
@@ -1803,7 +1900,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Connection').first);
     await tester.pumpAndSettle();
@@ -1846,7 +1943,7 @@ void main() {
         await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
         core.start();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Settings'));
+        await tester.tap(find.byKey(const Key('util_settings_btn')));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Relay server'));
         await tester.pumpAndSettle();
@@ -1960,12 +2057,13 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Relay server'));
       await tester.pumpAndSettle();
-      final button = find.text('Test relay health');
+      final button = find.widgetWithText(OutlinedButton, 'Test relay health');
       await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
       await tester.tap(button);
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Testing…'), findsOneWidget);
@@ -1997,7 +2095,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Connection').first);
     await tester.pumpAndSettle();
@@ -2045,7 +2143,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('TLS fragmentation'));
     await tester.pumpAndSettle();
@@ -2098,7 +2196,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Upstream proxy'));
     await tester.pumpAndSettle();
@@ -2251,7 +2349,7 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: settings));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('تنظیمات').first);
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('پروکسی بالادستی'));
       await tester.pumpAndSettle();
@@ -2364,7 +2462,7 @@ void main() {
     core.start();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Servers'));
+    await tester.tap(find.text('Recommended location').first);
     await tester.pumpAndSettle();
     // No delay test, which would fail without an account; the notice
     // with its button instead, and the locations still to choose from.
@@ -2507,7 +2605,7 @@ void main() {
     core.start();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Routing'));
     await tester.pumpAndSettle();
@@ -2567,7 +2665,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // The proxy login: one form, both fields saved together.
-    await tester.tap(find.text('Proxy login'));
+    final proxyLogin = find.text('Proxy login');
+    await tester.ensureVisible(proxyLogin);
+    await tester.pumpAndSettle();
+    await tester.tap(proxyLogin);
     await tester.pumpAndSettle();
     // Its form's Save: after the MTU's in the connection section, before
     // the Worker's at the end of the page.
@@ -2606,17 +2707,12 @@ void main() {
     expect(find.text('DNS'), findsOneWidget);
 
     // The accounts page says where to make an account.
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationRail),
-        matching: find.text('Accounts'),
-      ),
-    );
+    await tester.tap(find.byTooltip('Accounts'));
     await tester.pumpAndSettle();
     expect(find.text("Don't have a Firefox Account?"), findsOneWidget);
     expect(find.text('accounts.firefox.com'), findsOneWidget);
 
-    await tester.tap(find.text('About'));
+    await tester.tap(find.byTooltip('About'));
     await tester.pumpAndSettle();
     expect(find.text('9.9'), findsOneWidget);
     expect(find.text('Check for updates'), findsWidgets);
@@ -2640,7 +2736,7 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Accounts'));
       await tester.pumpAndSettle();
@@ -2649,10 +2745,7 @@ void main() {
       AndroidCore.homeRequests.value++;
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);
-      expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        0,
-      );
+      expect(find.byKey(const Key('persian_scroll_nav')), findsOneWidget);
       expect(find.text('Data used'), findsOneWidget);
       expect(api.on, wasOn);
       await tester.pumpWidget(const SizedBox());
@@ -2679,20 +2772,21 @@ void main() {
         for (final mode in [ThemeMode.light, ThemeMode.dark]) {
           settings.update(language: language, themeMode: mode);
           await tester.pumpAndSettle();
-          final rail = find.byType(NavigationRail);
-          final theme = Theme.of(tester.element(rail));
+          final nav = find.byKey(const Key('persian_scroll_nav'));
+          final theme = Theme.of(tester.element(nav));
           final expected = language == 'en' ? 'Inter' : 'Vazirmatn';
           expect(theme.textTheme.labelLarge!.fontFamily, expected);
-          for (final label
-              in language == 'en'
-                  ? ['Overview', 'Accounts']
-                  : ['نمای کلی', 'حساب‌ها']) {
-            final text = find.descendant(of: rail, matching: find.text(label));
-            expect(
-              DefaultTextStyle.of(tester.element(text)).style.fontFamily,
-              expected,
-            );
+          for (final label in ['VPN', 'DNS', 'Proxy']) {
+            final text = find.descendant(of: nav, matching: find.text(label));
+            expect(text, findsOneWidget);
           }
+          final statusText = find.text(
+            language == 'en' ? 'Connected' : 'متصل',
+          );
+          expect(
+            DefaultTextStyle.of(tester.element(statusText)).style.fontFamily,
+            expected,
+          );
           expect(tester.takeException(), isNull);
         }
       }
@@ -2718,11 +2812,11 @@ void main() {
     core.start();
     await tester.pumpAndSettle();
 
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byKey(const Key('persian_scroll_nav')), findsOneWidget);
+    expect(find.byKey(const Key('util_settings_btn')), findsOneWidget);
     expect(find.text('Logs'), findsNothing);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Accounts'));
     await tester.pumpAndSettle();
@@ -2741,7 +2835,7 @@ void main() {
     expect(find.text('Data used'), findsOneWidget);
 
     // Logs cleared stay cleared when the page opens again.
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Logs'));
     await tester.pumpAndSettle();
@@ -2779,7 +2873,7 @@ void main() {
     core.start();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('تنظیمات').last);
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('عمومی').last);
     await tester.pumpAndSettle();
@@ -3154,7 +3248,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byKey(const Key('util_about_btn')), findsOneWidget);
     expect(
       tester.getBottomLeft(find.text('Total traffic')).dy,
       lessThanOrEqualTo(441),
@@ -3170,7 +3264,7 @@ void main() {
     tester.view.physicalSize = const Size(624, 441);
     await core.refresh();
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byKey(const Key('util_about_btn')), findsNothing);
     expect(
       find.text(
         "This country isn't open to your account. Choose another country.",
@@ -3675,7 +3769,7 @@ void main() {
         findsOneWidget,
       );
       // The settings have the same choice.
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connection'));
       await tester.pumpAndSettle();
@@ -3688,7 +3782,7 @@ void main() {
         tester,
         tun: {'state': 'off', 'installed': true},
       );
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       // Out of the way: in the Advanced settings, not with TUN mode's.
       expect(find.text('TUN settings'), findsNothing);
@@ -3741,7 +3835,7 @@ void main() {
       List<Object?> programs() =>
           (api.config['tun'] as Map)['programs'] as List<Object?>;
 
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
       await tester.pumpAndSettle();
       // After Routing.
       final routing = tester.getTopLeft(find.text('Routing')).dy;

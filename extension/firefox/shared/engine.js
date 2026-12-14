@@ -1,16 +1,5 @@
-// Browser-agnostic engine: connect/disconnect the browser to the local
-// IceDragon Core proxy and manage routing settings. Browser specifics (proxy
-// API, storage, privacy) are injected through `adapters`.
-//
-// adapters = {
-//   storage: { get(keys) -> obj, set(obj) },
-//   proxy:   { enable({ host, port, routeCfg }), disable() },
-//   privacy: { protect(bool) } (optional),
-//   fetch:   fetch implementation (optional),
-// }
-
 import { ALWAYS_DIRECT_HOSTS, CORE, DEFAULT_SETTINGS, MODES } from "./constants.js";
-import { fetchCore } from "./core.js";
+import { fetchCore, mapStatus } from "./core.js";
 import { buildRouteConfig, hostOf, normalizeEntry, normalizeList } from "./routing.js";
 
 const KEYS = ["settings", "conn"];
@@ -22,30 +11,108 @@ export class EngineError extends Error {
   }
 }
 
+/**
+ * Single-source-of-truth proxy state machine shared by Chrome and Firefox.
+ *
+ * Every connect, disconnect, worker wake-up, Core SSE push, popup refresh, and
+ * periodic alarm reconciles `this.s.conn` against BOTH Core's `proxy_ready` /
+ * `browser_proxy_armed` state AND the browser's live proxy state.
+ */
 export class Engine {
-  constructor(adapters) {
+  constructor(adapters, deps = {}) {
     this.a = adapters;
-    this.fetchImpl = adapters.fetch || globalThis.fetch?.bind(globalThis);
+    this.fetchImpl = deps.fetch || adapters.fetch || globalThis.fetch?.bind(globalThis);
+    this.onChange = deps.onChange || (() => {});
     this.s = {
       settings: { ...DEFAULT_SETTINGS },
-      conn: { desired: false, status: "disconnected", since: 0, error: "", errorCode: "" },
+      conn: {
+        status: "disconnected",
+        desired: false,
+        appArmed: false,
+        suppressedSeq: 0,
+        browserControlled: false,
+        since: 0,
+        error: "",
+        errorCode: "",
+      },
+      core: {
+        kind: "offline",
+        proxyReady: false,
+        browserProxyArmed: false,
+        browserProxySeq: 0,
+      },
     };
-    this.core = { kind: "offline" };
-    this.ready = this._load();
-    this._chain = Promise.resolve();
+    this._q = Promise.resolve();
+    this.ready = this._run(() => this._load());
+  }
+
+  _run(fn) {
+    const p = this._q.then(fn, fn);
+    this._q = p.catch(() => {});
+    return p;
+  }
+
+  _hostPort() {
+    return { host: CORE.host, port: this.s.core.port || CORE.proxyPort };
+  }
+
+  routeConfig() {
+    return buildRouteConfig(this.s.settings, [...ALWAYS_DIRECT_HOSTS]);
+  }
+
+  async _isBrowserProxyControlled() {
+    if (typeof this.a.proxy?.isControlled === "function") {
+      try {
+        const res = await this.a.proxy.isControlled();
+        return Boolean(res?.controlled && res?.mode !== "direct" && res?.mode !== "system");
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async _syncPrivacy(connected) {
+    const protectOn = Boolean(connected && this.s.settings.webrtcProtect);
+    if (protectOn) {
+      await this.a.privacy?.apply?.({ webrtcProtect: true });
+      await this.a.privacy?.protect?.(true);
+    } else {
+      await this.a.privacy?.restore?.();
+      await this.a.privacy?.protect?.(false);
+    }
+  }
+
+  async _applyProxy() {
+    const { host, port } = this._hostPort();
+    const res = await this.a.proxy.enable({ host, port, routeCfg: this.routeConfig() });
+    this.s.conn.browserControlled = res?.controlled !== undefined ? Boolean(res.controlled) : true;
+    await this._syncPrivacy(true).catch(() => {});
+    return res;
+  }
+
+  async _clearProxyVerified() {
+    const res = await this.a.proxy.disable();
+    const stillProxied = Boolean(
+      res?.controlled && res?.mode !== "direct" && res?.mode !== "system"
+    );
+    this.s.conn.browserControlled = stillProxied;
+    await this._syncPrivacy(false).catch(() => {});
+    return res;
   }
 
   async _load() {
     const saved = await this.a.storage.get(KEYS);
     if (saved.settings) this.s.settings = { ...DEFAULT_SETTINGS, ...saved.settings };
     if (saved.conn) this.s.conn = { ...this.s.conn, ...saved.conn };
-    if (this.s.conn.desired) {
-      // Restore the proxy right after a browser/worker restart.
-      this.s.conn.status = "connected";
-      await this._applyProxy();
-    } else {
+
+    if (!this.s.conn.desired) {
       this.s.conn.status = "disconnected";
+      this.s.conn.appArmed = false;
+      await this._clearProxyVerified().catch(() => {});
+      await this._save("conn");
     }
+    await this._syncWithCoreInternal();
   }
 
   async _save(...keys) {
@@ -54,47 +121,180 @@ export class Engine {
     await this.a.storage.set(obj);
   }
 
-  _run(fn) {
-    const p = this._chain.then(fn, fn);
-    this._chain = p.catch(() => {});
-    return p;
+  getState() {
+    return {
+      settings: structuredClone(this.s.settings),
+      conn: structuredClone(this.s.conn),
+      core: structuredClone(this.s.core),
+    };
   }
 
-  routeConfig() {
-    return buildRouteConfig(this.s.settings, [...ALWAYS_DIRECT_HOSTS]);
-  }
+  async _syncWithCoreInternal(preloadedCore = null) {
+    const core = preloadedCore || (await fetchCore(CORE.statusUrl, this.fetchImpl));
+    this.s.core = core;
 
-  async _applyProxy() {
-    await this.a.proxy.enable({ host: CORE.host, port: this.core.port || CORE.proxyPort, routeCfg: this.routeConfig() });
-    await this.a.privacy?.protect(Boolean(this.s.settings.webrtcProtect));
-  }
+    let browserActive = await this._isBrowserProxyControlled();
+    let changed = this.s.conn.browserControlled !== browserActive;
+    this.s.conn.browserControlled = browserActive;
 
-  async _clearProxy() {
-    await this.a.proxy.disable();
-    await this.a.privacy?.protect(false);
-  }
+    if (core.kind !== "ready") {
+      if (
+        this.s.conn.desired ||
+        this.s.conn.status !== "disconnected" ||
+        this.s.conn.appArmed ||
+        this.s.conn.suppressedSeq !== 0 ||
+        browserActive
+      ) {
+        let clearErr = null;
+        try {
+          await this._clearProxyVerified();
+          browserActive = await this._isBrowserProxyControlled();
+          this.s.conn.browserControlled = browserActive;
+          this.s.conn.error = browserActive ? "Proxy remained controlled by extension" : "";
+          this.s.conn.errorCode = browserActive ? "clear_failed" : "";
+        } catch (e) {
+          clearErr = e;
+          browserActive = await this._isBrowserProxyControlled();
+          this.s.conn.browserControlled = browserActive;
+          this.s.conn.error = String(e?.message || e);
+          this.s.conn.errorCode = "clear_failed";
+        }
+        this.s.conn.desired = false;
+        this.s.conn.appArmed = false;
+        this.s.conn.suppressedSeq = 0;
+        this.s.conn.status = (clearErr || browserActive) ? "error" : "disconnected";
+        this.s.conn.since = 0;
+        changed = true;
+      }
+      if (changed) await this._save("conn");
+      this.onChange(this.getState());
+      return this.getState();
+    }
 
-  /* ----------------------------- core status ----------------------------- */
+    if (core.browserProxyArmed) {
+      const seq = Number(core.browserProxySeq || 0);
+      const suppressed = seq > 0 && seq === this.s.conn.suppressedSeq;
+      if (!suppressed && (!this.s.conn.desired || this.s.conn.status !== "connected" || !browserActive)) {
+        try {
+          await this._applyProxy();
+          this.s.conn.desired = true;
+          this.s.conn.appArmed = true;
+          this.s.conn.status = "connected";
+          this.s.conn.since = this.s.conn.since || Date.now();
+          this.s.conn.error = "";
+          this.s.conn.errorCode = "";
+          changed = true;
+        } catch (e) {
+          this.s.conn.status = "error";
+          this.s.conn.error = String(e?.message || e);
+          this.s.conn.errorCode = "proxy_apply_failed";
+          changed = true;
+        }
+      } else if (!this.s.conn.appArmed && !suppressed) {
+        this.s.conn.appArmed = true;
+        changed = true;
+      }
+    } else {
+      if (this.s.conn.suppressedSeq !== 0) {
+        this.s.conn.suppressedSeq = 0;
+        changed = true;
+      }
+      if (this.s.conn.appArmed) {
+        let clearErr = null;
+        try {
+          await this._clearProxyVerified();
+          browserActive = await this._isBrowserProxyControlled();
+          this.s.conn.browserControlled = browserActive;
+          this.s.conn.error = browserActive ? "Proxy remained controlled by extension" : "";
+          this.s.conn.errorCode = browserActive ? "clear_failed" : "";
+        } catch (e) {
+          clearErr = e;
+          browserActive = await this._isBrowserProxyControlled();
+          this.s.conn.browserControlled = browserActive;
+          this.s.conn.error = String(e?.message || e);
+          this.s.conn.errorCode = "clear_failed";
+        }
+        this.s.conn.desired = false;
+        this.s.conn.appArmed = false;
+        this.s.conn.status = (clearErr || browserActive) ? "error" : "disconnected";
+        this.s.conn.since = 0;
+        changed = true;
+      } else if (this.s.conn.desired) {
+        if (!browserActive && typeof this.a.proxy?.isControlled === "function") {
+          await this._applyProxy().catch(() => {});
+        }
+        if (this.s.conn.status !== "connected") {
+          this.s.conn.status = "connected";
+          this.s.conn.since = this.s.conn.since || Date.now();
+          changed = true;
+        }
+      } else if (browserActive) {
+        await this._clearProxyVerified().catch(() => {});
+        this.s.conn.browserControlled = await this._isBrowserProxyControlled();
+        changed = true;
+      }
+    }
 
-  async refreshCore() {
-    this.core = await fetchCore(this.fetchImpl);
-    return this.core;
+    if (changed) await this._save("conn");
+    this.onChange(this.getState());
+    return this.getState();
   }
 
   refresh() {
+    return this._run(() => this._syncWithCoreInternal());
+  }
+
+  refreshCore() {
+    return this.refresh();
+  }
+
+  applyCoreSnapshot(statusJson) {
+    const core = statusJson ? mapStatus(statusJson) : {
+      kind: "offline",
+      code: "offline",
+      proxyReady: false,
+      browserProxyArmed: false,
+      browserProxySeq: 0,
+    };
+    return this._run(() => this._syncWithCoreInternal(core));
+  }
+
+  reconcileProxyState() {
     return this._run(async () => {
-      await this.refreshCore();
+      let browserActive = await this._isBrowserProxyControlled();
+      let changed = this.s.conn.browserControlled !== browserActive;
+      this.s.conn.browserControlled = browserActive;
+
+      if (!this.s.conn.desired && browserActive) {
+        await this._clearProxyVerified().catch(() => {});
+        browserActive = await this._isBrowserProxyControlled();
+        this.s.conn.browserControlled = browserActive;
+        this.s.conn.status = browserActive ? "error" : "disconnected";
+        this.s.conn.since = 0;
+        changed = true;
+      } else if (this.s.conn.desired && this.s.core.kind !== "ready") {
+        await this._clearProxyVerified().catch(() => {});
+        browserActive = await this._isBrowserProxyControlled();
+        this.s.conn.browserControlled = browserActive;
+        this.s.conn.desired = false;
+        this.s.conn.appArmed = false;
+        this.s.conn.status = browserActive ? "error" : "disconnected";
+        this.s.conn.since = 0;
+        changed = true;
+      } else if (this.s.conn.desired && this.s.core.kind === "ready" && !browserActive && typeof this.a.proxy?.isControlled === "function") {
+        await this._applyProxy().catch(() => {});
+        changed = true;
+      }
+      if (changed) await this._save("conn");
+      this.onChange(this.getState());
       return this.getState();
     });
   }
 
-  /* ------------------------- connect / disconnect ------------------------- */
-
   connect() {
     return this._run(async () => {
-      const c = this.s.conn;
-      Object.assign(c, { desired: true, status: "connecting", error: "", errorCode: "" });
-      const core = await this.refreshCore();
+      const core = await fetchCore(CORE.statusUrl, this.fetchImpl);
+      this.s.core = core;
       const fail = {
         offline: ["core_offline", "IceDragon core is not running."],
         login: ["core_login", "The core requires a dashboard login; the extension cannot read its status."],
@@ -103,35 +303,94 @@ export class Engine {
         error: ["core_error", core.message || "The core reports an error."],
       }[core.kind];
       if (fail) {
-        await this._clearProxy().catch(() => {});
-        Object.assign(c, { desired: false, status: "error", since: 0, error: fail[1], errorCode: fail[0] });
+        await this._clearProxyVerified().catch(() => {});
+        this.s.conn.desired = false;
+        this.s.conn.appArmed = false;
+        this.s.conn.status = "error";
+        this.s.conn.since = 0;
+        this.s.conn.errorCode = fail[0];
+        this.s.conn.error = fail[1];
+        this.s.conn.browserControlled = await this._isBrowserProxyControlled();
         await this._save("conn");
+        this.onChange(this.getState());
         return this.getState();
       }
-      await this._applyProxy();
-      Object.assign(c, { status: "connected", since: Date.now() });
+      try {
+        this.s.conn.desired = true;
+        this.s.conn.appArmed = Boolean(core.browserProxyArmed);
+        this.s.conn.suppressedSeq = 0;
+        this.s.conn.status = "connected";
+        this.s.conn.since = Date.now();
+        this.s.conn.error = "";
+        this.s.conn.errorCode = "";
+        await this._applyProxy();
+      } catch (e) {
+        await this._clearProxyVerified().catch(() => {});
+        this.s.conn.desired = false;
+        this.s.conn.appArmed = false;
+        this.s.conn.status = "error";
+        this.s.conn.since = 0;
+        this.s.conn.errorCode = "proxy_apply_failed";
+        this.s.conn.error = String(e?.message || e);
+      }
       await this._save("conn");
+      this.onChange(this.getState());
       return this.getState();
     });
   }
 
   disconnect() {
     return this._run(async () => {
-      await this._clearProxy().catch(() => {});
-      Object.assign(this.s.conn, { desired: false, status: "disconnected", since: 0, error: "", errorCode: "" });
+      if (this.s.core?.browserProxySeq) {
+        this.s.conn.suppressedSeq = Number(this.s.core.browserProxySeq);
+      }
+      let clearErr = null;
+      try {
+        await this._clearProxyVerified();
+      } catch (e) {
+        clearErr = e;
+      }
+      const browserActive = await this._isBrowserProxyControlled();
+      Object.assign(this.s.conn, {
+        desired: false,
+        appArmed: false,
+        browserControlled: browserActive,
+        status: (clearErr || browserActive) ? "error" : "disconnected",
+        since: 0,
+        error: clearErr ? String(clearErr?.message || clearErr) : (browserActive ? "Proxy remained controlled by extension" : ""),
+        errorCode: (clearErr || browserActive) ? "clear_failed" : "",
+      });
       await this._save("conn");
+      this.onChange(this.getState());
       return this.getState();
     });
   }
 
-  /** Periodic check (alarm): keeps the core view fresh. */
   tick() {
-    return this._run(async () => {
-      await this.refreshCore();
-    });
+    return this._run(() => this._syncWithCoreInternal());
   }
 
-  /* ------------------------------ settings ------------------------------ */
+  async _reapply() {
+    if (this.s.conn.status !== "connected" || this.s.core.kind !== "ready") return;
+    await this._applyProxy();
+  }
+
+  maybeAutoConnect() {
+    return this._run(async () => {
+      await this._syncWithCoreInternal();
+      if (this.s.settings.autoConnect && !this.s.conn.desired && this.s.core.kind === "ready") {
+        this.s.conn.desired = true;
+        this.s.conn.status = "connected";
+        this.s.conn.since = Date.now();
+        this.s.conn.error = "";
+        this.s.conn.errorCode = "";
+        await this._applyProxy().catch(() => {});
+        await this._save("conn");
+      }
+      this.onChange(this.getState());
+      return this.getState();
+    });
+  }
 
   setMode(mode) {
     return this._run(async () => {
@@ -158,7 +417,6 @@ export class Engine {
     });
   }
 
-  /** Add the active tab's host to the list the current mode uses. */
   addHost(url) {
     return this._run(async () => {
       const host = normalizeEntry(hostOf(url));
@@ -175,28 +433,14 @@ export class Engine {
 
   setSettings(patch) {
     return this._run(async () => {
-      for (const k of ["lang", "webrtcProtect", "autoConnect"]) if (k in patch) this.s.settings[k] = patch[k];
+      for (const k of ["lang", "webrtcProtect", "autoConnect"]) {
+        if (k in patch) this.s.settings[k] = patch[k];
+      }
       await this._save("settings");
-      await this._reapply();
+      if (this.s.conn.status === "connected" && this.s.core.kind === "ready") {
+        await this._applyProxy();
+      }
       return this.getState();
     });
-  }
-
-  async _reapply() {
-    if (this.s.conn.status === "connected") await this._applyProxy();
-  }
-
-  /** Auto-connect on browser start when enabled. */
-  async maybeAutoConnect() {
-    await this.ready;
-    if (this.s.settings.autoConnect && !this.s.conn.desired) await this.connect();
-  }
-
-  getState() {
-    return {
-      settings: { ...this.s.settings },
-      conn: { ...this.s.conn },
-      core: this.core,
-    };
   }
 }
