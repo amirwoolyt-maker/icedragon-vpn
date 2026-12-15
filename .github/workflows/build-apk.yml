@@ -217,8 +217,23 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: icedragon-vpn-apks
-          path: out/*.apk
+          name: IceDragon-VPN-Android-arm64-v8a
+          path: out/IceDragon-VPN-Android-arm64-v8a.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IceDragon-VPN-Android-armeabi-v7a
+          path: out/IceDragon-VPN-Android-armeabi-v7a.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IceDragon-VPN-Android-x86_64
+          path: out/IceDragon-VPN-Android-x86_64.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IceDragon-VPN-Android-universal
+          path: out/IceDragon-VPN-Android-universal.apk
           if-no-files-found: error
 
   release:
@@ -232,8 +247,9 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: icedragon-vpn-apks
+          pattern: IceDragon-VPN-Android-*
           path: release
+          merge-multiple: true
 
       - name: Prepare versioned assets & checksums
         working-directory: release
