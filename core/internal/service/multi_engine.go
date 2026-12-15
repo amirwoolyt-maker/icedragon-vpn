@@ -68,7 +68,7 @@ func startTGProxyServer(cfg config.Config) (*tgproxy.Server, error) {
 		CFWorkerURL:         tgCfg.CFWorkerURL,
 		CFWorkerToken:       tgCfg.CFWorkerToken,
 		CustomGatewayHosts:  tgCfg.CustomGatewayHosts,
-		WarmupOnStart:       false,
+		WarmupOnStart:       true,
 	})
 }
 

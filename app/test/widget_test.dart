@@ -753,7 +753,10 @@ void main() {
     expect(api.on, isTrue);
     expect(find.text('Connected'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('util_accounts_btn')));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Accounts'), 200);
+    await tester.tap(find.text('Accounts'));
     await tester.pumpAndSettle();
     expect(find.text('alice@example.com'), findsOneWidget);
     expect(find.text('Needs sign-in'), findsOneWidget);
@@ -1448,10 +1451,18 @@ void main() {
     expect(find.text('Total 280 ms'), findsNothing);
     expect(find.textContaining('Tunnel'), findsNothing);
     expect(find.text('HTTP 204'), findsNothing);
-    // The logs are there for everyone.
-    expect(find.byKey(const Key('util_logs_btn')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('util_logs_btn')));
+    // The logs are accessible cleanly inside Settings.
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
+    await tester.pumpAndSettle();
+    final logsTile = find.widgetWithText(ListTile, 'Logs');
+    await tester.scrollUntilVisible(
+      logsTile,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(logsTile);
+    await tester.pumpAndSettle();
+    await tester.tap(logsTile);
     await tester.pumpAndSettle();
     expect(find.textContaining('proxy started'), findsOneWidget);
     expect(find.textContaining('renewal slow'), findsOneWidget);
@@ -1635,7 +1646,10 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('util_accounts_btn')));
+    await tester.tap(find.byKey(const Key('util_settings_btn')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Accounts'), 200);
+    await tester.tap(find.text('Accounts'));
     await tester.pumpAndSettle();
 
     // Beside Add account, in plain sight.
@@ -1671,7 +1685,11 @@ void main() {
       await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
       core.start();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('util_accounts_btn')));
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
+      await tester.pumpAndSettle();
+      final accountsTile = find.widgetWithText(ListTile, 'Accounts');
+      await tester.scrollUntilVisible(accountsTile, 200);
+      await tester.tap(accountsTile);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('0 MB'), findsOneWidget);
@@ -1754,7 +1772,10 @@ void main() {
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
       'Upstream proxy',
     );
-    expect(texts(2), 'App, Browser Extension, NEW, Advanced, Logs');
+    expect(
+      texts(2),
+      'App, Browser Extension, NEW, Advanced, Accounts, Logs, About',
+    );
 
     // Logs, in the side menu too, open that same page.
     await tester.tap(
@@ -3248,7 +3269,7 @@ void main() {
     await tester.pumpWidget(VpnApp(core: core, settings: AppSettings()));
     core.start();
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('util_about_btn')), findsOneWidget);
+    expect(find.byKey(const Key('util_settings_btn')), findsOneWidget);
     expect(
       tester.getBottomLeft(find.text('Total traffic')).dy,
       lessThanOrEqualTo(441),
@@ -3264,7 +3285,7 @@ void main() {
     tester.view.physicalSize = const Size(624, 441);
     await core.refresh();
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('util_about_btn')), findsNothing);
+    expect(find.byKey(const Key('util_settings_btn')), findsOneWidget);
     expect(
       find.text(
         "This country isn't open to your account. Choose another country.",

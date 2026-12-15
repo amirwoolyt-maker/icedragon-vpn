@@ -325,6 +325,77 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 
 	targetIP := DefaultDCTargetIP(dc, isMedia)
 	var lastErr error
+
+	// Fast-path Happy Eyeballs (Mirrly architecture): when using the real network
+	// (no custom test BaseDial), dial Telegram's canonical Anycast WebSocket IP
+	// directly FIRST with TLS ClientHello splitting so poisoned/slow ISP DNS never
+	// stalls Telegram Desktop on "Checking...".
+	if s.cfg.BaseDial == nil && targetIP != "" {
+		type raceAttempt struct {
+			host     string
+			useSplit bool
+		}
+		primaryHost := domains[0]
+		attempts := []raceAttempt{
+			{host: primaryHost, useSplit: true},
+			{host: primaryHost, useSplit: false},
+		}
+		if len(domains) > 1 {
+			attempts = append(attempts, raceAttempt{host: domains[1], useSplit: true})
+		}
+		type raceRes struct {
+			ws   *WSConn
+			host string
+			err  error
+		}
+		raceCtx, cancelRace := context.WithTimeout(ctx, 6*time.Second)
+		ch := make(chan raceRes, len(attempts))
+		for _, att := range attempts {
+			if s.pool != nil && s.pool.IsInCooldown(att.host) {
+				ch <- raceRes{err: errors.New("cooldown")}
+				continue
+			}
+			go func(a raceAttempt) {
+				ws, err := DialWS(raceCtx, WSDialOptions{
+					RawURL:       fmt.Sprintf("wss://%s/apiws", a.host),
+					ConnectAddr:  net.JoinHostPort(targetIP, "443"),
+					Subprotocols: []string{"binary"},
+					UseTLSSplit:  a.useSplit,
+					TLSSplitMode: s.cfg.TLSSplitMode,
+					Timeout:      5 * time.Second,
+					InsecureTLS:  s.cfg.InsecureTLS,
+				})
+				ch <- raceRes{ws: ws, host: a.host, err: err}
+			}(att)
+		}
+		var winner *WSConn
+		var winnerHost string
+		for range attempts {
+			res := <-ch
+			if res.err == nil && res.ws != nil {
+				if winner == nil {
+					winner = res.ws
+					winnerHost = res.host
+					cancelRace()
+				} else {
+					_ = res.ws.Close()
+				}
+			} else if res.err != nil {
+				lastErr = res.err
+				if IsCooldownError(res.err) && s.pool != nil && res.host != "" {
+					s.pool.MarkCooldown(res.host, 45*time.Second)
+				}
+			}
+		}
+		cancelRace()
+		if winner != nil {
+			if isMedia && s.cfg.MediaRescue {
+				s.mediaRescueHits.Add(1)
+			}
+			return winner, winnerHost, nil
+		}
+	}
+
 	for _, host := range domains {
 		if s.pool != nil && s.pool.IsInCooldown(host) {
 			continue
@@ -336,9 +407,30 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 				Subprotocols: []string{"binary"},
 				UseTLSSplit:  sc.scheme == "wss" && s.cfg.UseTLSSplit,
 				TLSSplitMode: s.cfg.TLSSplitMode,
-				Timeout:      7 * time.Second,
+				Timeout:      5 * time.Second,
 				InsecureTLS:  s.cfg.InsecureTLS,
 				BaseDial:     s.cfg.BaseDial,
+			}
+			// Fallback 1: resolve host via DoH + HelloSplit if BaseDial isn't overridden in tests.
+			if s.cfg.BaseDial == nil && sc.scheme == "wss" {
+				if ips, derr := hellosplit.LookupA(ctx, host); derr == nil {
+					for _, ip := range ips {
+						if ip == targetIP {
+							continue
+						}
+						dohOpts := opts
+						dohOpts.ConnectAddr = net.JoinHostPort(ip, sc.port)
+						dohOpts.UseTLSSplit = true
+						if ws3, err3 := DialWS(ctx, dohOpts); err3 == nil {
+							if isMedia && s.cfg.MediaRescue {
+								s.mediaRescueHits.Add(1)
+							}
+							return ws3, host, nil
+						} else {
+							lastErr = err3
+						}
+					}
+				}
 			}
 			ws, err := DialWS(ctx, opts)
 			if err == nil {
@@ -350,35 +442,6 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 			lastErr = err
 			if IsCooldownError(err) && s.pool != nil {
 				s.pool.MarkCooldown(host, 45*time.Second)
-			}
-			// Fallback 1: canonical WebSocket CDN Anycast IP under TLS SNI (bypassing poisoned ISP DNS).
-			if sc.scheme == "wss" && targetIP != "" {
-				opts.ConnectAddr = net.JoinHostPort(targetIP, sc.port)
-				opts.UseTLSSplit = true
-				if ws2, err2 := DialWS(ctx, opts); err2 == nil {
-					if isMedia && s.cfg.MediaRescue {
-						s.mediaRescueHits.Add(1)
-					}
-					return ws2, host, nil
-				}
-			}
-			// Fallback 2: resolve host via DoH + HelloSplit if BaseDial isn't overridden in tests.
-			if s.cfg.BaseDial == nil && sc.scheme == "wss" {
-				if ips, derr := hellosplit.LookupA(ctx, host); derr == nil {
-					for _, ip := range ips {
-						if ip == targetIP {
-							continue
-						}
-						opts.ConnectAddr = net.JoinHostPort(ip, sc.port)
-						opts.UseTLSSplit = true
-						if ws3, err3 := DialWS(ctx, opts); err3 == nil {
-							if isMedia && s.cfg.MediaRescue {
-								s.mediaRescueHits.Add(1)
-							}
-							return ws3, host, nil
-						}
-					}
-				}
 			}
 		}
 	}

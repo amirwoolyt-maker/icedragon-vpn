@@ -100,6 +100,10 @@ class AppSettings extends ChangeNotifier {
   String stagedVpnEngine = ''; // '' (auto) | 'mozilla' | 'profiles'
   String stagedMozillaCountry = '';
   String stagedProfileId = '';
+  String stagedProfileName = '';
+  String stagedProfileProtocol = '';
+  String stagedProfileCountryCode = '';
+  int stagedProfileLatencyMs = 0;
   String stagedDnsPresetId = 'auto';
   bool homeDnsEnabled = false;
   String homeDnsName = '';
@@ -466,6 +470,10 @@ class AppSettings extends ChangeNotifier {
     String? stagedVpnEngine,
     String? stagedMozillaCountry,
     String? stagedProfileId,
+    String? stagedProfileName,
+    String? stagedProfileProtocol,
+    String? stagedProfileCountryCode,
+    int? stagedProfileLatencyMs,
     String? stagedDnsPresetId,
     String? dnsTestDay,
     int? dnsTestCount,
@@ -501,6 +509,13 @@ class AppSettings extends ChangeNotifier {
     this.stagedMozillaCountry =
         stagedMozillaCountry ?? this.stagedMozillaCountry;
     this.stagedProfileId = stagedProfileId ?? this.stagedProfileId;
+    this.stagedProfileName = stagedProfileName ?? this.stagedProfileName;
+    this.stagedProfileProtocol =
+        stagedProfileProtocol ?? this.stagedProfileProtocol;
+    this.stagedProfileCountryCode =
+        stagedProfileCountryCode ?? this.stagedProfileCountryCode;
+    this.stagedProfileLatencyMs =
+        stagedProfileLatencyMs ?? this.stagedProfileLatencyMs;
     this.stagedDnsPresetId = stagedDnsPresetId ?? this.stagedDnsPresetId;
     this.dnsTestDay = dnsTestDay ?? this.dnsTestDay;
     this.dnsTestCount = dnsTestCount ?? this.dnsTestCount;

@@ -9,21 +9,42 @@ import (
 	"time"
 )
 
-// DefaultDCDomains returns the primary and Media-Rescue WebSocket hostnames for dc.
+// DefaultNamedGateway returns Telegram's named WebSocket gateway for dc (Mirrly style).
+func DefaultNamedGateway(dc int) string {
+	switch dc {
+	case 1:
+		return "pluto.web.telegram.org"
+	case 2:
+		return "venus.web.telegram.org"
+	case 3:
+		return "aurora.web.telegram.org"
+	case 4:
+		return "vesta.web.telegram.org"
+	case 5:
+		return "flora.web.telegram.org"
+	default:
+		return "venus.web.telegram.org"
+	}
+}
+
+// DefaultDCDomains returns the primary, Media-Rescue, and named WebSocket hostnames for dc.
 func DefaultDCDomains(dc int, mediaRescue bool) []string {
 	if dc <= 0 {
 		dc = 2
 	}
+	named := DefaultNamedGateway(dc)
 	// Media Rescue promotes the "-1" CDN edge alongside the primary gateway.
 	if mediaRescue {
 		return []string{
 			fmt.Sprintf("kws%d-1.web.telegram.org", dc),
 			fmt.Sprintf("kws%d.web.telegram.org", dc),
+			named,
 		}
 	}
 	return []string{
 		fmt.Sprintf("kws%d.web.telegram.org", dc),
 		fmt.Sprintf("kws%d-1.web.telegram.org", dc),
+		named,
 	}
 }
 

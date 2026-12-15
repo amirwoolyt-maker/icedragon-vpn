@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../app_info.dart';
+import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_api.dart';
 import '../core/models.dart';
@@ -365,7 +366,63 @@ HomePlace homeLocation(
   AppLocalizations l,
   CoreStatus status, {
   required bool connected,
+  AppSettings? settings,
 }) {
+  // Reflect newly staged server/profile IMMEDIATELY before the user even presses Connect.
+  if (settings != null &&
+      settings.stagedVpnEngine == 'profiles' &&
+      settings.stagedProfileId.isNotEmpty) {
+    final liveProf = status.activeProfile;
+    final matchesLive =
+        liveProf != null && liveProf.id == settings.stagedProfileId;
+    final name = matchesLive
+        ? liveProf.name
+        : (settings.stagedProfileName.isNotEmpty
+              ? settings.stagedProfileName
+              : (liveProf?.name ?? 'VPN Profile'));
+    final proto = matchesLive
+        ? liveProf.protocol
+        : (settings.stagedProfileProtocol.isNotEmpty
+              ? settings.stagedProfileProtocol
+              : (liveProf?.protocol ?? 'vpn'));
+    final cc = matchesLive
+        ? liveProf.countryCode
+        : settings.stagedProfileCountryCode;
+    final lat = matchesLive
+        ? liveProf.latencyMs
+        : settings.stagedProfileLatencyMs;
+    final code = cc.isNotEmpty
+        ? cc.toUpperCase()
+        : (proto == 'warp' || proto == 'masque')
+        ? 'US'
+        : 'REC';
+    final protoLabel = proto == 'masque'
+        ? 'WARP MASQUE'
+        : proto.toUpperCase();
+    final pingSuffix = lat > 0 ? ' · ${lat}ms' : '';
+    return HomePlace(
+      code,
+      name,
+      '$protoLabel$pingSuffix',
+      auto: true,
+    );
+  }
+  if (settings != null &&
+      settings.stagedVpnEngine == 'mozilla' &&
+      !connected) {
+    final staged = settings.stagedMozillaCountry.toLowerCase();
+    if (staged.isEmpty || staged == 'rec') {
+      return HomePlace('REC', l.recommendedLocation, l.homeLocation);
+    }
+    if (staged == 'fastest') {
+      return HomePlace('REC', l.modeFastest, l.homeLocation);
+    }
+    return HomePlace(
+      staged.toUpperCase(),
+      countryName(l, staged.toUpperCase(), ''),
+      l.homeLocation,
+    );
+  }
   if (status.engineMode == 'profiles' && status.activeProfile != null) {
     final prof = status.activeProfile!;
     final code = prof.countryCode.isNotEmpty

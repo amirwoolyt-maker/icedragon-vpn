@@ -137,15 +137,21 @@ class SettingsPage extends StatefulWidget {
     required this.settings,
     this.section,
     this.opening,
+    this.onOpenAccounts,
     this.onOpenLogs,
+    this.onOpenAbout,
   });
 
   final CoreController core;
   final AppSettings settings;
 
+  final VoidCallback? onOpenAccounts;
+
   /// Opens the logs, which the computer's side menu has too: a row beside
   /// Advanced, which would otherwise stand alone.
   final VoidCallback? onOpenLogs;
+
+  final VoidCallback? onOpenAbout;
 
   /// The section open at first, with the way back to the list (the
   /// computer's home page opens Connection).
@@ -534,7 +540,9 @@ class _SettingsPageState extends State<SettingsPage> {
       listenable: s,
       builder: (context, _) {
         if (open == null) {
+          final onOpenAccounts = widget.onOpenAccounts;
           final onOpenLogs = widget.onOpenLogs;
+          final onOpenAbout = widget.onOpenAbout;
           final p = PersianColors.of(context);
           Widget row(
             IconData icon,
@@ -592,6 +600,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         isNew: section == SettingsSection.extension,
                         symbol: symbolForSettingsSection(section),
                       ),
+                    if (onOpenAccounts != null &&
+                        entries.last.$1 == SettingsSection.advanced)
+                      row(
+                        Icons.people_outline_rounded,
+                        l.navAccounts,
+                        onOpenAccounts,
+                        symbol: AchaemenidSymbol.shirdal,
+                      ),
                     if (onOpenLogs != null &&
                         entries.last.$1 == SettingsSection.advanced)
                       row(
@@ -599,6 +615,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         l.navLogs,
                         onOpenLogs,
                         symbol: AchaemenidSymbol.cuneiform,
+                      ),
+                    if (onOpenAbout != null &&
+                        entries.last.$1 == SettingsSection.advanced)
+                      row(
+                        Icons.info_outline_rounded,
+                        l.navAbout,
+                        onOpenAbout,
+                        symbol: AchaemenidSymbol.faravahar,
                       ),
                   ],
                 ),

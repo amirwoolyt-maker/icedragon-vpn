@@ -1505,6 +1505,40 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                                 : 'Extension Sync: Disarmed (Direct)'),
                     ),
                   ),
+                  Chip(
+                    avatar: Icon(
+                      Icons.route_rounded,
+                      size: 15,
+                      color: c.goldAccent,
+                    ),
+                    label: Text(
+                      () {
+                        final isProf =
+                            widget.settings.stagedVpnEngine == 'profiles' ||
+                            (widget.settings.stagedVpnEngine.isEmpty &&
+                                status?.engineMode == 'profiles');
+                        if (isProf) {
+                          final pName =
+                              widget.settings.stagedProfileName.isNotEmpty
+                              ? widget.settings.stagedProfileName
+                              : (status?.activeProfile?.name ?? 'V2Ray / WARP');
+                          return isFa
+                              ? 'سرور مسیر: $pName'
+                              : 'Route: $pName';
+                        }
+                        final moz =
+                            widget.settings.stagedMozillaCountry.isNotEmpty
+                            ? widget.settings.stagedMozillaCountry
+                            : (status?.selection ?? '');
+                        final mozLabel = moz.isEmpty || moz == 'REC'
+                            ? (isFa ? 'مکان پیشنهادی (Mozilla)' : 'Mozilla Auto')
+                            : 'Mozilla · ${moz.toUpperCase()}';
+                        return isFa
+                            ? 'سرور مسیر: $mozLabel'
+                            : 'Route: $mozLabel';
+                      }(),
+                    ),
+                  ),
                 ],
               ),
             ],

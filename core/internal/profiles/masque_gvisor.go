@@ -3,7 +3,9 @@
 package profiles
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -30,7 +32,31 @@ import (
 	"github.com/sagernet/sing-tun"
 	M "github.com/sagernet/sing/common/metadata"
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
+
+func isLoopbackServer(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func mapMASQUEH2Host(host string) string {
+	switch strings.TrimSpace(host) {
+	case "", "162.159.198.1":
+		return "162.159.198.2"
+	case "162.159.199.1":
+		return "162.159.199.2"
+	default:
+		return strings.TrimSpace(host)
+	}
+}
 
 func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
 	if p.MASQUE == nil {
@@ -41,16 +67,435 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 		return nil, err
 	}
 
+	server := p.Server
 	port := p.Port
-	if port <= 0 {
+	if p.Protocol == ProtoWARP || port <= 0 || port == 2408 || port == 500 || port == 4500 || port == 1701 {
 		port = defaultMASQUEPort
+		if !isLoopbackServer(server) && !strings.HasPrefix(server, "162.159.198.") && !strings.HasPrefix(server, "162.159.199.") {
+			server = defaultMASQUEHost
+		}
 	}
-	remoteAddr := net.JoinHostPort(p.Server, fmt.Sprintf("%d", port))
 	dialTimeout := opts.DialTimeout
 	if dialTimeout <= 0 {
 		dialTimeout = 10 * time.Second
 	}
 
+	// Loopback unit tests run an HTTP/3 QUIC mock server directly.
+	if isLoopbackServer(server) {
+		return startMASQUEH3Engine(ctx, p, tlsCfg, net.JoinHostPort(server, fmt.Sprintf("%d", port)), dialTimeout)
+	}
+
+	// Real Cloudflare WARP MASQUE: race HTTP/2 (TCP/443 — bypasses UDP/QUIC blocks
+	// on filtered ISPs, matching Mirrly usque-transport) alongside HTTP/3 (UDP/443).
+	type raceRes struct {
+		eng *Engine
+		err error
+	}
+	raceCtx, cancelRace := context.WithTimeout(ctx, dialTimeout)
+	defer cancelRace()
+
+	pEff := p
+	pEff.Server = server
+	pEff.Port = port
+	ch := make(chan raceRes, 2)
+	go func() {
+		eng, err := startMASQUEH2Engine(raceCtx, pEff, tlsCfg, port, dialTimeout)
+		ch <- raceRes{eng: eng, err: err}
+	}()
+	go func() {
+		eng, err := startMASQUEH3Engine(raceCtx, pEff, tlsCfg, net.JoinHostPort(server, fmt.Sprintf("%d", port)), dialTimeout)
+		ch <- raceRes{eng: eng, err: err}
+	}()
+
+	var firstErr error
+	var winner *Engine
+	for i := 0; i < 2; i++ {
+		r := <-ch
+		if r.err == nil && r.eng != nil {
+			if winner == nil {
+				winner = r.eng
+				cancelRace()
+			} else {
+				_ = r.eng.Close()
+			}
+		} else if r.err != nil && firstErr == nil {
+			firstErr = r.err
+		}
+	}
+	if winner != nil {
+		return winner, nil
+	}
+	return nil, firstErr
+}
+
+func initMASQUEStack(p Profile) (*channel.Endpoint, *stack.Stack, bool, bool, error) {
+	mtu := p.MASQUE.MTU
+	if mtu == 0 {
+		mtu = 1280
+	}
+	linkEp := channel.New(256, mtu, "")
+	ipStack, err := tun.NewGVisorStack(linkEp)
+	if err != nil {
+		return nil, nil, false, false, fmt.Errorf("profiles: MASQUE netstack: %w", err)
+	}
+
+	localAddrs := p.MASQUE.LocalAddresses
+	if len(localAddrs) == 0 {
+		localAddrs = []string{"172.16.0.2/32"}
+	}
+	var hasV4, hasV6 bool
+	for _, rawAddr := range localAddrs {
+		s := strings.TrimSpace(rawAddr)
+		if !strings.Contains(s, "/") {
+			if strings.Contains(s, ":") {
+				s += "/128"
+			} else {
+				s += "/32"
+			}
+		}
+		pref, err := netip.ParsePrefix(s)
+		if err != nil {
+			continue
+		}
+		protoAddr := tcpip.ProtocolAddress{
+			AddressWithPrefix: tcpip.AddressWithPrefix{
+				Address:   tun.AddressFromAddr(pref.Addr()),
+				PrefixLen: pref.Bits(),
+			},
+		}
+		if pref.Addr().Is4() {
+			protoAddr.Protocol = ipv4.ProtocolNumber
+			hasV4 = true
+		} else {
+			protoAddr.Protocol = ipv6.ProtocolNumber
+			hasV6 = true
+		}
+		_ = ipStack.AddProtocolAddress(tun.DefaultNIC, protoAddr, stack.AddressProperties{})
+	}
+	if !hasV4 {
+		pref := netip.MustParsePrefix("172.16.0.2/32")
+		_ = ipStack.AddProtocolAddress(tun.DefaultNIC, tcpip.ProtocolAddress{
+			Protocol: ipv4.ProtocolNumber,
+			AddressWithPrefix: tcpip.AddressWithPrefix{
+				Address:   tun.AddressFromAddr(pref.Addr()),
+				PrefixLen: pref.Bits(),
+			},
+		}, stack.AddressProperties{})
+		hasV4 = true
+	}
+	return linkEp, ipStack, hasV4, hasV6, nil
+}
+
+func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, port int, dialTimeout time.Duration) (*Engine, error) {
+	h2Host := mapMASQUEH2Host(p.Server)
+	candidates := []string{h2Host}
+	if h2Host != "162.159.198.2" {
+		candidates = append(candidates, "162.159.198.2")
+	}
+	if h2Host != "162.159.199.2" {
+		candidates = append(candidates, "162.159.199.2")
+	}
+
+	h2TLS := baseTLS.Clone()
+	h2TLS.NextProtos = []string{"h2"}
+
+	var tlsConn *tls.Conn
+	var lastErr error
+	for _, host := range candidates {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		remote := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+		rawConn, err := egress.ClientDialer(dialTimeout).DialContext(ctx, "tcp", remote)
+		if err != nil {
+			lastErr = fmt.Errorf("profiles: MASQUE H2 tcp dial %s: %w", remote, err)
+			continue
+		}
+		if tc, ok := rawConn.(*net.TCPConn); ok {
+			_ = tc.SetNoDelay(true)
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(20 * time.Second)
+		}
+		tc := tls.Client(rawConn, h2TLS)
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = rawConn.Close()
+			lastErr = fmt.Errorf("profiles: MASQUE H2 tls handshake %s: %w", remote, err)
+			continue
+		}
+		tlsConn = tc
+		break
+	}
+	if tlsConn == nil {
+		if lastErr == nil {
+			lastErr = errors.New("profiles: MASQUE H2 no reachable endpoints")
+		}
+		return nil, lastErr
+	}
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = tlsConn.SetDeadline(deadline)
+	}
+	if _, err := io.WriteString(tlsConn, http2.ClientPreface); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("profiles: MASQUE H2 preface: %w", err)
+	}
+	fr := http2.NewFramer(tlsConn, tlsConn)
+	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+
+	var writeMu sync.Mutex
+	if err := fr.WriteSettings(
+		http2.Setting{ID: http2.SettingEnablePush, Val: 0},
+		http2.Setting{ID: http2.SettingInitialWindowSize, Val: 4 * 1024 * 1024},
+	); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("profiles: MASQUE H2 settings: %w", err)
+	}
+	if err := fr.WriteWindowUpdate(0, 8*1024*1024); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("profiles: MASQUE H2 window: %w", err)
+	}
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	for _, hf := range []hpack.HeaderField{
+		{Name: ":method", Value: http.MethodConnect},
+		{Name: ":authority", Value: "cloudflareaccess.com"},
+		{Name: "user-agent", Value: ""},
+		{Name: "cf-connect-proto", Value: "cf-connect-ip"},
+		{Name: "pq-enabled", Value: "false"},
+	} {
+		_ = henc.WriteField(hf)
+	}
+	if err := fr.WriteHeaders(http2.HeadersFrameParam{
+		StreamID:      1,
+		BlockFragment: hbuf.Bytes(),
+		EndStream:     false,
+		EndHeaders:    true,
+	}); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("profiles: MASQUE H2 CONNECT headers: %w", err)
+	}
+
+	status := ""
+	for status == "" {
+		f, err := fr.ReadFrame()
+		if err != nil {
+			_ = tlsConn.Close()
+			return nil, fmt.Errorf("profiles: MASQUE H2 CONNECT response: %w", err)
+		}
+		switch ff := f.(type) {
+		case *http2.SettingsFrame:
+			if !ff.IsAck() {
+				_ = fr.WriteSettingsAck()
+			}
+		case *http2.PingFrame:
+			if !ff.IsAck() {
+				_ = fr.WritePing(true, ff.Data)
+			}
+		case *http2.MetaHeadersFrame:
+			if ff.StreamID == 1 {
+				for _, hf := range ff.Fields {
+					if hf.Name == ":status" {
+						status = hf.Value
+					}
+				}
+			}
+		case *http2.RSTStreamFrame:
+			if ff.StreamID == 1 {
+				_ = tlsConn.Close()
+				return nil, fmt.Errorf("profiles: MASQUE H2 stream reset: %v", ff.ErrCode)
+			}
+		case *http2.GoAwayFrame:
+			_ = tlsConn.Close()
+			return nil, fmt.Errorf("profiles: MASQUE H2 goaway: %v", ff.ErrCode)
+		}
+	}
+	if !strings.HasPrefix(status, "2") {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("profiles: MASQUE H2 CONNECT HTTP %s", status)
+	}
+	_ = tlsConn.SetDeadline(time.Time{})
+
+	linkEp, ipStack, hasV4, hasV6, err := initMASQUEStack(p)
+	if err != nil {
+		_ = tlsConn.Close()
+		return nil, err
+	}
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	dialer := &masqueDialer{
+		stack: ipStack,
+		hasV4: hasV4,
+		hasV6: hasV6,
+	}
+
+	var wg sync.WaitGroup
+	// Outbound L3 packet pump: gVisor channel -> HTTP/2 DATA DATAGRAM capsules.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			pkt := linkEp.ReadContext(runCtx)
+			if pkt == nil {
+				return
+			}
+			view := pkt.ToView()
+			raw := view.AsSlice()
+			capBuf := make([]byte, 0, len(raw)+16)
+			capBuf = quicvarint.Append(capBuf, 0) // DATAGRAM capsule type = 0
+			capBuf = quicvarint.Append(capBuf, uint64(len(raw)))
+			capBuf = append(capBuf, raw...)
+			view.Release()
+			pkt.DecRef()
+
+			writeMu.Lock()
+			err := fr.WriteData(1, false, capBuf)
+			writeMu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// Inbound L3 packet pump: HTTP/2 DATA capsules -> gVisor channel.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var buf []byte
+		for runCtx.Err() == nil {
+			f, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			switch ff := f.(type) {
+			case *http2.PingFrame:
+				if !ff.IsAck() {
+					writeMu.Lock()
+					_ = fr.WritePing(true, ff.Data)
+					writeMu.Unlock()
+				}
+			case *http2.SettingsFrame:
+				if !ff.IsAck() {
+					writeMu.Lock()
+					_ = fr.WriteSettingsAck()
+					writeMu.Unlock()
+				}
+			case *http2.RSTStreamFrame:
+				if ff.StreamID == 1 {
+					return
+				}
+			case *http2.GoAwayFrame:
+				return
+			case *http2.DataFrame:
+				if ff.StreamID != 1 {
+					continue
+				}
+				data := ff.Data()
+				if len(data) > 0 {
+					n := uint32(len(data))
+					writeMu.Lock()
+					_ = fr.WriteWindowUpdate(0, n)
+					_ = fr.WriteWindowUpdate(1, n)
+					writeMu.Unlock()
+					buf = append(buf, data...)
+				}
+				for len(buf) > 0 {
+					cType, n1, err1 := quicvarint.Parse(buf)
+					if err1 != nil {
+						break
+					}
+					cLen, n2, err2 := quicvarint.Parse(buf[n1:])
+					if err2 != nil {
+						break
+					}
+					if cLen > 65535 {
+						return
+					}
+					total := n1 + n2 + int(cLen)
+					if len(buf) < total {
+						break
+					}
+					payload := buf[n1+n2 : total]
+					buf = buf[total:]
+					if cType == 0 && len(payload) > 0 {
+						ipBytes := payload
+						ver := header.IPVersion(ipBytes)
+						if ver != header.IPv4Version && ver != header.IPv6Version && ipBytes[0] == 0x00 && len(ipBytes) > 1 {
+							ipBytes = ipBytes[1:]
+							ver = header.IPVersion(ipBytes)
+						}
+						var netProto tcpip.NetworkProtocolNumber
+						switch ver {
+						case header.IPv4Version:
+							netProto = ipv4.ProtocolNumber
+						case header.IPv6Version:
+							netProto = ipv6.ProtocolNumber
+						default:
+							continue
+						}
+						pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
+							Payload: buffer.MakeWithData(ipBytes),
+						})
+						linkEp.InjectInbound(netProto, pkt)
+						pkt.DecRef()
+					}
+				}
+				if len(buf) == 0 {
+					buf = buf[:0]
+				}
+				if ff.StreamEnded() {
+					return
+				}
+			}
+		}
+	}()
+
+	// Periodic HTTP/2 PING keepalive so NAT/ISP firewalls never drop idle H2 tunnels.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		var pingData [8]byte
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				writeMu.Lock()
+				err := fr.WritePing(false, pingData)
+				writeMu.Unlock()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	var closeOnce sync.Once
+	closeFn := func() error {
+		closeOnce.Do(func() {
+			cancelRun()
+			linkEp.Close()
+			_ = tlsConn.Close()
+			ipStack.Close()
+			for _, ep := range ipStack.CleanupEndpoints() {
+				ep.Abort()
+			}
+			wg.Wait()
+		})
+		return nil
+	}
+
+	return &Engine{
+		profile: p,
+		dialer:  dialer,
+		closeFn: closeFn,
+		timeout: dialTimeout,
+	}, nil
+}
+
+func startMASQUEH3Engine(ctx context.Context, p Profile, tlsCfg *tls.Config, remoteAddr string, dialTimeout time.Duration) (*Engine, error) {
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
 	defer cancelDial()
 

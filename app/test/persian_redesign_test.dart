@@ -41,18 +41,24 @@ void main() {
       expect(desktopRect.center.dy, lessThan(450.0));
       expect(tester.takeException(), isNull);
 
-      // Verify Sunlit Parchment & Obsidian Night Basalt theme toggle cleanly
+      // Verify Sunlit Parchment & Obsidian Night Basalt themes switch cleanly via Settings
       expect(
         PersianColors.of(tester.element(desktopOrb)).stoneCanvas,
         PersianColors.sunlit.stoneCanvas,
       );
-      await tester.tap(find.byKey(const Key('util_theme_btn')));
+      settings.update(
+        themeMode: ThemeMode.dark,
+        themeStyle: AppThemeStyle.aurora,
+      );
       await tester.pumpAndSettle();
       expect(
         PersianColors.of(tester.element(desktopOrb)).stoneCanvas,
         PersianColors.obsidian.stoneCanvas,
       );
-      await tester.tap(find.byKey(const Key('util_theme_btn')));
+      settings.update(
+        themeMode: ThemeMode.light,
+        themeStyle: AppThemeStyle.light,
+      );
       await tester.pumpAndSettle();
       expect(
         PersianColors.of(tester.element(desktopOrb)).stoneCanvas,
@@ -376,15 +382,15 @@ void main() {
       final orb = find.byKey(const Key('power_orb_area'));
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
 
-      // Toggle to Ancient Persia 2500y design via top bar button
-      await tester.tap(find.byKey(const Key('util_design_btn')));
+      // Toggle to Ancient Persia 2500y design via Settings (kept clean out of Home top bar)
+      settings.update(designTheme: AppDesignTheme.achaemenid);
       await tester.pumpAndSettle();
       expect(settings.designTheme, AppDesignTheme.achaemenid);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
       expect(tester.takeException(), isNull);
 
       // Toggle back to Original IceDragon design
-      await tester.tap(find.byKey(const Key('util_design_btn')));
+      settings.update(designTheme: AppDesignTheme.original);
       await tester.pumpAndSettle();
       expect(settings.designTheme, AppDesignTheme.original);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);

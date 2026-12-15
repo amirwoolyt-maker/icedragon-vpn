@@ -140,6 +140,10 @@ class _ServersPageState extends State<ServersPage> {
       homeConnectionMode: 'vpn',
       stagedVpnEngine: 'profiles',
       stagedProfileId: p.id,
+      stagedProfileName: p.name,
+      stagedProfileProtocol: p.protocol,
+      stagedProfileCountryCode: p.countryCode,
+      stagedProfileLatencyMs: p.latencyMs,
     );
     if (!mounted) return;
     setState(() {});

@@ -144,10 +144,24 @@ func newBoxContext(base context.Context) context.Context {
 	return box.Context(base, inReg, outReg, epReg, dnsReg, svcReg, certReg)
 }
 
+func isCloudflareWARPServer(host string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	return strings.HasPrefix(h, "162.159.") ||
+		strings.HasPrefix(h, "188.114.") ||
+		strings.Contains(h, "cloudflareclient.com")
+}
+
 // StartEngine launches a sing-box or MASQUE Core for p and resolves its dialer.
 func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
 	if p.Protocol == ProtoMASQUE {
 		return startMASQUEEngine(ctx, p, opts)
+	}
+	if p.Protocol == ProtoWARP && p.MASQUE != nil && !isLoopbackServer(p.Server) {
+		// Race MASQUE (HTTP/2 TCP + HTTP/3) first when enrolled on a WARP profile
+		// so UDP-blocked ISPs connect immediately over TCP/443.
+		if mEng, err := startMASQUEEngine(ctx, p, opts); err == nil {
+			return mEng, nil
+		}
 	}
 	boxCtx := newBoxContext(ctx)
 	sbOpts, err := BuildSingBoxOptions(boxCtx, p, opts)
@@ -181,12 +195,40 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 	if timeout <= 0 {
 		timeout = 12 * time.Second
 	}
-	return &Engine{
+	eng := &Engine{
 		profile: p,
 		boxInst: b,
 		dialer:  d,
 		timeout: timeout,
-	}, nil
+	}
+
+	// Automatic UDP-block bypass for legacy/saved Cloudflare WARP WireGuard profiles:
+	// verify if WireGuard UDP actually passes traffic; if the ISP drops WireGuard UDP,
+	// transparently switch to Cloudflare MASQUE over HTTP/2 TCP/443.
+	if p.Protocol == ProtoWARP && isCloudflareWARPServer(p.Server) {
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 2500*time.Millisecond)
+		probeConn, probeErr := d.DialContext(probeCtx, N.NetworkTCP, M.ParseSocksaddr("1.1.1.1:443"))
+		cancelProbe()
+		if probeErr == nil {
+			_ = probeConn.Close()
+			return eng, nil
+		}
+		// WireGuard UDP is unreachable on this network -> enroll & start MASQUE HTTP/2 TCP/443.
+		fbCtx, cancelFb := context.WithTimeout(ctx, 12*time.Second)
+		mProf, regErr := RegisterMASQUE(fbCtx, nil, "", "")
+		if regErr == nil {
+			mEng, mErr := startMASQUEEngine(fbCtx, mProf, opts)
+			cancelFb()
+			if mErr == nil {
+				_ = eng.Close()
+				return mEng, nil
+			}
+		} else {
+			cancelFb()
+		}
+	}
+
+	return eng, nil
 }
 
 // Profile returns the active profile configuration.

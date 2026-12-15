@@ -143,6 +143,11 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	}
 	if client == nil && strings.TrimSpace(baseURL) == "" {
 		p = selectReachableWARPEndpoint(ctx, p)
+		// Also enroll MASQUE HTTP/2 TCP/443 credentials so WARP works out of the box
+		// even on ISPs that block WireGuard UDP and QUIC UDP.
+		if mProf, mErr := RegisterMASQUE(ctx, nil, "", licenseKey); mErr == nil && mProf.MASQUE != nil {
+			p.MASQUE = mProf.MASQUE
+		}
 	}
 	p.RawURI = BuildWireGuardShareURI(p)
 	p.ComputeID()

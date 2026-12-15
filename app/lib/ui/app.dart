@@ -358,7 +358,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       core: core,
                       settings: widget.settings,
                       opening: _settingsOpening,
+                      onOpenAccounts: () =>
+                          setState(() => _page = _Page.accounts),
                       onOpenLogs: () => setState(() => _page = _Page.logs),
+                      onOpenAbout: () => setState(() => _page = _Page.about),
                     ),
                     _Page.logs => LogsPage(
                       core: core,
