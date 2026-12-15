@@ -151,6 +151,17 @@ func isCloudflareWARPServer(host string) bool {
 		strings.Contains(h, "cloudflareclient.com")
 }
 
+func isLoopbackServer(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
 // StartEngine launches a sing-box or MASQUE Core for p and resolves its dialer.
 func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
 	if p.Protocol == ProtoMASQUE {

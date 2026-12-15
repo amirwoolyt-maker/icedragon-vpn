@@ -36,17 +36,6 @@ import (
 	"golang.org/x/net/http2/hpack"
 )
 
-func isLoopbackServer(host string) bool {
-	h := strings.TrimSpace(host)
-	if h == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
-}
-
 func mapMASQUEH2Host(host string) string {
 	switch strings.TrimSpace(host) {
 	case "", "162.159.198.1":
