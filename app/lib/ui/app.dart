@@ -19,6 +19,7 @@ import '../mobile/mobile_theme.dart';
 import 'about_page.dart';
 import 'announcement_panel.dart';
 import 'accounts_page.dart';
+import 'app_tour_anchor.dart';
 import 'focus_ring.dart';
 import 'format.dart';
 import 'logs_page.dart';
@@ -180,6 +181,21 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AndroidCore.homeRequests.addListener(_openHome);
+    AppTourController.attachHost();
+    AppTourController.replayRequests.addListener(_replayTourFromHome);
+  }
+
+  void _replayTourFromHome() {
+    if (!mounted) return;
+    _openHome();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.core.status == null) return;
+      showInteractiveAppTour(
+        context,
+        core: widget.core,
+        settings: widget.settings,
+      );
+    });
   }
 
   @override
@@ -208,6 +224,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    AppTourController.replayRequests.removeListener(_replayTourFromHome);
+    AppTourController.detachHost();
     WidgetsBinding.instance.removeObserver(this);
     AndroidCore.homeRequests.removeListener(_openHome);
     super.dispose();

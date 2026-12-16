@@ -121,6 +121,48 @@ class AppSettings extends ChangeNotifier {
   String dnsTestDay = '';
   int dnsTestCount = 0;
 
+  /// Daily Cloudflare WARP profile creation tracking (not reset on deletion).
+  static const int maxFreeTgProxies = 3;
+  static const int maxFreeWarpPerDay = 1;
+  String warpQuotaDay = '';
+  int warpQuotaCount = 0;
+
+  /// Effective YYYY-MM-DD key protected against clock-rollback tampering.
+  String effectiveTodayKey() {
+    var now = DateTime.now();
+    if (lastKnownServerTime.isNotEmpty) {
+      final lastKnown = DateTime.tryParse(lastKnownServerTime);
+      if (lastKnown != null && now.isBefore(lastKnown)) {
+        now = lastKnown;
+      }
+    }
+    return now.toIso8601String().substring(0, 10);
+  }
+
+  /// Number of WARP profiles already created today (never drops when deleted).
+  int get warpCreatedTodayCount {
+    final day = effectiveTodayKey();
+    if (warpQuotaDay.isNotEmpty && day.compareTo(warpQuotaDay) <= 0) {
+      return warpQuotaCount;
+    }
+    return 0;
+  }
+
+  /// Whether another Cloudflare WARP/MASQUE profile may be created today.
+  bool get canCreateWarpToday =>
+      proActive || warpCreatedTodayCount < maxFreeWarpPerDay;
+
+  /// Records a completed WARP/MASQUE profile creation for the current day.
+  void recordWarpCreated() {
+    final day = effectiveTodayKey();
+    final nextDay =
+        (warpQuotaDay.isNotEmpty && day.compareTo(warpQuotaDay) < 0)
+        ? warpQuotaDay
+        : day;
+    final nextCount = (warpQuotaDay == nextDay ? warpQuotaCount : 0) + 1;
+    update(warpQuotaDay: nextDay, warpQuotaCount: nextCount);
+  }
+
   /// Shows the live download/upload speed chart card on mobile home.
   bool showSpeedChart = true;
 
@@ -350,6 +392,8 @@ class AppSettings extends ChangeNotifier {
         }
         s.dnsTestDay = j['dns_test_day'] as String? ?? '';
         s.dnsTestCount = j['dns_test_count'] as int? ?? 0;
+        s.warpQuotaDay = j['warp_quota_day'] as String? ?? '';
+        s.warpQuotaCount = j['warp_quota_count'] as int? ?? 0;
         s.homeDnsEnabled = j['home_dns_enabled'] == true;
         if (j['home_dns_name'] case final String name) s.homeDnsName = name;
         if (j['home_dns_servers'] case final List<Object?> servers) {
@@ -484,6 +528,8 @@ class AppSettings extends ChangeNotifier {
     String? stagedDnsPresetId,
     String? dnsTestDay,
     int? dnsTestCount,
+    String? warpQuotaDay,
+    int? warpQuotaCount,
     bool? homeDnsEnabled,
     String? homeDnsName,
     List<String>? homeDnsServers,
@@ -526,6 +572,8 @@ class AppSettings extends ChangeNotifier {
     this.stagedDnsPresetId = stagedDnsPresetId ?? this.stagedDnsPresetId;
     this.dnsTestDay = dnsTestDay ?? this.dnsTestDay;
     this.dnsTestCount = dnsTestCount ?? this.dnsTestCount;
+    this.warpQuotaDay = warpQuotaDay ?? this.warpQuotaDay;
+    this.warpQuotaCount = warpQuotaCount ?? this.warpQuotaCount;
     this.homeDnsEnabled = homeDnsEnabled ?? this.homeDnsEnabled;
     this.homeDnsName = homeDnsName ?? this.homeDnsName;
     this.homeDnsServers = homeDnsServers ?? this.homeDnsServers;
@@ -642,6 +690,8 @@ class AppSettings extends ChangeNotifier {
           'staged_dns_preset_id': stagedDnsPresetId,
           'dns_test_day': dnsTestDay,
           'dns_test_count': dnsTestCount,
+          'warp_quota_day': warpQuotaDay,
+          'warp_quota_count': warpQuotaCount,
           'home_dns_enabled': homeDnsEnabled,
           'home_dns_name': homeDnsName,
           'home_dns_servers': homeDnsServers,

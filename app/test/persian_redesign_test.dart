@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:icedragon_vpn/app_settings.dart';
 import 'package:icedragon_vpn/core/core_controller.dart';
+import 'package:icedragon_vpn/l10n/app_localizations.dart';
 import 'package:icedragon_vpn/mobile/dns_catalog.dart';
 import 'package:icedragon_vpn/ui/achaemenid_symbols.dart';
 import 'package:icedragon_vpn/ui/app.dart';
 import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
 import 'package:icedragon_vpn/ui/persian_theme_widgets.dart';
 import 'package:icedragon_vpn/ui/pro_page.dart';
+import 'package:icedragon_vpn/ui/servers_page.dart';
+import 'package:icedragon_vpn/ui/settings_page.dart';
 
 import 'widget_test.dart' show FakeApi, stillMotion;
 
@@ -560,6 +563,135 @@ void main() {
       await tester.tap(find.byKey(const Key('tutorial_skip_btn')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'FeatureGuidePage renders cleanly embedded in SettingsPage (never blank), Home Auto-Pilot opens, and Free-tier WARP 1/day + TG 3-proxy limits enforce Pro upgrade',
+    (tester) async {
+      stillMotion(tester);
+      tester.view.physicalSize = const Size(1100, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final api = FakeApi()..systemProxySupported = false;
+      final settings = AppSettings()
+        ..language = 'fa'
+        ..proActive = false
+        ..showTutorialOnStart = false;
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+
+      // 1. Embedded FeatureGuidePage inside SettingsPage must render cleanly without unbounded ListView errors
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SettingsPage(
+              core: core,
+              settings: settings,
+              opening: SettingsSection.guide,
+            ),
+          ),
+        ),
+      );
+      core.start();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('feature_guide_embedded')), findsOneWidget);
+      expect(find.textContaining('اتوپایلت شبکه'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      // 2. Auto-Pilot button sits directly on Home and opens the calibration sheet
+      await tester.pumpWidget(VpnApp(core: core, settings: settings));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_autopilot_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('home_autopilot_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('autopilot_sheet_scroll')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('autopilot_sheet_scroll')))).pop();
+      await tester.pumpAndSettle();
+
+      // 3. WARP daily Free limit: 1 per day, not restored by deletion, unlocked for Pro
+      expect(settings.canCreateWarpToday, isTrue);
+      settings.recordWarpCreated();
+      expect(settings.warpCreatedTodayCount, 1);
+      expect(settings.canCreateWarpToday, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ServersPage(core: core, settings: settings),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final warpTab = find.byKey(const Key('server_tab_warp'));
+      if (warpTab.evaluate().isNotEmpty) {
+        await tester.tap(warpTab);
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(find.byKey(const Key('servers_register_warp_btn')));
+      await tester.tap(find.byKey(const Key('servers_register_warp_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('warp_daily_limit_dialog')), findsOneWidget);
+      await tester.tap(find.text('بستن'));
+      await tester.pumpAndSettle();
+
+      settings.update(proActive: true, proLicenseCode: 'ICE-PRO-TEST');
+      expect(settings.canCreateWarpToday, isTrue);
+
+      // 4. TG Proxy Free limit: 3 proxies allowed Free; creating a 4th prompts Pro dialog
+      settings.update(proActive: false, proLicenseCode: '');
+      bool gatedFourth = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  ElevatedButton(
+                    key: const Key('test_create_4th_proxy'),
+                    onPressed: () async {
+                      gatedFourth = await ensureFreeTgProxyCreateQuota(
+                        ctx,
+                        settings,
+                        core: core,
+                        existingCount: 3,
+                      );
+                    },
+                    child: const Text('Create 4th'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('test_create_4th_proxy')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tg_proxy_limit_dialog')), findsOneWidget);
+      await tester.tap(find.text('بستن'));
+      await tester.pumpAndSettle();
+      expect(gatedFourth, isFalse);
+
+      settings.update(proActive: true, proLicenseCode: 'ICE-PRO-TEST');
+      await tester.tap(find.byKey(const Key('test_create_4th_proxy')));
+      await tester.pumpAndSettle();
+      expect(gatedFourth, isTrue);
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

@@ -15,6 +15,7 @@ import 'country_names.dart';
 import 'local_country_names.dart';
 import 'multi_engine_sections.dart';
 import 'persian_theme_widgets.dart';
+import 'pro_page.dart';
 import 'widgets.dart';
 
 /// Pure helpers governing Select-First / Disconnect-First staging across
@@ -755,12 +756,21 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
+                  key: const Key('home_register_warp_btn'),
                   onPressed: () async {
+                    if (!await ensureFreeWarpQuota(
+                      context,
+                      widget.settings,
+                      core: widget.core,
+                    )) {
+                      return;
+                    }
                     try {
                       final p = await widget.core.registerWarp(
                         activate: false,
                         mode: 'wireguard',
                       );
+                      widget.settings.recordWarpCreated();
                       await _loadData();
                       widget.settings.update(
                         stagedVpnEngine: 'profiles',
@@ -781,12 +791,21 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
+                  key: const Key('home_register_masque_btn'),
                   onPressed: () async {
+                    if (!await ensureFreeWarpQuota(
+                      context,
+                      widget.settings,
+                      core: widget.core,
+                    )) {
+                      return;
+                    }
                     try {
                       final p = await widget.core.registerWarp(
                         activate: false,
                         mode: 'masque',
                       );
+                      widget.settings.recordWarpCreated();
                       await _loadData();
                       widget.settings.update(
                         stagedVpnEngine: 'profiles',
@@ -806,6 +825,15 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               ),
             ],
           ),
+          if (!widget.settings.proActive) ...[
+            const SizedBox(height: 6),
+            Text(
+              isFa
+                  ? 'سهمیه رایگان ساخت WARP امروز: ${widget.settings.warpCreatedTodayCount}/${AppSettings.maxFreeWarpPerDay}'
+                  : 'Free WARP quota today: ${widget.settings.warpCreatedTodayCount}/${AppSettings.maxFreeWarpPerDay}',
+              style: TextStyle(fontSize: 11, color: c.textMuted),
+            ),
+          ],
           const SizedBox(height: 8),
           for (final p in warpProfiles.where(
             (e) => matchesSearch('${e.name} ${e.protocol} ${e.server}'),
@@ -1725,7 +1753,15 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                     ),
                     onPressed: _rotatingTgSecret
                         ? null
-                        : () {
+                        : () async {
+                            if (!await ensureFreeTgProxyCreateQuota(
+                              context,
+                              widget.settings,
+                              core: widget.core,
+                              existingCount: tgEntries.length,
+                            )) {
+                              return;
+                            }
                             // Alternate between FakeTLS (ee) with fresh SNI and Padded (dd)
                             // so users get diverse working proxies in one tap.
                             final nextType =
@@ -1733,7 +1769,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                                     tgEntries.where((e) => e.kind == 'padded').length
                                 ? 'ee'
                                 : 'dd';
-                            _rotateTgSecret(nextType);
+                            await _rotateTgSecret(nextType);
                           },
                     icon: const Icon(Icons.add_rounded, size: 16),
                     label: Text(
@@ -1757,113 +1793,170 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                   ),
                 ),
               ],
-              if (tgEntries.where((e) => e.kind != 'socks5').length > 1) ...[
+              if (tgEntries.where((e) => e.kind != 'socks5').length > 1 ||
+                  (!widget.settings.proActive &&
+                      tgEntries.length > AppSettings.maxFreeTgProxies)) ...[
                 const SizedBox(height: 6),
                 for (var idx = 0; idx < tgEntries.length; idx++) ...[
                   if (idx > 0) const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.stoneElevated.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: tgEntries[idx].primary
-                            ? c.goldAccent.withValues(alpha: 0.45)
-                            : c.stoneBorder.withValues(alpha: 0.65),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          tgEntries[idx].kind == 'socks5'
-                              ? Icons.hub_outlined
-                              : Icons.shield_outlined,
-                          size: 16,
-                          color: tgEntries[idx].primary
-                              ? c.goldAccent
-                              : c.lapisAccent,
+                  Builder(
+                    builder: (context) {
+                      final entryLocked =
+                          !widget.settings.proActive &&
+                          idx >= AppSettings.maxFreeTgProxies;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            isFa
-                                ? 'پروکسی ${idx + 1} · ${tgEntries[idx].label}'
-                                : 'Proxy ${idx + 1} · ${tgEntries[idx].label}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.2,
-                              fontWeight: FontWeight.w700,
-                              color: c.textPrimary,
-                            ),
+                        decoration: BoxDecoration(
+                          color: c.stoneElevated.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: entryLocked
+                                ? c.goldAccent.withValues(alpha: 0.35)
+                                : tgEntries[idx].primary
+                                ? c.goldAccent.withValues(alpha: 0.45)
+                                : c.stoneBorder.withValues(alpha: 0.65),
                           ),
                         ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 16,
-                          tooltip: isFa ? 'کپی لینک' : 'Copy link',
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(text: tgEntries[idx].tgLink),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  AppLocalizations.of(context).saved,
+                        child: Row(
+                          children: [
+                            Icon(
+                              entryLocked
+                                  ? Icons.lock_outline_rounded
+                                  : tgEntries[idx].kind == 'socks5'
+                                  ? Icons.hub_outlined
+                                  : Icons.shield_outlined,
+                              size: 16,
+                              color: entryLocked
+                                  ? c.goldAccent
+                                  : tgEntries[idx].primary
+                                  ? c.goldAccent
+                                  : c.lapisAccent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isFa
+                                    ? 'پروکسی ${idx + 1} · ${tgEntries[idx].label}'
+                                    : 'Proxy ${idx + 1} · ${tgEntries[idx].label}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w700,
+                                  color: entryLocked ? c.textMuted : c.textPrimary,
                                 ),
-                                behavior: SnackBarBehavior.floating,
                               ),
-                            );
-                          },
-                          icon: Icon(Icons.copy_rounded, color: c.textMuted),
-                        ),
-                        if (!tgEntries[idx].primary &&
-                            tgEntries[idx].secret.isNotEmpty)
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 16,
-                            tooltip: isFa ? 'حذف' : 'Remove',
-                            onPressed: _rotatingTgSecret
-                                ? null
-                                : () => _rotateTgSecret(
-                                    'ee',
-                                    deleteSecret: tgEntries[idx].secret,
-                                  ),
-                            icon: Icon(
-                              Icons.close_rounded,
-                              color: c.textMuted,
                             ),
-                          ),
-                        const SizedBox(width: 2),
-                        FilledButton.tonal(
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                          onPressed: _connectingTg
-                              ? null
-                              : () => _connectAndOpenTgProxy(
-                                  customLink: tgEntries[idx].tgLink,
+                            if (entryLocked)
+                              Container(
+                                margin: const EdgeInsetsDirectional.only(end: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
                                 ),
-                          child: Text(
-                            isFa ? 'اتصال' : 'Connect',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
+                                decoration: BoxDecoration(
+                                  color: c.goldAccent.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'PRO',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: c.goldAccent,
+                                  ),
+                                ),
+                              ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 16,
+                              tooltip: isFa ? 'کپی لینک' : 'Copy link',
+                              onPressed: () async {
+                                if (!await ensureFreeTgProxyUseAllowed(
+                                  context,
+                                  widget.settings,
+                                  core: widget.core,
+                                  index: idx,
+                                )) {
+                                  return;
+                                }
+                                await Clipboard.setData(
+                                  ClipboardData(text: tgEntries[idx].tgLink),
+                                );
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      AppLocalizations.of(context).saved,
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              },
+                              icon: Icon(Icons.copy_rounded, color: c.textMuted),
                             ),
-                          ),
+                            if (!tgEntries[idx].primary &&
+                                tgEntries[idx].secret.isNotEmpty)
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 16,
+                                tooltip: isFa ? 'حذف' : 'Remove',
+                                onPressed: _rotatingTgSecret
+                                    ? null
+                                    : () => _rotateTgSecret(
+                                        'ee',
+                                        deleteSecret: tgEntries[idx].secret,
+                                      ),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  color: c.textMuted,
+                                ),
+                              ),
+                            const SizedBox(width: 2),
+                            FilledButton.tonal(
+                              key: Key('tg_entry_connect_$idx'),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: _connectingTg
+                                  ? null
+                                  : () async {
+                                      if (!await ensureFreeTgProxyUseAllowed(
+                                        context,
+                                        widget.settings,
+                                        core: widget.core,
+                                        index: idx,
+                                      )) {
+                                        return;
+                                      }
+                                      await _connectAndOpenTgProxy(
+                                        customLink: tgEntries[idx].tgLink,
+                                      );
+                                    },
+                              child: Text(
+                                entryLocked
+                                    ? 'Pro'
+                                    : (isFa ? 'اتصال' : 'Connect'),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ],
               ],

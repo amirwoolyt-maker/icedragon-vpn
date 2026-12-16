@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'achaemenid_symbols.dart';
+import 'app_tour_anchor.dart';
 
 /// Scroll section identifiers for the unified three-scroll navigation bar.
 enum PersianScrollTab { vpn, dns, proxy }
@@ -610,89 +611,128 @@ class ParchmentScrollNav extends StatelessWidget {
         compact: compact,
       );
     }
-    return Container(
-      key: const Key('persian_scroll_nav'),
-      decoration: BoxDecoration(
-        color: c.stoneSurface.withValues(alpha: 0.97),
-        border: Border(
-          top: BorderSide(color: c.stoneBorder.withValues(alpha: 0.85), width: 1),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: c.isDark ? 0.30 : 0.08),
-            blurRadius: 14,
-            offset: const Offset(0, -3),
-          ),
-        ],
+    final tabs = [
+      (
+        const Key('scroll_tab_vpn'),
+        PersianScrollTab.vpn,
+        vpnLabel,
+        AchaemenidSymbol.shirdal,
+        PersianColors.vpnScrollInk,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            height: 6,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: PersepolisMerlonFriezePainter(
-                color: c.goldAccent.withValues(alpha: 0.32),
+      (
+        const Key('scroll_tab_dns'),
+        PersianScrollTab.dns,
+        dnsLabel,
+        AchaemenidSymbol.arash,
+        PersianColors.dnsScrollInk,
+      ),
+      (
+        const Key('scroll_tab_proxy'),
+        PersianScrollTab.proxy,
+        proxyLabel,
+        AchaemenidSymbol.simurgh,
+        PersianColors.proxyScrollInk,
+      ),
+    ];
+    final selectedIndex = switch (selected) {
+      PersianScrollTab.vpn => 0,
+      PersianScrollTab.dns => 1,
+      PersianScrollTab.proxy => 2,
+    };
+    final scrollHeight = compact ? 50.0 : 54.0;
+    final tailInset = compact ? 15.0 : 19.0;
+
+    return AppTourAnchor(
+      target: AppTourTarget.scrollNav,
+      child: Container(
+        key: const Key('persian_scroll_nav'),
+        decoration: BoxDecoration(
+          color: c.stoneSurface.withValues(alpha: 0.97),
+          border: Border(
+            top: BorderSide(color: c.stoneBorder.withValues(alpha: 0.85), width: 1),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: c.isDark ? 0.30 : 0.08),
+              blurRadius: 14,
+              offset: const Offset(0, -3),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 6,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: PersepolisMerlonFriezePainter(
+                  color: c.goldAccent.withValues(alpha: 0.32),
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 8 : 14,
-              vertical: compact ? 5 : 7,
-            ),
-            child: SafeArea(
-              top: false,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: _AncientScrollItem(
-                      key: const Key('scroll_tab_vpn'),
-                      tab: PersianScrollTab.vpn,
-                      label: vpnLabel,
-                      symbol: AchaemenidSymbol.shirdal,
-                      inkColor: PersianColors.vpnScrollInk,
-                      selected: selected == PersianScrollTab.vpn,
-                      connected: activeTab == PersianScrollTab.vpn,
-                      compact: compact,
-                      onTap: () => onSelect(PersianScrollTab.vpn),
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 8 : 14,
+                vertical: compact ? 6 : 8,
+              ),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: scrollHeight,
+                  child: CustomPaint(
+                    painter: _ConnectedSwallowtailScrollPainter(
+                      parchmentLight: c.parchmentLight,
+                      parchmentDark: c.parchmentDark,
+                      goldColor: c.goldAccent,
+                      bronzeColor: c.bronzeAccent,
+                      selectedIndex: selectedIndex,
+                      tailInset: tailInset,
+                      isRtl: Directionality.of(context) == TextDirection.rtl,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: tailInset + 4),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < tabs.length; i++) ...[
+                            if (i > 0)
+                              Container(
+                                width: 1.2,
+                                height: scrollHeight * 0.56,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      c.goldAccent.withValues(alpha: 0.0),
+                                      c.goldAccent.withValues(alpha: 0.72),
+                                      c.goldAccent.withValues(alpha: 0.0),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            Expanded(
+                              child: _ConnectedScrollSegment(
+                                key: tabs[i].$1,
+                                label: tabs[i].$3,
+                                symbol: tabs[i].$4,
+                                inkColor: tabs[i].$5,
+                                selected: selected == tabs[i].$2,
+                                connected: activeTab == tabs[i].$2,
+                                compact: compact,
+                                onTap: () => onSelect(tabs[i].$2),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                  SizedBox(width: compact ? 8 : 12),
-                  Expanded(
-                    child: _AncientScrollItem(
-                      key: const Key('scroll_tab_dns'),
-                      tab: PersianScrollTab.dns,
-                      label: dnsLabel,
-                      symbol: AchaemenidSymbol.arash,
-                      inkColor: PersianColors.dnsScrollInk,
-                      selected: selected == PersianScrollTab.dns,
-                      connected: activeTab == PersianScrollTab.dns,
-                      compact: compact,
-                      onTap: () => onSelect(PersianScrollTab.dns),
-                    ),
-                  ),
-                  SizedBox(width: compact ? 8 : 12),
-                  Expanded(
-                    child: _AncientScrollItem(
-                      key: const Key('scroll_tab_proxy'),
-                      tab: PersianScrollTab.proxy,
-                      label: proxyLabel,
-                      symbol: AchaemenidSymbol.simurgh,
-                      inkColor: PersianColors.proxyScrollInk,
-                      selected: selected == PersianScrollTab.proxy,
-                      connected: activeTab == PersianScrollTab.proxy,
-                      compact: compact,
-                      onTap: () => onSelect(PersianScrollTab.proxy),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -789,36 +829,38 @@ class _OriginalModeNav extends StatelessWidget {
       );
     }
 
-    return Container(
-      key: const Key('persian_scroll_nav'),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 16,
-        vertical: compact ? 8 : 10,
-      ),
-      decoration: BoxDecoration(
-        color: c.stoneSurface,
-        border: Border(top: BorderSide(color: c.stoneBorder)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            item(const Key('scroll_tab_vpn'), PersianScrollTab.vpn, vpnLabel, Icons.shield_outlined),
-            const SizedBox(width: 8),
-            item(const Key('scroll_tab_dns'), PersianScrollTab.dns, dnsLabel, Icons.dns_outlined),
-            const SizedBox(width: 8),
-            item(const Key('scroll_tab_proxy'), PersianScrollTab.proxy, proxyLabel, Icons.swap_horiz_rounded),
-          ],
+    return AppTourAnchor(
+      target: AppTourTarget.scrollNav,
+      child: Container(
+        key: const Key('persian_scroll_nav'),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 10 : 16,
+          vertical: compact ? 8 : 10,
+        ),
+        decoration: BoxDecoration(
+          color: c.stoneSurface,
+          border: Border(top: BorderSide(color: c.stoneBorder)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              item(const Key('scroll_tab_vpn'), PersianScrollTab.vpn, vpnLabel, Icons.shield_outlined),
+              const SizedBox(width: 8),
+              item(const Key('scroll_tab_dns'), PersianScrollTab.dns, dnsLabel, Icons.dns_outlined),
+              const SizedBox(width: 8),
+              item(const Key('scroll_tab_proxy'), PersianScrollTab.proxy, proxyLabel, Icons.swap_horiz_rounded),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _AncientScrollItem extends StatelessWidget {
-  const _AncientScrollItem({
+class _ConnectedScrollSegment extends StatelessWidget {
+  const _ConnectedScrollSegment({
     super.key,
-    required this.tab,
     required this.label,
     required this.symbol,
     required this.inkColor,
@@ -828,7 +870,6 @@ class _AncientScrollItem extends StatelessWidget {
     required this.onTap,
   });
 
-  final PersianScrollTab tab;
   final String label;
   final AchaemenidSymbol symbol;
   final Color inkColor;
@@ -840,43 +881,60 @@ class _AncientScrollItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PersianColors.of(context);
-    final height = compact ? 50.0 : 54.0;
-
     return Semantics(
       button: true,
       selected: selected,
       label: label,
       child: Tooltip(
         message: label,
-        child: GestureDetector(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            height: height,
-            transform: Matrix4.translationValues(0, selected ? -2.0 : 0.0, 0),
-            child: CustomPaint(
-              painter: _ParchmentScrollPainter(
-                parchmentLight: c.parchmentLight,
-                parchmentDark: c.parchmentDark,
-                goldColor: c.goldAccent,
-                bronzeColor: c.bronzeAccent,
-                inkColor: inkColor,
-                selected: selected,
-              ),
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (selected)
+                  Positioned(
+                    bottom: 4,
+                    left: 10,
+                    right: 10,
+                    child: Container(
+                      height: 2.8,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        color: inkColor.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      AchaemenidSymbolIcon(
-                        symbol: symbol,
-                        size: compact ? 17 : 19,
-                        color: inkColor.withValues(alpha: selected ? 1.0 : 0.85),
-                        accentColor: c.bronzeAccent,
-                        strokeWidth: 1.35,
+                      Container(
+                        width: compact ? 22 : 24,
+                        height: compact ? 22 : 24,
+                        padding: const EdgeInsets.all(2.2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFF10213A),
+                          border: Border.all(
+                            color: c.goldAccent.withValues(
+                              alpha: selected ? 0.92 : 0.55,
+                            ),
+                            width: 1.0,
+                          ),
+                        ),
+                        child: AchaemenidSymbolIcon(
+                          symbol: symbol,
+                          size: compact ? 16 : 18,
+                          color: inkColor.withValues(alpha: selected ? 1.0 : 0.80),
+                          accentColor: c.bronzeAccent,
+                          strokeWidth: 1.35,
+                        ),
                       ),
                       const SizedBox(width: 6),
                       Flexible(
@@ -886,11 +944,10 @@ class _AncientScrollItem extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: inkColor,
-                            fontSize: compact ? 12.5 : 13.5,
-                            fontWeight: selected
-                                ? FontWeight.w800
-                                : FontWeight.w700,
-                            letterSpacing: 0.4,
+                            fontSize: compact ? 12.5 : 13.8,
+                            fontWeight:
+                                selected ? FontWeight.w900 : FontWeight.w700,
+                            letterSpacing: 0.35,
                           ),
                         ),
                       ),
@@ -912,7 +969,7 @@ class _AncientScrollItem extends StatelessWidget {
                     ],
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -921,112 +978,149 @@ class _AncientScrollItem extends StatelessWidget {
   }
 }
 
-class _ParchmentScrollPainter extends CustomPainter {
-  _ParchmentScrollPainter({
+/// Paints ONE unified elongated horizontal royal parchment scroll whose outer
+/// left & right ends terminate in symmetrical V-notched triangular swallowtails.
+class _ConnectedSwallowtailScrollPainter extends CustomPainter {
+  _ConnectedSwallowtailScrollPainter({
     required this.parchmentLight,
     required this.parchmentDark,
     required this.goldColor,
     required this.bronzeColor,
-    required this.inkColor,
-    required this.selected,
+    required this.selectedIndex,
+    required this.tailInset,
+    required this.isRtl,
   });
 
   final Color parchmentLight;
   final Color parchmentDark;
   final Color goldColor;
   final Color bronzeColor;
-  final Color inkColor;
-  final bool selected;
+  final int selectedIndex;
+  final double tailInset;
+  final bool isRtl;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    const rollerW = 8.0;
+    final tipDepth = math.min(tailInset, w * 0.09);
 
-    // Unrolled horizontal matte parchment sheet (eye-comfort weathered vellum)
-    final sheetRect = Rect.fromLTWH(rollerW * 0.75, 4, w - rollerW * 1.5, h - 8);
-    final sheetRRect = RRect.fromRectAndRadius(
-      sheetRect,
-      const Radius.circular(3),
-    );
+    // Outer continuous heraldic banner path with swallowtail triangular cuts on both ends.
+    final path = Path()
+      ..moveTo(0, 3)
+      ..lineTo(w, 3)
+      ..lineTo(w - tipDepth, h * 0.5)
+      ..lineTo(w, h - 3)
+      ..lineTo(0, h - 3)
+      ..lineTo(tipDepth, h * 0.5)
+      ..close();
 
-    canvas.drawRRect(
-      sheetRRect.shift(Offset(0, selected ? 2.2 : 1.0)),
+    // Soft stone relief drop shadow under scroll
+    canvas.drawPath(
+      path.shift(const Offset(0, 2.2)),
       Paint()
-        ..color = Colors.black.withValues(alpha: selected ? 0.28 : 0.14)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        ..color = Colors.black.withValues(alpha: 0.28)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
     );
 
-    final sheetPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          selected ? parchmentLight : Color.lerp(parchmentLight, parchmentDark, 0.35)!,
-          selected ? Color.lerp(parchmentLight, parchmentDark, 0.38)! : parchmentDark,
-          selected ? parchmentDark : Color.lerp(parchmentDark, bronzeColor, 0.24)!,
-        ],
-      ).createShader(sheetRect);
-    canvas.drawRRect(sheetRRect, sheetPaint);
+    // Subtle shadowed rear swallowtail ribbon tips for 3D royal scroll depth
+    final rearTailPaint = Paint()
+      ..color = Color.lerp(parchmentDark, bronzeColor, 0.38)!;
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, 3)
+        ..lineTo(tipDepth * 0.55, 7)
+        ..lineTo(tipDepth, h * 0.5)
+        ..lineTo(tipDepth * 0.55, h - 7)
+        ..lineTo(0, h - 3)
+        ..lineTo(tipDepth, h * 0.5)
+        ..close(),
+      rearTailPaint,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(w, 3)
+        ..lineTo(w - tipDepth * 0.55, 7)
+        ..lineTo(w - tipDepth, h * 0.5)
+        ..lineTo(w - tipDepth * 0.55, h - 7)
+        ..lineTo(w, h - 3)
+        ..lineTo(w - tipDepth, h * 0.5)
+        ..close(),
+      rearTailPaint,
+    );
 
-    // Inked royal Achaemenid frame inside the unrolled scroll
-    final innerFrame = sheetRect.deflate(3.5);
+    // Main elongated parchment fill
+    final rect = Offset.zero & size;
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            parchmentLight,
+            Color.lerp(parchmentLight, parchmentDark, 0.42)!,
+            parchmentDark,
+          ],
+        ).createShader(rect),
+    );
+
+    // Subtle golden glow wash behind the active segment
+    final innerLeft = tipDepth + 4;
+    final innerRight = w - tipDepth - 4;
+    final segW = (innerRight - innerLeft) / 3;
+    final visualIdx = isRtl ? (2 - selectedIndex) : selectedIndex;
+    final segRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(innerLeft + segW * visualIdx + 3, 6, segW - 6, h - 12),
+      const Radius.circular(6),
+    );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(innerFrame, const Radius.circular(2)),
+      segRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            goldColor.withValues(alpha: 0.24),
+            goldColor.withValues(alpha: 0.10),
+          ],
+        ).createShader(segRect.outerRect),
+    );
+
+    // Gold/bronze double engraved scroll outline
+    canvas.drawPath(
+      path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = selected ? 1.45 : 0.85
-        ..color = (selected ? goldColor : inkColor).withValues(
-          alpha: selected ? 0.88 : 0.30,
-        ),
+        ..strokeWidth = 1.45
+        ..color = goldColor.withValues(alpha: 0.88),
     );
 
-    // Rolled parchment cylinders + aged bronze finials on left & right ends
-    for (final leftSide in [true, false]) {
-      final rx = leftSide ? 2.0 : w - rollerW - 2.0;
-      final rollRect = Rect.fromLTWH(rx, 2, rollerW, h - 4);
-      final rollRRect = RRect.fromRectAndRadius(
-        rollRect,
-        const Radius.circular(4),
-      );
-      canvas.drawRRect(
-        rollRRect,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              bronzeColor,
-              parchmentDark,
-              Color.lerp(bronzeColor, Colors.black, 0.28)!,
-            ],
-          ).createShader(rollRect),
-      );
-      canvas.drawRRect(
-        rollRRect,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = selected ? 1.15 : 0.75
-          ..color = (selected ? goldColor : bronzeColor).withValues(alpha: 0.82),
-      );
-      for (final capY in [1.0, h - 5.5]) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(rx + 1.2, capY, rollerW - 2.4, 4.5),
-            const Radius.circular(2),
-          ),
-          Paint()..color = goldColor,
-        );
-      }
-    }
+    final innerInset = tipDepth * 0.52;
+    final innerPath = Path()
+      ..moveTo(innerInset + 3, 6.5)
+      ..lineTo(w - innerInset - 3, 6.5)
+      ..lineTo(w - tipDepth - 3.5, h * 0.5)
+      ..lineTo(w - innerInset - 3, h - 6.5)
+      ..lineTo(innerInset + 3, h - 6.5)
+      ..lineTo(tipDepth + 3.5, h * 0.5)
+      ..close();
+    canvas.drawPath(
+      innerPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85
+        ..color = bronzeColor.withValues(alpha: 0.58),
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _ParchmentScrollPainter old) =>
-      old.selected != selected ||
+  bool shouldRepaint(covariant _ConnectedSwallowtailScrollPainter old) =>
+      old.selectedIndex != selectedIndex ||
       old.parchmentLight != parchmentLight ||
       old.parchmentDark != parchmentDark ||
-      old.inkColor != inkColor ||
-      old.goldColor != goldColor;
+      old.goldColor != goldColor ||
+      old.bronzeColor != bronzeColor ||
+      old.tailInset != tailInset ||
+      old.isRtl != isRtl;
 }

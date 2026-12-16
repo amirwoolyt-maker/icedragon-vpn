@@ -346,9 +346,37 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 	}
 	tlsDom := strings.TrimSpace(in.TLSDomain)
 	if secType == tgproxy.SecretFakeTLS && tlsDom == "" {
-		// Cycle across clean widely-allowed SNI domains when creating extra FakeTLS proxies.
-		sniPool := []string{"google.com", "cloudflare.com", "wikipedia.org", "microsoft.com", "apple.com"}
-		tlsDom = sniPool[len(cfg.TelegramProxy.ExtraSecrets)%len(sniPool)]
+		// Cycle across clean widely-allowed SNI domains avoiding collisions with existing secrets.
+		sniPool := []string{
+			"google.com",
+			"cloudflare.com",
+			"microsoft.com",
+			"apple.com",
+			"wikipedia.org",
+			"github.com",
+			"fastly.com",
+			"mozilla.org",
+			"jsdelivr.net",
+			"bing.com",
+		}
+		usedSNI := map[string]bool{}
+		if p, perr := tgproxy.ParseSecret(cfg.TelegramProxy.Secret); perr == nil && p.TLSDomain != "" {
+			usedSNI[strings.ToLower(p.TLSDomain)] = true
+		}
+		for _, ex := range cfg.TelegramProxy.ExtraSecrets {
+			if p, perr := tgproxy.ParseSecret(ex); perr == nil && p.TLSDomain != "" {
+				usedSNI[strings.ToLower(p.TLSDomain)] = true
+			}
+		}
+		for _, candidate := range sniPool {
+			if !usedSNI[candidate] {
+				tlsDom = candidate
+				break
+			}
+		}
+		if tlsDom == "" {
+			tlsDom = sniPool[len(cfg.TelegramProxy.ExtraSecrets)%len(sniPool)]
+		}
 	}
 	secret, err := tgproxy.GenerateSecret(secType, tlsDom)
 	if err != nil {

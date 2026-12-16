@@ -379,7 +379,7 @@ void main() {
       await tester.tap(genEe);
       await tester.pumpAndSettle();
       expect(api.lastSecretType, 'ee');
-      expect(api.lastSecretDomain, 'web.telegram.org');
+      expect(api.lastSecretDomain, 'cloudflare.com');
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

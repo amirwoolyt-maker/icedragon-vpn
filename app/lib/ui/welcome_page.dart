@@ -9,11 +9,13 @@ import '../core/core_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/mobile_strings.dart';
 import 'achaemenid_symbols.dart';
+import 'app_tour_anchor.dart';
 import 'feature_guide_page.dart';
 import 'persian_theme_widgets.dart';
 import 'widgets.dart';
 
-/// Complete 6-section tutorial slides covering every part of IceDragon VPN.
+/// Complete 6-section tutorial slides covering every part of IceDragon VPN
+/// with live dark spotlight focus targets on Home.
 class _TutorialSlideSpec {
   const _TutorialSlideSpec({
     required this.badge,
@@ -21,7 +23,10 @@ class _TutorialSlideSpec {
     required this.subtitle,
     required this.icon,
     required this.symbol,
+    required this.target,
     required this.bullets,
+    this.homeMode,
+    this.circleSpotlight = false,
   });
 
   final String badge;
@@ -29,163 +34,170 @@ class _TutorialSlideSpec {
   final String subtitle;
   final IconData icon;
   final AchaemenidSymbol symbol;
+  final AppTourTarget target;
+  final String? homeMode;
+  final bool circleSpotlight;
   final List<String> bullets;
 }
 
 List<_TutorialSlideSpec> _buildTutorialSlides(bool isFa) => [
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۱ از ۶ · صفحه اصلی' : '1 / 6 · Home & Main Control',
+    badge: isFa ? 'بخش ۱ از ۶ · دکمه اصلی و سه حالت' : '1 / 6 · Home & Main Control',
     title: isFa
-        ? 'دکمه اصلی پاور و سه طومار VPN · DNS · Proxy'
+        ? 'دکمه بزرگ اتصال و سه طومار VPN · DNS · Proxy'
         : 'One Unified VPN Button & Three Mode Scrolls',
     subtitle: isFa
-        ? 'قانون ساده برنامه: اول سرویس را انتخاب کنید، بعد با دکمه بزرگ بالا وصل شوید.'
-        : 'Simple rule: select any mode or server first, then connect with the main top button.',
+        ? 'قانون ساده برنامه: اول سرویس یا حالت را انتخاب کنید، بعد فقط همین دکمه را بزنید.'
+        : 'Simple rule: select any mode or server first, then connect/disconnect exclusively here.',
     icon: Icons.power_settings_new_rounded,
     symbol: AchaemenidSymbol.faravahar,
+    target: AppTourTarget.powerOrb,
+    homeMode: 'vpn',
+    circleSpotlight: true,
     bullets: isFa
         ? const [
-            'در پایین صفحه سه طومار اصلی دارید: «VPN» (فیلترشکن کامل)، «DNS» (دی‌ان‌اس هوشمند) و «Proxy» (پروکسی تلگرام و مرورگر).',
-            'کلیک روی هر سرور یا گزینه فقط آن را «آماده اتصال» می‌کند؛ روشن و خاموش کردن همیشه با دکمه بزرگ بالای صفحه انجام می‌شود.',
-            'در ویندوز و اندروید می‌توانید بین حالت TUN (عبور کل برنامه‌ها و بازی‌ها)، پروکسی سیستم و فقط‌پروکسی جابه‌جا شوید.',
+            'روشن و خاموش کردن VPN، تغییر DNS یا شروع پروکسی همیشه از همین دکمه اصلی انجام می‌شود و از نوار پایین بین سه طومار VPN، DNS و Proxy جابه‌جا شوید.',
+            'در ویندوز و مک می‌توانید پایین همین بخش بین حالت TUN (کل سیستم و بازی‌ها)، پروکسی سیستم و فقط‌پروکسی جابه‌جا شوید.',
           ]
         : const [
-            'Switch cleanly between three dedicated scrolls: VPN, Smart DNS, and Proxy.',
-            'Tapping any server or preset stages it safely without sudden disconnects — the top Power button turns protection ON or OFF.',
-            'Choose full-device TUN mode, System Proxy, or local Proxy-only mode right below the main control.',
+            'All modes (VPN, DNS, and Proxy) connect and disconnect exclusively via this top Power Orb and switch cleanly using the bottom scroll bar.',
+            'Switch cleanly between full-device TUN mode, System Proxy, or local Proxy-only mode right below.',
           ],
   ),
   _TutorialSlideSpec(
     badge: isFa ? 'بخش ۲ از ۶ · سرورها و وارپ' : '2 / 6 · Servers, WARP & V2Ray',
     title: isFa
-        ? 'بخش سرورها: همه، موزیلا، وارپ رایگان و V2Ray'
+        ? 'بخش سرورها: همه، موزیلا، کلودفلر WARP و V2Ray'
         : 'Multi-Section Servers: All, Mozilla, WARP & Subs',
     subtitle: isFa
-        ? 'پشتیبانی کامل از تمام پروتکل‌ها در یک لیست واحد با تست پینگ همزمان.'
-        : 'Every VPN engine in one place with parallel latency testing and country flags.',
+        ? 'تست پینگ همزمان همه پروتکل‌ها، ساخت وارپ رایگان و ایمپورت اشتراک و QR.'
+        : 'Compare live latency across all servers, create WARP, or import V2Ray/OpenVPN configs.',
     icon: Icons.public_rounded,
     symbol: AchaemenidSymbol.column,
+    target: AppTourTarget.serversArea,
+    homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'تب «همه سرورها»: پینگ تمام سرورهای موزیلا، وارپ و کانفیگ‌ها را همزمان می‌گیرد و بهترین پینگ را مشخص می‌کند.',
-            'تب «وارپ (WARP)»: بدون نیاز به اکانت، با یک کلیک وارپ رایگان کلادفلر ضدتحریم (روی پورت ۴۴۳) می‌سازد و سریع وصل می‌شود.',
-            'تب «V2Ray و VPNها»: لینک و اشتراک (Sub) برای VLESS، VMess، Trojan، Hysteria2، WireGuard، OpenVPN و بارکد QR را با پرچم کشور اضافه می‌کند.',
+            'پینگ همه سرورها (موزیلا، وارپ و V2Ray) همزمان گرفته می‌شود تا سریع‌ترین سرور با پرچم کشور را انتخاب کنید.',
+            'کاربران رایگان روزی ۱ بار می‌توانند اکانت کلودفلر WARP یا MASQUE بسازند و حذف آن سهمیه را برنمی‌گرداند (کاربران Pro محدودیتی ندارند).',
           ]
         : const [
-            'All Servers Tab: ping Mozilla, Cloudflare WARP, and V2Ray/OpenVPN nodes together and pick the lowest latency.',
-            'WARP Tab: generate free censorship-resistant Cloudflare WARP (MASQUE TCP/443 + WireGuard) profiles in one click.',
-            'V2Ray & VPNs Tab: import URIs, Subscription links, QR codes, WireGuard (.conf) & OpenVPN (.ovpn) with automatic GeoIP flags.',
+            'Compare pings across Mozilla, WARP, VLESS/VMess/Trojan/Hysteria2/WireGuard/OpenVPN in one place.',
+            'Free plan includes 1 Cloudflare WARP/MASQUE creation per day (not reset on delete); Pro unlocks unlimited creations.',
           ],
   ),
   _TutorialSlideSpec(
     badge: isFa ? 'بخش ۳ از ۶ · پروکسی تلگرام و مرورگر' : '3 / 6 · Telegram & Browser Proxy',
     title: isFa
-        ? 'پروکسی تک‌دکمه‌ای تلگرام و افزونه کروم / فایرفاکس'
-        : '1-Click Telegram Proxy & Browser Extension Sync',
+        ? 'پروکسی تلگرام (FakeTLS/dd) و افزونه مرورگر'
+        : '1-Click Telegram Proxy & Extension Sync',
     subtitle: isFa
-        ? 'اتصال فوری تلگرام بدون نیاز به روشن کردن وی‌پی‌ان کل گوشی یا سیستم.'
-        : 'Instant Telegram connectivity without routing your entire device through a VPN.',
+        ? 'اتصال فوری تلگرام بدون نیاز به فیلترشکن کل گوشی یا سیستم.'
+        : 'Connect Telegram directly or route only browser traffic via the extension.',
     icon: Icons.send_rounded,
     symbol: AchaemenidSymbol.simurgh,
+    target: AppTourTarget.scrollNav,
+    homeMode: 'proxy',
     bullets: isFa
         ? const [
-            'در طومار پروکسی، کافیست روی «ساخت و اتصال مستقیم در تلگرام» بزنید تا سرور پروکسی روشن شود و مستقیم وارد تلگرام شوید.',
-            'با دکمه «+ پروکسی جدید» می‌توانید چندین پروکسی مختلف بسازید که همگی همزمان برای متن، عکس و ویدیو فعال می‌مانند.',
-            'حالت «پروکسی استاندارد مرورگر» با افزونه کروم و فایرفاکس همگام است و به محض قطع اتصال، پروکسی مرورگر را تمیز پاک می‌کند.',
+            'با دکمه «ساخت و اتصال مستقیم در تلگرام» سرور محلی روشن شده و تلگرام با یک کلیک وصل می‌شود (تا ۳ پروکسی در نسخه رایگان، نامحدود در Pro).',
+            'در حالت مرورگر هم پروکسی کروم و فایرفاکس هماهنگ شده و با قطع اتصال فوراً پاک می‌شود.',
           ]
         : const [
-            'Tap "Build & Connect in Telegram" to automatically start the local relay and open Telegram in one click.',
-            'Tap "+ New Proxy" to create multiple simultaneous FakeTLS & Padded proxies with full media download support.',
-            'Standard Browser Proxy syncs with Chrome & Firefox extensions and clears browser proxy settings cleanly on disconnect.',
+            'Start the built-in MTProto/SOCKS5 relay in one tap (up to 3 proxies on Free plan, unlimited on Pro).',
+            'Browser proxy syncs directly with Chrome & Firefox extensions and clears cleanly on disconnect.',
           ],
   ),
   _TutorialSlideSpec(
     badge: isFa ? 'بخش ۴ از ۶ · دی‌ان‌اس هوشمند' : '4 / 6 · Smart & Automatic DNS',
     title: isFa
-        ? 'دی‌ان‌اس اتوماتیک هوشمند، ضدتحریم و گیمینگ'
-        : 'Intelligent Automatic DNS, Gaming & Anti-Sanction',
+        ? 'دی‌ان‌اس اتوماتیک هوشمند و گیمینگ'
+        : 'Deterministic Automatic & Anti-Sanction DNS',
     subtitle: isFa
-        ? 'تست موازی پینگ و سلامت سرورها به جای انتخاب تصادفی.'
-        : 'Deterministic parallel latency & packet-loss probing across healthy resolvers.',
+        ? 'انتخاب سریع‌ترین DNS سالم به جای انتخاب تصادفی، به همراه شکن، الکترو و رادار.'
+        : 'Live parallel reachability probing across Shecan, Electro, Radar, Cloudflare & Comss AI.',
     icon: Icons.dns_rounded,
     symbol: AchaemenidSymbol.lotusRosette,
+    target: AppTourTarget.scrollNav,
+    homeMode: 'dns',
     bullets: isFa
         ? const [
-            'حالت «اتوماتیک هوشمند» سریع‌ترین دی‌ان‌اس سالم و بدون پکت‌لاس را روی اینترنت فعلی شما پیدا و جایگزین می‌کند.',
-            'شامل تمام دی‌ان‌اس‌های ضدتحریم و بازی (شکن، الکترو، رادار بازی، بگذر، ۴۰۳، Comss AI) و سرورهای امن جهانی (کلادفلر، گوگل، کواد۹).',
-            'می‌توانید دی‌ان‌اس شخصی خودتان را هم اضافه کنید و نشت دی‌ان‌اس را در برنامه تست کنید.',
+            'حالت «اتوماتیک هوشمند» سریع‌ترین سرور بدون پکت‌لاس را روی اینترنت فعلی شما انتخاب و با دکمه پاور فعال می‌کند.',
+            'تمام DNSهای قدیمی و جدید (شکن، الکترو، بگذر، ۴۰۳، کلادفلر و DNS دلخواه شما) در این بخش آماده‌اند.',
           ]
         : const [
-            'Smart Automatic DNS probes real DoH/UDP latency and packet loss to select the fastest verified DNS server.',
-            'Includes anti-sanction & gaming presets (Shecan, Electro, Radar Game, Begzar, Comss AI) alongside Cloudflare, Google & Quad9.',
-            'Add custom DNS resolvers anytime and run built-in DNS leak checks.',
+            'Automatic mode probes response time and packet loss to apply the fastest healthy DNS server.',
+            'Includes all legacy and modern presets alongside custom user DNS resolvers.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۵ از ۶ · ابزارهای هوشمند' : '5 / 6 · Smart Tools & Split Tunnel',
+    badge: isFa ? 'بخش ۵ از ۶ · اتوپایلت شبکه' : '5 / 6 · Network Auto-Pilot & Tools',
     title: isFa
-        ? 'عیب‌یاب هوشمند، اتوپایلت، تفکیک برنامه‌ها و تایمر'
-        : 'Connection Doctor, Auto-Pilot, Split Tunnel & Timer',
+        ? 'اتوپایلت شبکه (VPN · تلگرام · DNS)'
+        : 'Network Auto-Pilot, Split Tunnel & Diagnostics',
     subtitle: isFa
-        ? 'ابزارهای کمکی برای اینترنت‌های محدود ایران و مدیریت مصرف.'
-        : 'Built-in diagnostics and per-app routing tailored for restricted networks.',
-    icon: Icons.auto_fix_high_rounded,
+        ? 'اتوپایلت همیشه در بالای صفحه اصلی برای کالیبره کردن کل شبکه شما آماده است.'
+        : 'Auto-Pilot sits right on Home to calibrate Fragment, Telegram fallback & DoH automatically.',
+    icon: Icons.auto_mode_rounded,
     symbol: AchaemenidSymbol.immortalShield,
+    target: AppTourTarget.autoPilot,
+    homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'عیب‌یاب هوشمند و اتوپایلت: وضعیت اینترنت و پورت‌ها را بررسی کرده و بهترین تنظیمات Fragment و مسیر اتصال را خودکار اعمال می‌کند.',
-            'تفکیک برنامه‌ها (مسیر و برنامه‌ها): مشخص کنید برنامه‌های بانکی و داخلی مستقیم و بدون فیلترشکن به اینترنت وصل شوند.',
-            'تایمر قطع خودکار، نمودار زنده سرعت دانلود/آپلود و بخش گزارش‌ها (Logs) برای بررسی دقیق ترافیک در دسترس شماست.',
+            'دکمه «اتوپایلت» برای کل ارتباط شبکه است: Fragment برای VPN، پورت ۸۰/۴۴۳ و TLS Split برای تلگرام و DoH برای دی‌ان‌اس را خودکار تنظیم می‌کند.',
+            'تفکیک برنامه‌ها (مسیر و برنامه‌ها) و تایمر قطع خودکار نیز از بخش ابزارها و تنظیمات در دسترس شماست.',
           ]
         : const [
-            'Connection Doctor & Auto-Pilot test your ISP and calibrate TLS Fragment / HelloSplit & SmartDNS automatically.',
-            'Split Tunneling (Bypass Apps): let local banking and domestic apps connect directly outside the VPN tunnel.',
-            'Includes auto-disconnect Connection Timer, live download/upload speed chart, and real-time connection logs.',
+            'Auto-Pilot calibrates Fragment for VPN, TLS Split & port 80/443 for Telegram Proxy, and DoH reachability.',
+            'Split Tunneling and auto-disconnect Connection Timer help keep banking apps direct and sessions controlled.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۶ از ۶ · ظاهر و تنظیمات' : '6 / 6 · Themes, Accounts & Settings',
+    badge: isFa ? 'بخش ۶ از ۶ · تنظیمات و ظاهر' : '6 / 6 · Themes, Settings & Guide',
     title: isFa
-        ? 'طرح کلاسیک و طرح هخامنشی تخت جمشید + تنظیمات'
-        : 'Classic & Persepolis Heritage Themes + Settings',
+        ? 'طرح کلاسیک و تم هخامنشی + تنظیمات و راهنما'
+        : 'Classic & Persepolis Themes, Settings & Guide',
     subtitle: isFa
-        ? 'هر زمان بخواهید می‌توانید این آموزش را دوباره از بخش تنظیمات باز کنید.'
-        : 'Re-open this interactive tutorial anytime from Settings.',
+        ? 'هر زمان خواستید تم را تغییر دهید، راهنمای قابلیت‌ها را بخوانید یا این آموزش را دوباره پخش کنید.'
+        : 'Switch Classic/Persepolis themes, open the Feature Guide, or replay this spotlight tour anytime.',
     icon: Icons.palette_outlined,
     symbol: AchaemenidSymbol.shirdal,
+    target: AppTourTarget.settingsBtn,
+    homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'در «تنظیمات ← عمومی» می‌توانید بین طرح دایره‌ای کلاسیک و طرح باستانی «تخت جمشید هخامنشی» (با بک‌گراند ستون‌های تخت جمشید و نمادهای ایرانی) جابه‌جا شوید.',
-            'همچنین حالت‌های تاریک و روشن، مدیریت اکانت‌های موزیلا، پشتیبان‌گیری و بخش اشتراک VIP در نوار برنامه قرار دارند.',
-            'گزینه «آموزش گام‌به‌گام برنامه» همیشه در صفحه اصلی تنظیمات وجود دارد تا هر وقت خواستید دوباره راهنمای بخش‌ها را ببینید.',
+            'در «تنظیمات ← عمومی» می‌توانید بین ظاهر دایره‌ای کلاسیک و طرح باستانی تخت جمشید هخامنشی جابه‌جا شوید.',
+            'بخش «راهنمای قابلیت‌ها» و گزینه پخش مجدد این آموزش همیشه در صفحه تنظیمات در دسترس هستند.',
           ]
         : const [
-            'Switch between the default circular Classic IceDragon design and the Persian Heritage (Persepolis columns & reliefs) theme in Settings -> General.',
-            'Manage dark/light modes, Mozilla accounts & backups, and Pro features straight from the navigation bar.',
-            'Tap "App Tutorial" in Settings whenever you want to replay this walkthrough.',
+            'Switch between the default Classic design and the Persepolis Heritage theme in Settings -> General.',
+            'Open Feature Guide or replay this step-by-step spotlight tutorial anytime from Settings.',
           ],
   ),
 ];
 
-/// Launches the interactive skippable 6-step tutorial covering every app section
-/// anytime (on first install/launch or from Settings / About).
+/// Launches the interactive Mirrly-style dark spotlight walkthrough covering
+/// live UI elements across IceDragon VPN.
 Future<void> showInteractiveAppTour(
   BuildContext context, {
   required CoreController core,
   required AppSettings settings,
 }) async {
-  await showDialog<void>(
+  await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (ctx) => AppTutorialDialog(core: core, settings: settings),
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (ctx, _, _) => AppTutorialDialog(core: core, settings: settings),
   );
   if (settings.showTutorialOnStart) {
     settings.update(showTutorialOnStart: false);
   }
 }
 
-/// Interactive, skippable 6-step tutorial modal explaining every section of
-/// IceDragon VPN cleanly on both mobile (320px+) and desktop screens.
+/// Interactive blackout spotlight overlay (Mirrly-style) with a focused hole punch
+/// highlighting each live control on Home + floating explanation bubble.
 class AppTutorialDialog extends StatefulWidget {
   const AppTutorialDialog({
     super.key,
@@ -202,10 +214,43 @@ class AppTutorialDialog extends StatefulWidget {
 
 class _AppTutorialDialogState extends State<AppTutorialDialog> {
   int _index = 0;
+  Rect? _focusRect;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncStepTarget());
+  }
+
+  void _syncStepTarget() {
+    if (!mounted) return;
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final slides = _buildTutorialSlides(isFa);
+    final slide = slides[_index];
+    if (slide.homeMode != null && widget.settings.homeConnectionMode != slide.homeMode) {
+      widget.settings.update(homeConnectionMode: slide.homeMode);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final measured = AppTourController.rectFor(slide.target);
+      if (measured != _focusRect) {
+        setState(() => _focusRect = measured);
+      }
+    });
+  }
+
+  void _selectStep(int next) {
+    if (!mounted) return;
+    setState(() => _index = next);
+    _syncStepTarget();
+  }
 
   void _close() {
     if (widget.settings.showTutorialOnStart) {
       widget.settings.update(showTutorialOnStart: false);
+    }
+    if (widget.settings.homeConnectionMode != 'vpn' && !(widget.core.status?.proxyOn ?? false)) {
+      widget.settings.update(homeConnectionMode: 'vpn');
     }
     Navigator.of(context).pop();
   }
@@ -214,43 +259,84 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
   Widget build(BuildContext context) {
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final p = PersianColors.of(context);
     final slides = _buildTutorialSlides(isFa);
     final slide = slides[_index];
-    final accent = p.isAchaemenid ? p.goldAccent : scheme.primary;
+    final accent = p.isAchaemenid ? p.goldAccent : const Color(0xFF38BDF8);
+    final screen = MediaQuery.sizeOf(context);
+    final pad = MediaQuery.paddingOf(context);
 
-    return Dialog(
+    // Clamp target rect inside visible screen bounds with generous spotlight breathing room.
+    Rect? spotlight;
+    final raw = _focusRect ?? AppTourController.rectFor(slide.target);
+    if (raw != null && raw.width > 0 && raw.height > 0) {
+      final clipped = raw.intersect(
+        Rect.fromLTWH(8, pad.top + 8, screen.width - 16, screen.height - pad.bottom - 16),
+      );
+      if (clipped.width > 8 && clipped.height > 8) {
+        final padded = clipped.inflate(8);
+        spotlight = slide.circleSpotlight
+            ? Rect.fromCircle(
+                center: padded.center,
+                radius: (padded.longestSide / 2).clamp(36.0, screen.shortestSide * 0.34),
+              )
+            : padded;
+      }
+    }
+
+    // Place the callout bubble on the half of the screen that has the most vertical space
+    // so the highlighted widget itself remains clearly illuminated and unobstructed.
+    final bool placeAbove;
+    final double maxBubbleHeight;
+    final double? topPos;
+    final double? bottomPos;
+    if (spotlight != null) {
+      final spaceAbove = spotlight.top - (pad.top + 12);
+      final spaceBelow = (screen.height - pad.bottom - 12) - spotlight.bottom;
+      placeAbove = spaceAbove >= spaceBelow && spaceAbove >= 220;
+      if (placeAbove) {
+        bottomPos = (screen.height - spotlight.top) + 14;
+        topPos = null;
+        maxBubbleHeight = (spaceAbove - 14).clamp(180.0, screen.height * 0.56);
+      } else {
+        topPos = spotlight.bottom + 14;
+        bottomPos = null;
+        maxBubbleHeight = (spaceBelow - 14).clamp(180.0, screen.height * 0.58);
+      }
+    } else {
+      placeAbove = false;
+      topPos = null;
+      bottomPos = null;
+      maxBubbleHeight = (screen.height * 0.78).clamp(240.0, 540.0);
+    }
+
+    final bubble = Material(
       key: const Key('app_tutorial_dialog'),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
-      backgroundColor: p.isAchaemenid ? p.stoneSurface : scheme.surface,
+      color: p.isAchaemenid ? const Color(0xFA10213A) : const Color(0xFA111A2E),
+      elevation: 18,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(p.isAchaemenid ? 14 : 22),
-        side: BorderSide(
-          color: p.isAchaemenid
-              ? p.goldAccent.withValues(alpha: 0.45)
-              : scheme.outlineVariant.withValues(alpha: 0.5),
-          width: 1.2,
-        ),
+        borderRadius: BorderRadius.circular(p.isAchaemenid ? 14 : 20),
+        side: BorderSide(color: accent.withValues(alpha: 0.65), width: 1.4),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
+        constraints: BoxConstraints(
+          maxWidth: 460,
+          maxHeight: maxBubbleHeight,
+        ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top header (always visible): Title badge + explicit Skip button
+              // Header: Title badge + Skip
               Row(
                 children: [
-                  Icon(Icons.school_rounded, size: 19, color: accent),
+                  Icon(Icons.tips_and_updates_rounded, size: 18, color: accent),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
-                      isFa
-                          ? 'راهنمای کامل IceDragon VPN'
-                          : 'IceDragon VPN Tutorial',
+                      isFa ? 'راهنمای تعاملی IceDragon' : 'Interactive Tour',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
@@ -263,13 +349,11 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                     key: const Key('tutorial_skip_btn'),
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
+                      foregroundColor: Colors.white70,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     ),
                     onPressed: _close,
-                    icon: const Icon(Icons.skip_next_rounded, size: 17),
+                    icon: const Icon(Icons.close_rounded, size: 16),
                     label: Text(
                       isFa ? 'رد کردن' : 'Skip',
                       style: const TextStyle(fontWeight: FontWeight.w700),
@@ -277,9 +361,9 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
 
-              // Clickable step progress pills (1..6)
+              // Step progress dots 1..6
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 6,
@@ -288,43 +372,34 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                   for (var i = 0; i < slides.length; i++)
                     InkWell(
                       key: Key('tutorial_step_dot_$i'),
-                      onTap: () => setState(() => _index = i),
+                      onTap: () => _selectStep(i),
                       borderRadius: BorderRadius.circular(999),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                         decoration: BoxDecoration(
                           color: i == _index
-                              ? accent.withValues(alpha: 0.20)
-                              : scheme.surfaceContainerHighest.withValues(
-                                  alpha: 0.65,
-                                ),
+                              ? accent.withValues(alpha: 0.24)
+                              : Colors.white.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: i == _index
-                                ? accent
-                                : scheme.outlineVariant.withValues(alpha: 0.4),
+                            color: i == _index ? accent : Colors.white24,
                           ),
                         ),
                         child: Text(
                           '${i + 1}',
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontWeight: FontWeight.w800,
-                            color: i == _index
-                                ? accent
-                                : scheme.onSurfaceVariant,
+                            color: i == _index ? accent : Colors.white70,
                           ),
                         ),
                       ),
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
 
-              // Scrollable slide content in the middle so header & footer stay visible on small phones
+              // Scrollable step explanation body
               Flexible(
                 child: SingleChildScrollView(
                   child: Column(
@@ -340,17 +415,20 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                         title: slide.title,
                         subtitle: slide.subtitle,
                         bullets: slide.bullets,
+                        onDark: true,
                       ),
                       if (_index == slides.length - 1) ...[
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         OutlinedButton.icon(
                           key: const Key('tutorial_open_feature_guide_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: BorderSide(color: accent.withValues(alpha: 0.5)),
+                          ),
                           onPressed: () {
                             Navigator.of(context).pop();
                             if (widget.settings.showTutorialOnStart) {
-                              widget.settings.update(
-                                showTutorialOnStart: false,
-                              );
+                              widget.settings.update(showTutorialOnStart: false);
                             }
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -364,7 +442,7 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                           icon: const Icon(Icons.menu_book_rounded, size: 17),
                           label: Text(
                             isFa
-                                ? 'مشاهده جدول کامل پروتکل‌ها و قابلیت‌ها'
+                                ? 'مشاهده راهنمای کامل قابلیت‌ها'
                                 : MobileStrings.of(context).sectionFeatureGuide,
                           ),
                         ),
@@ -374,15 +452,19 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                 ),
               ),
 
-              const SizedBox(height: 12),
-              // Pinned bottom navigation buttons: Back + Next / Finish
+              const SizedBox(height: 10),
+              // Back + Next / Finish controls
               Row(
                 children: [
                   if (_index > 0) ...[
                     Expanded(
                       child: OutlinedButton(
                         key: const Key('tutorial_prev_btn'),
-                        onPressed: () => setState(() => _index--),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white24),
+                        ),
+                        onPressed: () => _selectStep(_index - 1),
                         child: Text(isFa ? 'قبلی' : 'Back'),
                       ),
                     ),
@@ -392,15 +474,13 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                     flex: 2,
                     child: FilledButton.icon(
                       key: const Key('tutorial_next_or_done_btn'),
-                      style: p.isAchaemenid
-                          ? FilledButton.styleFrom(
-                              backgroundColor: p.goldAccent,
-                              foregroundColor: const Color(0xFF0B1A2F),
-                            )
-                          : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: const Color(0xFF0A1220),
+                      ),
                       onPressed: () {
                         if (_index < slides.length - 1) {
-                          setState(() => _index++);
+                          _selectStep(_index + 1);
                         } else {
                           _close();
                         }
@@ -414,7 +494,7 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                       label: Text(
                         _index < slides.length - 1
                             ? (isFa ? 'مرحله بعد' : 'Next')
-                            : (isFa ? 'شروع استفاده از برنامه' : 'Finish'),
+                            : (isFa ? 'شروع استفاده' : 'Finish'),
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -426,7 +506,115 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
         ),
       ),
     );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          // Mirrly-style dark blackout scrim with clean cutout hole over the focused button/panel
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (_index < slides.length - 1) {
+                  _selectStep(_index + 1);
+                }
+              },
+              child: CustomPaint(
+                painter: _SpotlightOverlayPainter(
+                  spotlight: spotlight,
+                  circle: slide.circleSpotlight,
+                  accent: accent,
+                ),
+              ),
+            ),
+          ),
+          if (spotlight != null)
+            Positioned(
+              left: 14,
+              right: 14,
+              top: topPos,
+              bottom: bottomPos,
+              child: Center(
+                heightFactor: 1.0,
+                child: bubble,
+              ),
+            )
+          else
+            Positioned.fill(
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+                  child: Center(child: bubble),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
+}
+
+/// Paints the pitch-dark spotlight scrim with a bright cutout window and luminous halo border.
+class _SpotlightOverlayPainter extends CustomPainter {
+  const _SpotlightOverlayPainter({
+    required this.spotlight,
+    required this.circle,
+    required this.accent,
+  });
+
+  final Rect? spotlight;
+  final bool circle;
+  final Color accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Offset.zero & size;
+    canvas.saveLayer(full, Paint());
+    canvas.drawRect(
+      full,
+      Paint()..color = const Color(0xD903060E),
+    );
+    final hole = spotlight;
+    if (hole != null && hole.width > 0 && hole.height > 0) {
+      final clearPaint = Paint()..blendMode = BlendMode.dstOut;
+      if (circle) {
+        canvas.drawCircle(hole.center, hole.shortestSide / 2, clearPaint);
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(hole, const Radius.circular(18)),
+          clearPaint,
+        );
+      }
+    }
+    canvas.restore();
+
+    if (hole != null && hole.width > 0 && hole.height > 0) {
+      final glowPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..color = accent.withValues(alpha: 0.92);
+      final haloPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8.0
+        ..color = accent.withValues(alpha: 0.24);
+      if (circle) {
+        final r = hole.shortestSide / 2;
+        canvas.drawCircle(hole.center, r + 3, haloPaint);
+        canvas.drawCircle(hole.center, r, glowPaint);
+      } else {
+        final rrect = RRect.fromRectAndRadius(hole, const Radius.circular(18));
+        canvas.drawRRect(rrect.inflate(3), haloPaint);
+        canvas.drawRRect(rrect, glowPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpotlightOverlayPainter oldDelegate) =>
+      oldDelegate.spotlight != spotlight ||
+      oldDelegate.circle != circle ||
+      oldDelegate.accent != accent;
 }
 
 /// First-run onboarding & 6-step interactive walkthrough teaching every section
@@ -854,6 +1042,7 @@ class _TourSlideCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.bullets,
+    this.onDark = false,
   });
 
   final String badge;
@@ -864,12 +1053,22 @@ class _TourSlideCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final List<String> bullets;
+  final bool onDark;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final titleColor = onDark
+        ? const Color(0xFFF3E9D2)
+        : theme.colorScheme.onSurface;
+    final subColor = onDark
+        ? const Color(0xFFCAD4E4)
+        : theme.colorScheme.onSurfaceVariant;
+    final bodyColor = onDark
+        ? const Color(0xFFEBE4D4)
+        : theme.colorScheme.onSurface;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(isAchaemenid ? 12 : 18),
@@ -894,24 +1093,25 @@ class _TourSlideCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Center(
             child: isAchaemenid
                 ? AchaemenidSymbolBadge(
                     symbol: symbol,
-                    size: 48,
+                    size: 42,
                     color: color,
                     backgroundColor: color.withValues(alpha: 0.14),
                     borderColor: color.withValues(alpha: 0.40),
                   )
-                : Icon(icon, size: 42, color: color),
+                : Icon(icon, size: 36, color: color),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             title,
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
+              color: titleColor,
             ),
           ),
           const SizedBox(height: 4),
@@ -919,14 +1119,14 @@ class _TourSlideCard extends StatelessWidget {
             subtitle,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+              color: subColor,
               height: 1.35,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           for (final b in bullets) ...[
             Padding(
-              padding: const EdgeInsets.only(bottom: 9),
+              padding: const EdgeInsets.only(bottom: 7),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -942,7 +1142,10 @@ class _TourSlideCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       b,
-                      style: theme.textTheme.bodyMedium?.copyWith(height: 1.42),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        height: 1.40,
+                        color: bodyColor,
+                      ),
                     ),
                   ),
                 ],

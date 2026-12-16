@@ -318,6 +318,7 @@ type WsPool struct {
 	slots     map[dcSlot][]poolEntry
 	refilling map[dcSlot]bool
 	cooldowns map[string]time.Time
+	badIPs    map[string]time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -334,10 +335,11 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 	pCtx, cancel := context.WithCancel(ctx)
 	p := &WsPool{
 		dialFn:    dialFn,
-		maxAge:    30 * time.Second,
+		maxAge:    12 * time.Second,
 		slots:     make(map[dcSlot][]poolEntry),
 		refilling: make(map[dcSlot]bool),
 		cooldowns: make(map[string]time.Time),
+		badIPs:    make(map[string]time.Time),
 		ctx:       pCtx,
 		cancel:    cancel,
 	}
@@ -366,6 +368,7 @@ func (p *WsPool) Reset() {
 		delete(p.slots, k)
 	}
 	clear(p.cooldowns)
+	clear(p.badIPs)
 	p.mu.Unlock()
 
 	for _, ws := range toClose {
@@ -389,6 +392,33 @@ func (p *WsPool) IsInCooldown(host string) bool {
 	until, ok := p.cooldowns[strings.ToLower(host)]
 	if ok && time.Now().After(until) {
 		delete(p.cooldowns, strings.ToLower(host))
+		ok = false
+	}
+	p.mu.Unlock()
+	return ok
+}
+
+// MarkBadIP temporarily blacklists a remote server IP that aborted/reset an active WebSocket.
+func (p *WsPool) MarkBadIP(ip string, dur time.Duration) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return
+	}
+	p.mu.Lock()
+	p.badIPs[ip] = time.Now().Add(dur)
+	p.mu.Unlock()
+}
+
+// IsBadIP reports whether ip recently aborted a connection and should be avoided.
+func (p *WsPool) IsBadIP(ip string) bool {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return false
+	}
+	p.mu.Lock()
+	until, ok := p.badIPs[ip]
+	if ok && time.Now().After(until) {
+		delete(p.badIPs, ip)
 		ok = false
 	}
 	p.mu.Unlock()
@@ -521,7 +551,7 @@ func (p *WsPool) refill(slot dcSlot, gen uint64) {
 }
 
 func (p *WsPool) housekeeper() {
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

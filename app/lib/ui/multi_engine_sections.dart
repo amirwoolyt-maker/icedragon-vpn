@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'achaemenid_symbols.dart';
+import 'pro_page.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
 
@@ -279,11 +280,13 @@ class TelegramProxySettingsPanel extends StatefulWidget {
     required this.core,
     required this.config,
     required this.onSaveConfig,
+    this.settings,
   });
 
   final CoreController core;
   final Map<String, Object?> config;
   final Future<bool> Function(Map<List<String>, Object?>) onSaveConfig;
+  final AppSettings? settings;
 
   @override
   State<TelegramProxySettingsPanel> createState() => _TelegramProxySettingsPanelState();
@@ -306,7 +309,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
     super.initState();
     _listenCtrl = TextEditingController(text: (_tg['listen'] as String?) ?? '127.0.0.1:1443');
     _socksCtrl = TextEditingController(text: (_tg['socks_listen'] as String?) ?? '127.0.0.1:10808');
-    _sniCtrl = TextEditingController(text: 'web.telegram.org');
+    _sniCtrl = TextEditingController(text: 'cloudflare.com');
     _workerUrlCtrl = TextEditingController(text: (_tg['cf_worker_url'] as String?) ?? '');
     _workerTokCtrl = TextEditingController(text: (_tg['cf_worker_token'] as String?) ?? '');
     _refresh();
@@ -457,6 +460,15 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                 children: [
                   OutlinedButton(
                     onPressed: () async {
+                      final count = _view?.proxies.length ?? ((secret.isNotEmpty ? 2 : 0) + 1);
+                      if (!await ensureFreeTgProxyCreateQuota(
+                        context,
+                        widget.settings,
+                        core: widget.core,
+                        existingCount: count,
+                      )) {
+                        return;
+                      }
                       await widget.core.generateTgSecret('ee', tlsDomain: _sniCtrl.text.trim());
                       await widget.core.refresh();
                       await _refresh();
@@ -465,6 +477,15 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                   ),
                   OutlinedButton(
                     onPressed: () async {
+                      final count = _view?.proxies.length ?? ((secret.isNotEmpty ? 2 : 0) + 1);
+                      if (!await ensureFreeTgProxyCreateQuota(
+                        context,
+                        widget.settings,
+                        core: widget.core,
+                        existingCount: count,
+                      )) {
+                        return;
+                      }
                       await widget.core.generateTgSecret('dd');
                       await widget.core.refresh();
                       await _refresh();
@@ -966,6 +987,14 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                     onPressed: _busy
                         ? null
                         : () async {
+                            if (!await ensureFreeWarpQuota(
+                              context,
+                              widget.settings,
+                              core: widget.core,
+                            )) {
+                              return;
+                            }
+                            if (!context.mounted) return;
                             final messenger = ScaffoldMessenger.of(context);
                             setState(() => _busy = true);
                             try {
@@ -976,6 +1005,9 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                                   activate: false,
                                 ),
                               );
+                              if (ok) {
+                                widget.settings?.recordWarpCreated();
+                              }
                               if (ok && mounted) {
                                 messenger.showSnackBar(
                                   SnackBar(
@@ -1002,6 +1034,14 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                 onPressed: _busy
                     ? null
                     : () async {
+                        if (!await ensureFreeWarpQuota(
+                          context,
+                          widget.settings,
+                          core: widget.core,
+                        )) {
+                          return;
+                        }
+                        if (!context.mounted) return;
                         final messenger = ScaffoldMessenger.of(context);
                         setState(() => _busy = true);
                         try {
@@ -1013,6 +1053,9 @@ class _ProtocolsSettingsPanelState extends State<ProtocolsSettingsPanel> {
                               mode: 'masque',
                             ),
                           );
+                          if (ok) {
+                            widget.settings?.recordWarpCreated();
+                          }
                           if (ok && mounted) {
                             messenger.showSnackBar(
                               SnackBar(
@@ -1151,6 +1194,104 @@ class AutoPilotSmartDnsPanel extends StatefulWidget {
   State<AutoPilotSmartDnsPanel> createState() => _AutoPilotSmartDnsPanelState();
 }
 
+/// Opens Auto-Pilot calibration & SmartDNS presets directly from the Home screen.
+Future<void> showAutoPilotSheet(
+  BuildContext context,
+  CoreController core,
+  AppSettings settings,
+) async {
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (ctx) => _AutoPilotSheetBody(
+      core: core,
+      settings: settings,
+      isFa: isFa,
+    ),
+  );
+}
+
+class _AutoPilotSheetBody extends StatefulWidget {
+  const _AutoPilotSheetBody({
+    required this.core,
+    required this.settings,
+    required this.isFa,
+  });
+
+  final CoreController core;
+  final AppSettings settings;
+  final bool isFa;
+
+  @override
+  State<_AutoPilotSheetBody> createState() => _AutoPilotSheetBodyState();
+}
+
+class _AutoPilotSheetBodyState extends State<_AutoPilotSheetBody> {
+  Map<String, Object?>? _config;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final cfg = await widget.core.settings();
+      if (mounted) setState(() => _config = cfg);
+    } on Exception {
+      if (mounted) setState(() => _config = <String, Object?>{});
+    }
+  }
+
+  Future<bool> _saveConfig(Map<List<String>, Object?> values) async {
+    final ok = await runShowingErrors(
+      context,
+      () => widget.core.editSettings((config) {
+        values.forEach((path, value) {
+          var node = config;
+          for (final key in path.take(path.length - 1)) {
+            node = switch (node[key]) {
+              final Map<String, Object?> m => m,
+              _ => node[key] = <String, Object?>{},
+            };
+          }
+          node[path.last] = value;
+        });
+      }),
+    );
+    if (ok && mounted) {
+      await _load();
+    }
+    return ok;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxH = MediaQuery.sizeOf(context).height * 0.84;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH, maxWidth: 680),
+      child: SingleChildScrollView(
+        key: const Key('autopilot_sheet_scroll'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: _config == null
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 32),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : AutoPilotSmartDnsPanel(
+                core: widget.core,
+                config: _config!,
+                onSaveConfig: _saveConfig,
+              ),
+      ),
+    );
+  }
+}
+
 class _AutoPilotSmartDnsPanelState extends State<AutoPilotSmartDnsPanel> {
   AutoPilotReport? _report;
   SmartDnsState? _dnsState;
@@ -1183,9 +1324,27 @@ class _AutoPilotSmartDnsPanelState extends State<AutoPilotSmartDnsPanel> {
       children: [
         Panel(
           title: isFa ? 'کالیبراسیون خودکار شبکه (Auto-Pilot)' : 'Network Auto-Pilot Calibration',
+          symbol: AchaemenidSymbol.simurgh,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Text(
+                  isFa
+                      ? 'اتوپایلت برای کل ارتباط شبکه است: تنظیم Fragment برای VPN (موزیلا و سرورها)، هماهنگی TLS Split و پورت ۸۰/۴۴۳ برای پروکسی تلگرام، و تست DoH / SmartDNS برای دی‌ان‌اس.'
+                      : 'Auto-Pilot serves your whole network stack: HelloSplit TLS fragmentation for VPN, WebSocket TLS Split & ports 80/443 for Telegram Proxy, and DoH / SmartDNS probing.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.4),
+                ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: autoPilot,

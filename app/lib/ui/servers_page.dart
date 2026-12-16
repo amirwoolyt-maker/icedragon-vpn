@@ -13,6 +13,7 @@ import '../mobile/mobile_strings.dart';
 import 'browser_signin.dart';
 import 'format.dart';
 import 'multi_engine_sections.dart';
+import 'pro_page.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
 
@@ -834,9 +835,18 @@ class _ServersPageState extends State<ServersPage> {
                     runSpacing: 8,
                     children: [
                       FilledButton.icon(
+                        key: const Key('servers_register_warp_btn'),
                         onPressed: _busyAction
                             ? null
                             : () async {
+                                if (!await ensureFreeWarpQuota(
+                                  context,
+                                  widget.settings,
+                                  core: _core,
+                                )) {
+                                  return;
+                                }
+                                if (!context.mounted) return;
                                 final messenger = ScaffoldMessenger.of(context);
                                 setState(() => _busyAction = true);
                                 try {
@@ -847,6 +857,9 @@ class _ServersPageState extends State<ServersPage> {
                                     activate: false,
                                   ),
                                 );
+                                if (ok) {
+                                  widget.settings.recordWarpCreated();
+                                }
                                 await _refreshProfilesOnly();
                                 if (ok && mounted) {
                                   messenger.showSnackBar(
@@ -872,9 +885,18 @@ class _ServersPageState extends State<ServersPage> {
                         label: Text(ms.registerWarpTap),
                       ),
                       FilledButton.tonalIcon(
+                        key: const Key('servers_register_masque_btn'),
                         onPressed: _busyAction
                             ? null
                             : () async {
+                                if (!await ensureFreeWarpQuota(
+                                  context,
+                                  widget.settings,
+                                  core: _core,
+                                )) {
+                                  return;
+                                }
+                                if (!context.mounted) return;
                                 final messenger = ScaffoldMessenger.of(context);
                                 setState(() => _busyAction = true);
                                 try {
@@ -886,6 +908,9 @@ class _ServersPageState extends State<ServersPage> {
                                       mode: 'masque',
                                     ),
                                   );
+                                  if (ok) {
+                                    widget.settings.recordWarpCreated();
+                                  }
                                   await _refreshProfilesOnly();
                                   if (ok && mounted) {
                                     messenger.showSnackBar(
@@ -913,6 +938,17 @@ class _ServersPageState extends State<ServersPage> {
                         ),
                     ],
                   ),
+                  if (!widget.settings.proActive) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      isFa
+                          ? 'سهمیه رایگان ساخت WARP امروز: ${widget.settings.warpCreatedTodayCount}/${AppSettings.maxFreeWarpPerDay} (حذف کردن سهمیه را برنمی‌گرداند)'
+                          : 'Free WARP quota today: ${widget.settings.warpCreatedTodayCount}/${AppSettings.maxFreeWarpPerDay} (deleting keeps quota used)',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

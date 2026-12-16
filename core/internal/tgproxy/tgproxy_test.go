@@ -11,11 +11,13 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -800,5 +802,123 @@ func TestMultiSecretKeyringMediaDCAndFlowsealMapping(t *testing.T) {
 	}
 	if len(srv.AllSecrets()) != 2 || srv.CurrentSecret().Hex != p2.Hex {
 		t.Fatalf("unexpected keyring state: %+v", srv.AllSecrets())
+	}
+}
+
+func TestStaleGatewayRetryAndClearLastError(t *testing.T) {
+	var dialCount atomic.Int32
+	mockGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := dialCount.Add(1)
+		if strings.ToLower(r.Header.Get("Upgrade")) != "websocket" {
+			http.Error(w, "upgrade required", http.StatusBadRequest)
+			return
+		}
+		hj, _ := w.(http.Hijacker)
+		conn, br, _ := hj.Hijack()
+		defer conn.Close()
+
+		secKey := r.Header.Get("Sec-WebSocket-Key")
+		h := sha1.New()
+		h.Write([]byte(secKey))
+		h.Write([]byte(wsGUID))
+		accept := base64.StdEncoding.EncodeToString(h.Sum(nil))
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+accept+"\r\nSec-WebSocket-Protocol: binary\r\n\r\n")
+
+		// First upstream gateway connection aborts right after reading relayInit
+		// (simulating a stale/aborted Cloudflare edge connection like 188.114.96.7).
+		if n == 1 {
+			_, _, _ = readServerWSFrame(br.Reader)
+			return
+		}
+		serveMTProtoMockWS(conn, br.Reader)
+	}))
+	defer mockGW.Close()
+
+	sec, _ := GenerateSecret(SecretPadded, "")
+	parsed, _ := ParseSecret(sec)
+	srv, err := Start(context.Background(), Config{
+		ListenAddr:    "127.0.0.1:0",
+		Secret:        sec,
+		PoolSize:      0,
+		WarmupOnStart: false,
+		TestWSBaseURL: strings.Replace(mockGW.URL, "http://", "ws://", 1),
+	})
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer srv.Stop()
+
+	// Seed a stale previous error and verify healthy session clears it cleanly.
+	srv.setLastError(errors.New("stale transient wsasend error"))
+
+	c, err := net.DialTimeout("tcp", srv.MTProtoAddr(), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	init64, cltEnc, cltDec := buildClientObfs2Handshake(parsed.Raw, 2, ProtoIntermediate)
+	_, _ = c.Write(init64[:])
+
+	pkt := make([]byte, 12)
+	binary.LittleEndian.PutUint32(pkt[:4], 8)
+	copy(pkt[4:], []byte("RETRY-OK"))
+	enc := make([]byte, len(pkt))
+	cltEnc.XORKeyStream(enc, pkt)
+	_, _ = c.Write(enc)
+
+	got := make([]byte, len(pkt))
+	if _, err := io.ReadFull(c, got); err != nil {
+		_ = c.Close()
+		t.Fatalf("expected transparent retry after aborted gateway WS, got: %v", err)
+	}
+	_ = c.Close()
+	cltDec.XORKeyStream(got, got)
+	if !bytes.Equal(got, pkt) {
+		t.Fatalf("retry payload mismatch got %x want %x", got, pkt)
+	}
+	if dialCount.Load() < 2 {
+		t.Fatalf("expected at least 2 upstream dials after retry, got %d", dialCount.Load())
+	}
+	if le := srv.Stats().LastError; le != "" {
+		t.Fatalf("expected LastError cleared after healthy delivery, got %q", le)
+	}
+}
+
+func TestFakeTLSClientHelloHMACDisambiguation(t *testing.T) {
+	sec1, _ := GenerateSecret(SecretFakeTLS, "cloudflare.com")
+	sec2, _ := GenerateSecret(SecretFakeTLS, "cloudflare.com")
+	p1, _ := ParseSecret(sec1)
+	p2, _ := ParseSecret(sec2)
+
+	// Build a TLS 1.3 ClientHello carrying an HMAC digest created with secret p2.
+	body := make([]byte, 0, 80)
+	body = append(body, 0x01, 0x00, 0x00, 0x4b, 0x03, 0x03)
+	zeroRandom := make([]byte, 32)
+	body = append(body, zeroRandom...)
+	var sessionID [32]byte
+	_, _ = rand.Read(sessionID[:])
+	body = append(body, 32)
+	body = append(body, sessionID[:]...)
+	body = append(body, 0x00, 0x02, 0x13, 0x01, 0x01, 0x00, 0x00, 0x00)
+
+	var chRec [5]byte
+	chRec[0], chRec[1], chRec[2] = 0x16, 0x03, 0x01
+	binary.BigEndian.PutUint16(chRec[3:5], uint16(len(body)))
+
+	mac := hmac.New(sha256.New, p2.Raw)
+	mac.Write(chRec[:])
+	mac.Write(body)
+	sum := mac.Sum(nil)
+	copy(body[6:38], sum[:32])
+	// XOR low 4 bytes with timestamp as real Telegram clients do.
+	body[34] ^= 0x11
+	body[35] ^= 0x22
+	body[36] ^= 0x33
+	body[37] ^= 0x44
+
+	if MatchesFakeTLSClientHello(chRec[:], body, p1.Raw) {
+		t.Fatal("expected p1 NOT to match p2's ClientHello HMAC")
+	}
+	if !MatchesFakeTLSClientHello(chRec[:], body, p2.Raw) {
+		t.Fatal("expected p2 to match its own ClientHello HMAC")
 	}
 }

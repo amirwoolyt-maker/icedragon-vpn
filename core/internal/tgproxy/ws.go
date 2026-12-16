@@ -36,13 +36,36 @@ func (e *WSHandshakeError) Error() string {
 	return fmt.Sprintf("ws handshake failed: HTTP %d (%s)", e.StatusCode, e.StatusLine)
 }
 
-// IsCooldownError reports whether an error should trigger domain cooldown (e.g. 429/403/5xx).
+// IsCooldownError reports whether an error should trigger domain/IP cooldown
+// (e.g. HTTP 429/403/503 or abrupt TCP reset / wsasend abort).
 func IsCooldownError(err error) bool {
+	if err == nil {
+		return false
+	}
 	var he *WSHandshakeError
 	if errors.As(err, &he) {
 		return he.StatusCode == 429 || he.StatusCode == 403 || he.StatusCode == 503
 	}
-	return false
+	return IsDeadNetworkError(err)
+}
+
+// IsDeadNetworkError reports whether err indicates an aborted or reset socket
+// that should trigger temporary endpoint avoidance and seamless retry.
+func IsDeadNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "wsasend") ||
+		strings.Contains(msg, "wsarecv") ||
+		strings.Contains(msg, "connection was aborted") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "forcibly closed") ||
+		strings.Contains(msg, "eof")
 }
 
 // WSDialOptions configures an outbound RFC 6455 WebSocket dial.
@@ -60,10 +83,23 @@ type WSDialOptions struct {
 
 // WSConn is a lightweight RFC 6455 binary WebSocket connection over net.Conn.
 type WSConn struct {
-	conn    net.Conn
-	br      *bufio.Reader
-	writeMu sync.Mutex
-	closed  atomic.Bool
+	conn       net.Conn
+	br         *bufio.Reader
+	remoteAddr string
+	writeMu    sync.Mutex
+	closed     atomic.Bool
+}
+
+// RemoteIP returns the remote IP address of the connected WebSocket endpoint, if available.
+func (w *WSConn) RemoteIP() string {
+	if w == nil || w.remoteAddr == "" {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(w.remoteAddr)
+	if err != nil {
+		return w.remoteAddr
+	}
+	return host
 }
 
 // DialWS opens a WebSocket connection using TLS (or plain ws:// on port 80),
@@ -101,8 +137,14 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	remoteAddr := ""
+	if ra := rawConn.RemoteAddr(); ra != nil {
+		remoteAddr = ra.String()
+	}
 	if tc, ok := rawConn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(15 * time.Second)
 	}
 
 	conn := rawConn
@@ -206,7 +248,7 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 	}
 
 	_ = conn.SetDeadline(time.Time{})
-	return &WSConn{conn: conn, br: br}, nil
+	return &WSConn{conn: conn, br: br, remoteAddr: remoteAddr}, nil
 }
 
 func computeWSAccept(key string) string {

@@ -165,6 +165,18 @@ class _ProPageState extends State<ProPage> {
     final isFa = widget.settings.language == 'fa';
     final features = [
       (
+        Icons.send_rounded,
+        isFa ? 'ساخت و استفاده نامحدود از پروکسی تلگرام' : 'Unlimited Telegram Proxies',
+        isFa ? 'کاربران رایگان: حداکثر ۳ پروکسی' : 'Free tier is limited to 3 proxies',
+        null,
+      ),
+      (
+        Icons.cloud_done_rounded,
+        isFa ? 'ساخت نامحدود اکانت کلودفلر WARP و MASQUE' : 'Unlimited Daily Cloudflare WARP Creations',
+        isFa ? 'کاربران رایگان: روزی ۱ عدد' : 'Free tier is limited to 1 WARP profile per day',
+        null,
+      ),
+      (
         Icons.speed_rounded,
         isFa ? 'تست نامحدود پینگ و سرعت سرورها' : 'Unlimited Server & DNS Ping Tests',
         isFa ? 'بدون محدودیت ۳ بار در روز' : 'Bypass the daily 3-test limit',
@@ -879,4 +891,128 @@ class _ProBuyButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shows an explanatory VIP upgrade prompt and routes directly to [ProPage].
+Future<void> showProLimitDialog(
+  BuildContext context,
+  AppSettings settings, {
+  CoreController? core,
+  required String title,
+  required String message,
+  String? dialogKey,
+}) async {
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  final p = PersianColors.of(context);
+  final goPro = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: dialogKey != null ? Key(dialogKey) : const Key('pro_limit_dialog'),
+      icon: Icon(Icons.workspace_premium_rounded, color: p.goldAccent, size: 34),
+      title: Text(title, textAlign: TextAlign.center),
+      content: Text(
+        message,
+        textAlign: isFa ? TextAlign.right : TextAlign.left,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(isFa ? 'بستن' : 'Close'),
+        ),
+        FilledButton.icon(
+          key: const Key('pro_limit_upgrade_btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: p.goldAccent,
+            foregroundColor: const Color(0xFF141008),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          icon: const Icon(Icons.workspace_premium_rounded, size: 18),
+          label: Text(isFa ? 'خرید / فعال‌سازی Pro' : 'Upgrade to Pro'),
+        ),
+      ],
+    ),
+  );
+  if (goPro == true && context.mounted) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(MobileStrings.of(context).proTitle)),
+          body: SafeArea(
+            top: false,
+            child: ProPage(settings: settings, core: core),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Checks if a free user is still within their 1-per-day WARP creation budget.
+/// Deleting a WARP profile does not restore today's allowance.
+Future<bool> ensureFreeWarpQuota(
+  BuildContext context,
+  AppSettings? settings, {
+  CoreController? core,
+}) async {
+  if (settings == null || settings.canCreateWarpToday) return true;
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showProLimitDialog(
+    context,
+    settings,
+    core: core,
+    dialogKey: 'warp_daily_limit_dialog',
+    title: isFa ? 'محدودیت روزانه ساخت WARP' : 'Daily WARP Limit Reached',
+    message: isFa
+        ? 'در نسخه رایگان روزانه فقط ۱ اکانت کلودفلر WARP یا MASQUE قابل ساخت است و با حذف آن سهمیه امروز برنمی‌گردد.\nبرای ساخت نامحدود WARP، اشتراک Pro را فعال کنید.'
+        : 'Free users can create 1 Cloudflare WARP / MASQUE account per day (deleting an existing profile does not reset today\'s quota). Upgrade to Pro for unlimited WARP accounts.',
+  );
+  return false;
+}
+
+/// Checks whether creating another Telegram Proxy fits within Free tier's 3-proxy limit.
+Future<bool> ensureFreeTgProxyCreateQuota(
+  BuildContext context,
+  AppSettings? settings, {
+  CoreController? core,
+  required int existingCount,
+}) async {
+  if (settings == null || settings.proActive || existingCount < AppSettings.maxFreeTgProxies) {
+    return true;
+  }
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showProLimitDialog(
+    context,
+    settings,
+    core: core,
+    dialogKey: 'tg_proxy_limit_dialog',
+    title: isFa ? 'سقف ۳ پروکسی نسخه رایگان' : 'Free 3-Proxy Limit Reached',
+    message: isFa
+        ? 'در نسخه رایگان حداکثر امکان ساخت و استفاده از ۳ پروکسی تلگرام وجود دارد. برای ساخت پروکسی‌های بیشتر و استفاده از همه آن‌ها، اشتراک Pro را تهیه کنید.'
+        : 'The free version allows up to 3 Telegram proxies. Upgrade to Pro to create and use unlimited proxies.',
+  );
+  return false;
+}
+
+/// Checks whether using/copying an existing proxy at [index] requires Pro.
+Future<bool> ensureFreeTgProxyUseAllowed(
+  BuildContext context,
+  AppSettings? settings, {
+  CoreController? core,
+  required int index,
+}) async {
+  if (settings == null || settings.proActive || index < AppSettings.maxFreeTgProxies) {
+    return true;
+  }
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showProLimitDialog(
+    context,
+    settings,
+    core: core,
+    dialogKey: 'tg_proxy_unlock_dialog',
+    title: isFa ? 'باز کردن همه پروکسی‌ها (Pro)' : 'Unlock All Proxies (Pro)',
+    message: isFa
+        ? 'در نسخه رایگان فقط ۳ پروکسی اول فعال هستند. برای استفاده از تمام پروکسی‌ها و ساخت موارد بیشتر، نسخه Pro را فعال کنید.'
+        : 'Only the first 3 proxies are active in the Free plan. Activate Pro to unlock and use all proxies.',
+  );
+  return false;
 }

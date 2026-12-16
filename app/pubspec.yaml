@@ -38,6 +38,7 @@ flutter:
     - assets/logo.png
     - assets/tray/
     - assets/persian/
+    - assets/persian/symbols/
     # Country flags from flag-icons (MIT, assets/flags/LICENSE), the same
     # SVG files as the core's web dashboard.
     - assets/flags/

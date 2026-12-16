@@ -174,10 +174,41 @@ func HandleFakeTLSHandshake(rw io.ReadWriter, initial5 []byte, secret16 []byte) 
 	})
 }
 
+// MatchesFakeTLSClientHello verifies whether initial5 + body forms a valid
+// MTProto FakeTLS ("ee") ClientHello authenticated with secret16.
+func MatchesFakeTLSClientHello(initial5, body, secret16 []byte) bool {
+	if len(secret16) != 16 || len(initial5) < TLSRecordHeaderLen || len(body) < 38 {
+		return false
+	}
+	var clientRandom [32]byte
+	copy(clientRandom[:], body[6:38])
+
+	zeroBody := make([]byte, len(body))
+	copy(zeroBody, body)
+	clear(zeroBody[6:38])
+
+	mac := hmac.New(sha256.New, secret16)
+	mac.Write(initial5[:TLSRecordHeaderLen])
+	mac.Write(zeroBody)
+	sum := mac.Sum(nil)
+	return hmac.Equal(sum[:28], clientRandom[:28])
+}
+
 // HandleFakeTLSHandshakeSelect reads the client's ClientHello record, extracts any
 // SNI hostname so selectSecret can choose the matching FakeTLS secret when multiple
 // proxies are active simultaneously, and writes back a FakeTLS ServerHello flight.
 func HandleFakeTLSHandshakeSelect(rw io.ReadWriter, initial5 []byte, selectSecret func(sni string) []byte) error {
+	return HandleFakeTLSHandshakeMatch(rw, initial5, func(sni string, _ func([]byte) bool) []byte {
+		if selectSecret != nil {
+			return selectSecret(sni)
+		}
+		return nil
+	})
+}
+
+// HandleFakeTLSHandshakeMatch reads the client's ClientHello record and lets
+// selectSecret match candidates by cryptographic ClientHello HMAC first and SNI fallback.
+func HandleFakeTLSHandshakeMatch(rw io.ReadWriter, initial5 []byte, selectSecret func(sni string, matchHMAC func([]byte) bool) []byte) error {
 	if len(initial5) < TLSRecordHeaderLen {
 		return errors.New("tgproxy: short TLS record header")
 	}
@@ -193,7 +224,9 @@ func HandleFakeTLSHandshakeSelect(rw io.ReadWriter, initial5 []byte, selectSecre
 	sni := ParseClientHelloSNI(body)
 	var secret16 []byte
 	if selectSecret != nil {
-		secret16 = selectSecret(sni)
+		secret16 = selectSecret(sni, func(cand []byte) bool {
+			return MatchesFakeTLSClientHello(initial5, body, cand)
+		})
 	}
 	flight, err := BuildFakeTLSServerHello(secret16, clientRandom, sessionID)
 	if err != nil {

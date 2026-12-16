@@ -12,6 +12,7 @@ import 'about_page.dart';
 import 'achaemenid_symbols.dart';
 import 'announcement_panel.dart';
 import 'accounts_page.dart';
+import 'app_tour_anchor.dart';
 import 'home_scrolls_panel.dart';
 import 'logs_page.dart';
 import 'persian_theme_widgets.dart';
@@ -19,6 +20,7 @@ import 'overview_page.dart';
 import 'pro_page.dart';
 import 'servers_page.dart';
 import 'settings_page.dart';
+import 'welcome_page.dart';
 import 'widgets.dart';
 
 /// The phone layout: two tabs, Home and Settings, as phone apps have. The
@@ -53,6 +55,7 @@ class _MobileShellState extends State<MobileShell> {
   void initState() {
     super.initState();
     AndroidCore.homeRequests.addListener(_openHome);
+    AppTourController.homeResetRequests.addListener(_openHome);
     AndroidCore.proRequests.addListener(_openPro);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final route = await AndroidCore.getPendingRoute();
@@ -98,6 +101,7 @@ class _MobileShellState extends State<MobileShell> {
   @override
   void dispose() {
     AndroidCore.homeRequests.removeListener(_openHome);
+    AppTourController.homeResetRequests.removeListener(_openHome);
     AndroidCore.proRequests.removeListener(_openPro);
     super.dispose();
   }
@@ -406,6 +410,28 @@ class _SettingsList extends StatelessWidget {
             ),
           ]),
           group(l.groupApp, [
+            KeyedSubtree(
+              key: const Key('settings_tutorial_tile'),
+              child: tile(
+                Icons.school_rounded,
+                Localizations.localeOf(context).languageCode == 'fa'
+                    ? 'آموزش گام‌به‌گام برنامه'
+                    : 'App Tutorial (Spotlight)',
+                () {
+                  if (AppTourController.hasHost) {
+                    AppTourController.requestReplay();
+                  } else {
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                    showInteractiveAppTour(
+                      context,
+                      core: core,
+                      settings: settings,
+                    );
+                  }
+                },
+                symbol: AchaemenidSymbol.faravahar,
+              ),
+            ),
             section(
               SettingsSection.guide,
               Icons.menu_book_rounded,

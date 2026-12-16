@@ -231,7 +231,15 @@ func (s *MsgSplitter) Process(chunk []byte, cltDec, tgEnc *TrackedStream) [][]by
 	}
 	decrypted := make([]byte, len(chunk))
 	cltDec.XORKeyStream(decrypted, chunk)
+	return s.ProcessPlain(decrypted, tgEnc)
+}
 
+// ProcessPlain aligns already-decrypted MTProto plaintext bytes onto discrete
+// packet boundaries and encrypts complete frames with tgEnc.
+func (s *MsgSplitter) ProcessPlain(decrypted []byte, tgEnc *TrackedStream) [][]byte {
+	if len(decrypted) == 0 {
+		return nil
+	}
 	if s.disabled {
 		out := make([]byte, len(decrypted))
 		tgEnc.XORKeyStream(out, decrypted)

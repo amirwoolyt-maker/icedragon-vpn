@@ -319,10 +319,45 @@ func (s *Server) setLastError(err error) {
 	s.lastErrMu.Unlock()
 }
 
+func (s *Server) clearLastError() {
+	s.lastErrMu.Lock()
+	s.lastErr = ""
+	s.lastErrMu.Unlock()
+}
+
 func (s *Server) lastError() string {
 	s.lastErrMu.RLock()
 	defer s.lastErrMu.RUnlock()
 	return s.lastErr
+}
+
+// resolveCleanIP resolves host over encrypted DoH, skipping recently aborted IPs
+// and de-prioritizing throttled 188.114.* Cloudflare subnets when healthier edges exist.
+func (s *Server) resolveCleanIP(ctx context.Context, host string) string {
+	ips, err := hellosplit.LookupA(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return ""
+	}
+	var preferred []string
+	var secondary []string
+	for _, ip := range ips {
+		ip = strings.TrimSpace(ip)
+		if ip == "" || (s.pool != nil && s.pool.IsBadIP(ip)) {
+			continue
+		}
+		if strings.HasPrefix(ip, "188.114.") {
+			secondary = append(secondary, ip)
+		} else {
+			preferred = append(preferred, ip)
+		}
+	}
+	if len(preferred) > 0 {
+		return net.JoinHostPort(preferred[0], "443")
+	}
+	if len(secondary) > 0 {
+		return net.JoinHostPort(secondary[0], "443")
+	}
+	return ""
 }
 
 func (s *Server) acceptLoop(ln net.Listener, handler func(net.Conn)) {
@@ -370,8 +405,6 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 				s.mediaRescueHits.Add(1)
 			}
 			return ws, workerURL, nil
-		} else {
-			s.setLastError(err)
 		}
 	}
 
@@ -405,12 +438,12 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 		var attempts []raceAttempt
 		flowseal := DefaultFlowsealDomains(dc)
 		if len(flowseal) > 0 {
-			attempts = append(attempts, raceAttempt{host: flowseal[0], useSplit: true})
+			attempts = append(attempts, raceAttempt{host: flowseal[0], useSplit: true, viaDoH: true})
 		}
 		if len(flowseal) > 1 {
 			attempts = append(attempts, raceAttempt{host: flowseal[1], useSplit: true})
 		}
-		if targetIP != "" && len(domains) > 0 {
+		if targetIP != "" && len(domains) > 0 && (s.pool == nil || !s.pool.IsBadIP(targetIP)) {
 			attempts = append(attempts,
 				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: true},
 				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: false},
@@ -446,9 +479,7 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 					}
 					cAddr := a.connectAddr
 					if a.viaDoH && cAddr == "" {
-						if ips, derr := hellosplit.LookupA(raceCtx, a.host); derr == nil && len(ips) > 0 {
-							cAddr = net.JoinHostPort(ips[0], "443")
-						}
+						cAddr = s.resolveCleanIP(raceCtx, a.host)
 					}
 					ws, err := DialWS(raceCtx, WSDialOptions{
 						RawURL:       fmt.Sprintf("wss://%s/apiws", a.host),
@@ -511,7 +542,7 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 			if s.cfg.BaseDial == nil && sc.scheme == "wss" {
 				if ips, derr := hellosplit.LookupA(ctx, host); derr == nil {
 					for _, ip := range ips {
-						if ip == targetIP {
+						if ip == targetIP || (s.pool != nil && s.pool.IsBadIP(ip)) {
 							continue
 						}
 						dohOpts := opts
@@ -544,7 +575,6 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 	if lastErr == nil {
 		lastErr = errors.New("tgproxy: no healthy gateway endpoints")
 	}
-	s.setLastError(lastErr)
 	return nil, "", lastErr
 }
 
@@ -608,7 +638,14 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 
 	if IsTLSHandshake(initial5[:]) {
 		isFakeTLS = true
-		err := HandleFakeTLSHandshakeSelect(conn, initial5[:], func(sni string) []byte {
+		err := HandleFakeTLSHandshakeMatch(conn, initial5[:], func(sni string, matchHMAC func([]byte) bool) []byte {
+			if matchHMAC != nil {
+				for _, cand := range keyring {
+					if cand.Type == SecretFakeTLS && matchHMAC(cand.Raw) {
+						return cand.Raw
+					}
+				}
+			}
 			if sni != "" {
 				for _, cand := range keyring {
 					if cand.Type == SecretFakeTLS && strings.EqualFold(cand.TLSDomain, sni) {
@@ -680,6 +717,54 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 		return
 	}
 
+	s.relayMTProtoSession(conn, proto, dc, isMedia, isFakeTLS, extraInitial, cltDec, cltEnc)
+}
+
+func (s *Server) acquireRelayWS(dc int, isMedia bool, relayInit [64]byte) (*WSConn, string, bool, error) {
+	dialCtx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+	ws, dom, fromPool, err := s.pool.Acquire(dialCtx, dc, isMedia)
+	cancel()
+	if err != nil {
+		return nil, "", false, err
+	}
+	if err := ws.SendBinary(relayInit[:]); err != nil {
+		if s.pool != nil {
+			s.pool.MarkCooldown(dom, 30*time.Second)
+			s.pool.MarkBadIP(ws.RemoteIP(), 2*time.Minute)
+		}
+		_ = ws.Close()
+		retryCtx, retryCancel := context.WithTimeout(s.ctx, 12*time.Second)
+		ws2, dom2, err2 := s.dialGatewayWS(retryCtx, dc, isMedia)
+		retryCancel()
+		if err2 != nil {
+			return nil, "", false, err2
+		}
+		if err2 := ws2.SendBinary(relayInit[:]); err2 != nil {
+			if s.pool != nil {
+				s.pool.MarkCooldown(dom2, 30*time.Second)
+				s.pool.MarkBadIP(ws2.RemoteIP(), 2*time.Minute)
+			}
+			_ = ws2.Close()
+			return nil, "", false, err2
+		}
+		return ws2, dom2, false, nil
+	}
+	return ws, dom, fromPool, nil
+}
+
+// relayMTProtoSession bridges a client MTProto stream over the WebSocket pool.
+// If a pooled or edge WebSocket drops/aborts before delivering the first
+// server response byte, it transparently blacklists that endpoint IP and
+// retries once on a fresh connection without tearing down Telegram's socket.
+func (s *Server) relayMTProtoSession(
+	conn net.Conn,
+	proto uint32,
+	dc int,
+	isMedia bool,
+	isFakeTLS bool,
+	extraInitial []byte,
+	cltDec, cltEnc *TrackedStream,
+) {
 	signedDC := dc
 	if isMedia && signedDC > 0 && signedDC != 203 {
 		signedDC = -signedDC
@@ -690,31 +775,17 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 		return
 	}
 
-	dialCtx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
-	ws, _, _, err := s.pool.Acquire(dialCtx, dc, isMedia)
-	cancel()
+	ws, dom, fromPool, err := s.acquireRelayWS(dc, isMedia, relayInit)
 	if err != nil {
 		s.setLastError(err)
 		return
 	}
-	defer ws.Close()
+	defer func() {
+		if ws != nil {
+			_ = ws.Close()
+		}
+	}()
 
-	if err := ws.SendBinary(relayInit[:]); err != nil {
-		s.setLastError(err)
-		return
-	}
-
-	s.bridgeWS(conn, ws, NewMsgSplitter(proto), cltDec, cltEnc, tgEnc, tgDec, isFakeTLS, isMedia, extraInitial)
-}
-
-func (s *Server) bridgeWS(
-	conn net.Conn,
-	ws *WSConn,
-	splitter *MsgSplitter,
-	cltDec, cltEnc, tgEnc, tgDec *TrackedStream,
-	isFakeTLS, isMedia bool,
-	extraInitial []byte,
-) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 
@@ -723,23 +794,18 @@ func (s *Server) bridgeWS(
 		bufSize = 256 * 1024
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	// Client -> WebSocket
+	plainCh := make(chan []byte, 16)
 	go func() {
-		defer wg.Done()
-		defer cancel()
-
+		defer close(plainCh)
 		if len(extraInitial) > 0 {
-			s.bytesUp.Add(int64(len(extraInitial)))
-			if frames := splitter.Process(extraInitial, cltDec, tgEnc); len(frames) > 0 {
-				if err := ws.SendBatch(frames); err != nil {
-					return
-				}
+			dec := make([]byte, len(extraInitial))
+			cltDec.XORKeyStream(dec, extraInitial)
+			select {
+			case plainCh <- dec:
+			case <-ctx.Done():
+				return
 			}
 		}
-
 		buf := make([]byte, bufSize)
 		for ctx.Err() == nil {
 			var chunk []byte
@@ -747,7 +813,7 @@ func (s *Server) bridgeWS(
 				_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
 				rec, err := ReadTLSAppData(conn)
 				if err != nil || len(rec) == 0 {
-					break
+					return
 				}
 				chunk = rec
 			} else {
@@ -757,52 +823,179 @@ func (s *Server) bridgeWS(
 					chunk = buf[:n]
 				}
 				if err != nil {
-					break
+					return
 				}
 			}
-			s.bytesUp.Add(int64(len(chunk)))
-			if frames := splitter.Process(chunk, cltDec, tgEnc); len(frames) > 0 {
+			dec := make([]byte, len(chunk))
+			cltDec.XORKeyStream(dec, chunk)
+			select {
+			case plainCh <- dec:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	type wsReadEv struct {
+		gen  int
+		data []byte
+		err  error
+	}
+	startWSReader := func(gen int, w *WSConn) <-chan wsReadEv {
+		ch := make(chan wsReadEv, 16)
+		go func() {
+			defer close(ch)
+			for ctx.Err() == nil {
+				data, err := w.ReadBinary(120 * time.Second)
+				if err != nil || len(data) == 0 {
+					select {
+					case ch <- wsReadEv{gen: gen, err: err}:
+					case <-ctx.Done():
+					}
+					return
+				}
+				select {
+				case ch <- wsReadEv{gen: gen, data: data}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		return ch
+	}
+
+	splitter := NewMsgSplitter(proto)
+	var plainHistory []byte
+	const maxReplayBuf = 64 * 1024
+	sentDownstream := false
+	retried := false
+	wsGen := 1
+	wsCh := startWSReader(wsGen, ws)
+
+	retryFresh := func(causeErr error) bool {
+		if sentDownstream || retried || len(plainHistory) > maxReplayBuf || (!fromPool && !IsDeadNetworkError(causeErr)) {
+			if !sentDownstream && causeErr != nil {
+				s.setLastError(causeErr)
+			}
+			return false
+		}
+		retried = true
+		if s.pool != nil {
+			s.pool.MarkCooldown(dom, 30*time.Second)
+			s.pool.MarkBadIP(ws.RemoteIP(), 2*time.Minute)
+		}
+		_ = ws.Close()
+
+		retryCtx, retryCancel := context.WithTimeout(ctx, 10*time.Second)
+		ws2, dom2, err2 := s.dialGatewayWS(retryCtx, dc, isMedia)
+		retryCancel()
+		if err2 != nil {
+			s.setLastError(err2)
+			ws = nil
+			return false
+		}
+		relayInit2, tgEnc2, tgDec2, err2 := BuildRelayHandshake(proto, signedDC)
+		if err2 != nil {
+			_ = ws2.Close()
+			s.setLastError(err2)
+			ws = nil
+			return false
+		}
+		if err2 := ws2.SendBinary(relayInit2[:]); err2 != nil {
+			if s.pool != nil {
+				s.pool.MarkCooldown(dom2, 30*time.Second)
+				s.pool.MarkBadIP(ws2.RemoteIP(), 2*time.Minute)
+			}
+			_ = ws2.Close()
+			s.setLastError(err2)
+			ws = nil
+			return false
+		}
+		splitter2 := NewMsgSplitter(proto)
+		if len(plainHistory) > 0 {
+			if frames := splitter2.ProcessPlain(plainHistory, tgEnc2); len(frames) > 0 {
+				if err2 := ws2.SendBatch(frames); err2 != nil {
+					_ = ws2.Close()
+					s.setLastError(err2)
+					ws = nil
+					return false
+				}
+			}
+		}
+		ws = ws2
+		dom = dom2
+		fromPool = false
+		tgEnc = tgEnc2
+		tgDec = tgDec2
+		splitter = splitter2
+		wsGen++
+		wsCh = startWSReader(wsGen, ws2)
+		return true
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case plainChunk, ok := <-plainCh:
+			if !ok {
+				if tail := splitter.Flush(tgEnc); len(tail) > 0 && ws != nil {
+					_ = ws.SendBatch(tail)
+				}
+				return
+			}
+			s.bytesUp.Add(int64(len(plainChunk)))
+			if !sentDownstream && len(plainHistory)+len(plainChunk) <= maxReplayBuf {
+				plainHistory = append(plainHistory, plainChunk...)
+			}
+			if frames := splitter.ProcessPlain(plainChunk, tgEnc); len(frames) > 0 {
 				if err := ws.SendBatch(frames); err != nil {
+					if !retryFresh(err) {
+						return
+					}
+				}
+			}
+		case ev, ok := <-wsCh:
+			if !ok {
+				if !retryFresh(io.EOF) {
+					return
+				}
+				continue
+			}
+			if ev.gen != wsGen {
+				continue
+			}
+			if ev.err != nil || len(ev.data) == 0 {
+				cause := ev.err
+				if cause == nil {
+					cause = io.EOF
+				}
+				if !retryFresh(cause) {
+					return
+				}
+				continue
+			}
+			if !sentDownstream {
+				sentDownstream = true
+				plainHistory = nil
+				s.clearLastError()
+			}
+			s.bytesDown.Add(int64(len(ev.data)))
+			tgDec.XORKeyStream(ev.data, ev.data)
+			cltEnc.XORKeyStream(ev.data, ev.data)
+
+			_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
+			if isFakeTLS {
+				if err := WriteTLSAppData(conn, ev.data); err != nil {
+					return
+				}
+			} else {
+				if _, err := conn.Write(ev.data); err != nil {
 					return
 				}
 			}
 		}
-		if tail := splitter.Flush(tgEnc); len(tail) > 0 {
-			_ = ws.SendBatch(tail)
-		}
-	}()
-
-	// WebSocket -> Client
-	go func() {
-		defer wg.Done()
-		defer cancel()
-
-		for ctx.Err() == nil {
-			data, err := ws.ReadBinary(120 * time.Second)
-			if err != nil || len(data) == 0 {
-				break
-			}
-			s.bytesDown.Add(int64(len(data)))
-			tgDec.XORKeyStream(data, data)
-			cltEnc.XORKeyStream(data, data)
-
-			_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
-			if isFakeTLS {
-				if err := WriteTLSAppData(conn, data); err != nil {
-					break
-				}
-			} else {
-				if _, err := conn.Write(data); err != nil {
-					break
-				}
-			}
-		}
-	}()
-
-	<-ctx.Done()
-	_ = conn.Close()
-	_ = ws.Close()
-	wg.Wait()
+	}
 }
 
 func (s *Server) handleSocksConn(conn net.Conn) {
@@ -909,28 +1102,7 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 				dc = parsedDC
 				isMedia = parsedMedia
 			}
-			signedDC := dc
-			if isMedia && signedDC > 0 && signedDC != 203 {
-				signedDC = -signedDC
-			}
-			relayInit, tgEnc, tgDec, err := BuildRelayHandshake(proto, signedDC)
-			if err != nil {
-				s.setLastError(err)
-				return
-			}
-			dialCtx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
-			ws, _, _, err := s.pool.Acquire(dialCtx, dc, isMedia)
-			cancel()
-			if err != nil {
-				s.setLastError(err)
-				return
-			}
-			defer ws.Close()
-			if err := ws.SendBinary(relayInit[:]); err != nil {
-				s.setLastError(err)
-				return
-			}
-			s.bridgeWS(conn, ws, NewMsgSplitter(proto), cltDec, cltEnc, tgEnc, tgDec, false, isMedia, nil)
+			s.relayMTProtoSession(conn, proto, dc, isMedia, false, nil, cltDec, cltEnc)
 			return
 		}
 	}

@@ -19,6 +19,7 @@ import '../mobile/dns_catalog.dart';
 import '../mobile/mobile_strings.dart';
 import '../platform.dart';
 import 'achaemenid_symbols.dart';
+import 'app_tour_anchor.dart';
 import 'bypass_apps_page.dart';
 import 'connection_mode.dart';
 import 'feature_guide_page.dart';
@@ -703,11 +704,17 @@ class _SettingsPageState extends State<SettingsPage> {
                         isFa
                             ? 'آموزش گام‌به‌گام برنامه'
                             : 'App Tutorial (Step-by-Step)',
-                        () => showInteractiveAppTour(
-                          context,
-                          core: _core,
-                          settings: s,
-                        ),
+                        () {
+                          if (AppTourController.hasHost) {
+                            AppTourController.requestReplay();
+                          } else {
+                            showInteractiveAppTour(
+                              context,
+                              core: _core,
+                              settings: s,
+                            );
+                          }
+                        },
                         isNew: true,
                         symbol: AchaemenidSymbol.faravahar,
                       ),
@@ -766,7 +773,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (open == SettingsSection.general)
               _general(l, s)
             else if (open == SettingsSection.guide)
-              const FeatureGuidePage()
+              const FeatureGuidePage(embedded: true)
             else if (_config == null)
               const LinearProgressIndicator()
             else
@@ -781,6 +788,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   core: _core,
                   config: _config!,
                   onSaveConfig: _save,
+                  settings: widget.settings,
                 ),
                 SettingsSection.autoPilot => AutoPilotSmartDnsPanel(
                   core: _core,
@@ -953,11 +961,17 @@ class _SettingsPageState extends State<SettingsPage> {
               : MobileStrings.of(context).appTourTitle,
           child: FilledButton.tonalIcon(
             key: const Key('general_tutorial_btn'),
-            onPressed: () => showInteractiveAppTour(
-              context,
-              core: widget.core,
-              settings: s,
-            ),
+            onPressed: () {
+              if (AppTourController.hasHost) {
+                AppTourController.requestReplay();
+              } else {
+                showInteractiveAppTour(
+                  context,
+                  core: widget.core,
+                  settings: s,
+                );
+              }
+            },
             icon: const Icon(Icons.play_circle_outline_rounded, size: 17),
             label: Text(
               Localizations.localeOf(context).languageCode == 'fa'

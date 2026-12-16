@@ -34,7 +34,23 @@ enum AchaemenidSymbol {
   immortalShield,
 }
 
-/// Renders any [AchaemenidSymbol] as a crisp carved-bronze vector relief.
+/// Maps each [AchaemenidSymbol] to its sculpted embossed gold transparent PNG asset.
+String achaemenidSymbolAssetPath(AchaemenidSymbol symbol) => switch (symbol) {
+  AchaemenidSymbol.shirdal => 'assets/persian/symbols/shirdal.png',
+  AchaemenidSymbol.simurgh => 'assets/persian/symbols/simurgh.png',
+  AchaemenidSymbol.arash => 'assets/persian/symbols/arash.png',
+  AchaemenidSymbol.zahhak => 'assets/persian/symbols/zahhak.png',
+  AchaemenidSymbol.derafsh => 'assets/persian/symbols/derafsh.png',
+  AchaemenidSymbol.faravahar => 'assets/persian/symbols/faravahar.png',
+  AchaemenidSymbol.lotusRosette => 'assets/persian/symbols/lotusRosette.png',
+  AchaemenidSymbol.column => 'assets/persian/symbols/column.png',
+  AchaemenidSymbol.cuneiform => 'assets/persian/symbols/cuneiform.png',
+  AchaemenidSymbol.immortalShield =>
+    'assets/persian/symbols/immortalShield.png',
+};
+
+/// Renders any [AchaemenidSymbol] using sculpted Persepolis antique-gold
+/// transparent relief artwork with automatic vector fallback if assets aren't bundled.
 class AchaemenidSymbolIcon extends StatelessWidget {
   const AchaemenidSymbolIcon({
     super.key,
@@ -43,6 +59,7 @@ class AchaemenidSymbolIcon extends StatelessWidget {
     this.color,
     this.accentColor,
     this.strokeWidth,
+    this.tintColor,
   });
 
   final AchaemenidSymbol symbol;
@@ -50,6 +67,7 @@ class AchaemenidSymbolIcon extends StatelessWidget {
   final Color? color;
   final Color? accentColor;
   final double? strokeWidth;
+  final Color? tintColor;
 
   @override
   Widget build(BuildContext context) {
@@ -59,12 +77,21 @@ class AchaemenidSymbolIcon extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: CustomPaint(
-        painter: AchaemenidSymbolPainter(
-          symbol: symbol,
-          color: fg,
-          accentColor: accent,
-          strokeWidth: strokeWidth ?? math.max(1.2, size * 0.068),
+      child: Image.asset(
+        achaemenidSymbolAssetPath(symbol),
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        color: tintColor,
+        colorBlendMode: tintColor != null ? BlendMode.modulate : null,
+        errorBuilder: (_, _, _) => CustomPaint(
+          painter: AchaemenidSymbolPainter(
+            symbol: symbol,
+            color: fg,
+            accentColor: accent,
+            strokeWidth: strokeWidth ?? math.max(1.2, size * 0.068),
+          ),
         ),
       ),
     );

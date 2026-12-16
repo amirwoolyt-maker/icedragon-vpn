@@ -4,7 +4,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'achaemenid_symbols.dart';
+import 'app_tour_anchor.dart';
 import 'home_scrolls_panel.dart';
+import 'multi_engine_sections.dart';
 import 'persian_theme_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -671,19 +673,32 @@ class _DesktopHome extends StatelessWidget {
           _ExtensionPill(palette: p, onTap: onOpenExtension!),
           const SizedBox(width: 6),
         ],
+        AppTourAnchor(
+          target: AppTourTarget.autoPilot,
+          child: _AutoPilotPill(
+            key: const Key('home_autopilot_btn'),
+            palette: p,
+            compact: false,
+            onTap: () => showAutoPilotSheet(context, core, settings),
+          ),
+        ),
+        const SizedBox(width: 4),
         if (onOpenSettings != null)
-          IconButton(
-            key: const Key('util_settings_btn'),
-            tooltip: l.navSettings,
-            onPressed: onOpenSettings,
-            icon: settings.designTheme == AppDesignTheme.achaemenid
-                ? AchaemenidSymbolIcon(
-                    symbol: AchaemenidSymbol.lotusRosette,
-                    size: 19,
-                    color: PersianColors.of(context).goldAccent,
-                    accentColor: PersianColors.of(context).bronzeAccent,
-                  )
-                : Icon(Icons.settings_outlined, size: 19, color: p.muted),
+          AppTourAnchor(
+            target: AppTourTarget.settingsBtn,
+            child: IconButton(
+              key: const Key('util_settings_btn'),
+              tooltip: l.navSettings,
+              onPressed: onOpenSettings,
+              icon: settings.designTheme == AppDesignTheme.achaemenid
+                  ? AchaemenidSymbolIcon(
+                      symbol: AchaemenidSymbol.lotusRosette,
+                      size: 19,
+                      color: PersianColors.of(context).goldAccent,
+                      accentColor: PersianColors.of(context).bronzeAccent,
+                    )
+                  : Icon(Icons.settings_outlined, size: 19, color: p.muted),
+            ),
           ),
         if (onOpenPro != null) ...[
           const SizedBox(width: 6),
@@ -710,7 +725,9 @@ class _DesktopHome extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
           Center(
-            child: _PowerOrb(
+            child: AppTourAnchor(
+              target: AppTourTarget.powerOrb,
+              child: _PowerOrb(
               palette: p,
               on: anyConnected,
               confirming: !dnsMode && confirming,
@@ -752,6 +769,7 @@ class _DesktopHome extends StatelessWidget {
                 }
               },
             ),
+          ),
           ),
           const SizedBox(height: 10),
           Text(
@@ -990,7 +1008,9 @@ class _DesktopHome extends StatelessWidget {
             child: heroContent,
           );
 
-    final sideDeck = Column(
+    final sideDeck = AppTourAnchor(
+      target: AppTourTarget.serversArea,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _UpdateNotice(core: core, settings: settings, palette: p),
@@ -1060,6 +1080,7 @@ class _DesktopHome extends StatelessWidget {
           ),
         ],
       ],
+      ),
     );
 
     return Column(
@@ -1081,6 +1102,60 @@ class _DesktopHome extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Prominent Home pill opening Network Auto-Pilot & SmartDNS calibration.
+class _AutoPilotPill extends StatelessWidget {
+  const _AutoPilotPill({
+    super.key,
+    required this.palette,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final _HomePalette palette;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final label = isFa ? 'اتوپایلت' : 'Auto-Pilot';
+    return _HomePill(
+      palette: palette,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: Tooltip(
+            message: isFa
+                ? 'اتوپایلت شبکه (VPN · تلگرام · DNS)'
+                : 'Network Auto-Pilot (VPN · Telegram · DNS)',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.auto_mode_rounded,
+                  size: compact ? 15 : 16,
+                  color: palette.connected,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: palette.text,
+                    fontSize: compact ? 11 : null,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1971,25 +2046,38 @@ class _PhoneHome extends StatelessWidget {
                       ),
                     ),
                   ),
+                  AppTourAnchor(
+                    target: AppTourTarget.autoPilot,
+                    child: _AutoPilotPill(
+                      key: const Key('home_autopilot_btn'),
+                      palette: p,
+                      compact: true,
+                      onTap: () => showAutoPilotSheet(context, core, settings),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   if (onOpenSettings != null)
-                    IconButton(
-                      key: const Key('util_settings_btn'),
-                      tooltip: l.navSettings,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onOpenSettings,
-                      icon: isAchaemenid
-                          ? AchaemenidSymbolIcon(
-                              symbol: AchaemenidSymbol.lotusRosette,
-                              size: 19,
-                              color: PersianColors.of(context).goldAccent,
-                              accentColor:
-                                  PersianColors.of(context).bronzeAccent,
-                            )
-                          : Icon(
-                              Icons.settings_outlined,
-                              size: 20,
-                              color: p.muted,
-                            ),
+                    AppTourAnchor(
+                      target: AppTourTarget.settingsBtn,
+                      child: IconButton(
+                        key: const Key('util_settings_btn'),
+                        tooltip: l.navSettings,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: onOpenSettings,
+                        icon: isAchaemenid
+                            ? AchaemenidSymbolIcon(
+                                symbol: AchaemenidSymbol.lotusRosette,
+                                size: 19,
+                                color: PersianColors.of(context).goldAccent,
+                                accentColor:
+                                    PersianColors.of(context).bronzeAccent,
+                              )
+                            : Icon(
+                                Icons.settings_outlined,
+                                size: 20,
+                                color: p.muted,
+                              ),
+                      ),
                     ),
                 ],
               ),
@@ -2061,7 +2149,9 @@ class _PhoneHome extends StatelessWidget {
                     ),
                     SizedBox(height: short ? 4 : 8),
                     Center(
-                      child: _PowerOrb(
+                      child: AppTourAnchor(
+                        target: AppTourTarget.powerOrb,
+                        child: _PowerOrb(
                         palette: p,
                         scale: short ? 0.64 : 0.88,
                         autofocus: Platform.isAndroid && AndroidCore.isTv,
@@ -2104,6 +2194,7 @@ class _PhoneHome extends StatelessWidget {
                           }
                         },
                       ),
+                    ),
                     ),
                     SizedBox(height: short ? 4 : 8),
                     Text(
@@ -2367,44 +2458,47 @@ class _PhoneHome extends StatelessWidget {
                 palette: p,
               ),
               const SizedBox(height: 12),
-              ListenableBuilder(
-                listenable: settings,
-                builder: (context, _) {
-                  final tab = StagingOrchestrator.selectedScrollTab(settings);
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (tab != PersianScrollTab.vpn)
-                        HomeScrollContent(
-                          tab: tab,
-                          core: core,
-                          settings: settings,
-                          androidDnsOnly: dnsOn,
-                        ),
-                      if (tab == PersianScrollTab.vpn) ...[
-                        _PlaceCard(
-                          palette: p,
-                          place: homeLocation(
-                    l,
-                    status,
-                    connected: connected,
-                    settings: settings,
-                  ),
-                          accent: accent,
-                          compact: true,
-                          onTap: onOpenServers,
-                        ),
-                        const SizedBox(height: 10),
-                        _HomeData(
-                          status: status,
-                          palette: p,
-                          compact: true,
-                          onTap: onOpenAccounts,
-                        ),
+              AppTourAnchor(
+                target: AppTourTarget.serversArea,
+                child: ListenableBuilder(
+                  listenable: settings,
+                  builder: (context, _) {
+                    final tab = StagingOrchestrator.selectedScrollTab(settings);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (tab != PersianScrollTab.vpn)
+                          HomeScrollContent(
+                            tab: tab,
+                            core: core,
+                            settings: settings,
+                            androidDnsOnly: dnsOn,
+                          ),
+                        if (tab == PersianScrollTab.vpn) ...[
+                          _PlaceCard(
+                            palette: p,
+                            place: homeLocation(
+                      l,
+                      status,
+                      connected: connected,
+                      settings: settings,
+                    ),
+                            accent: accent,
+                            compact: true,
+                            onTap: onOpenServers,
+                          ),
+                          const SizedBox(height: 10),
+                          _HomeData(
+                            status: status,
+                            palette: p,
+                            compact: true,
+                            onTap: onOpenAccounts,
+                          ),
+                        ],
                       ],
-                    ],
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ],
           ),
