@@ -204,11 +204,12 @@ jobs:
           cd app
           flutter pub get
           mkdir -p ../out
-          flutter build apk --release --split-per-abi --dart-define=APP_VERSION=$v
+          bn=$((5000 + GITHUB_RUN_NUMBER))
+          flutter build apk --release --split-per-abi --build-number="$bn" --dart-define=APP_VERSION=$v
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../out/IceDragon-VPN-Android-$abi.apk"
           done
-          flutter build apk --release --dart-define=APP_VERSION=$v
+          flutter build apk --release --build-number="$bn" --dart-define=APP_VERSION=$v
           cp build/app/outputs/flutter-apk/app-release.apk ../out/IceDragon-VPN-Android-universal.apk
 
       - name: Remove keystore files

@@ -173,6 +173,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// The settings section the home page opened (Connection), until another
   /// page is chosen.
   SettingsSection? _settingsOpening;
+  bool _tutorialScheduled = false;
 
   @override
   void initState() {
@@ -224,6 +225,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           .length;
       if (widget.settings.firstRun && status != null) {
         return WelcomePage(core: core, settings: widget.settings);
+      }
+      if (!widget.settings.firstRun &&
+          widget.settings.showTutorialOnStart &&
+          status != null &&
+          !_tutorialScheduled) {
+        _tutorialScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !widget.settings.showTutorialOnStart) return;
+          showInteractiveAppTour(
+            context,
+            core: core,
+            settings: widget.settings,
+          );
+        });
       }
       final pages = [
         _Page.overview,

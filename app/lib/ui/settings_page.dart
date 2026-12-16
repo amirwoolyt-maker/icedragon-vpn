@@ -689,6 +689,29 @@ class _SettingsPageState extends State<SettingsPage> {
                         symbol: symbolForSettingsSection(extraEntries[i].$1),
                       ),
                     ],
+                    Divider(
+                      height: 1,
+                      indent: p.isAchaemenid ? 64 : 56,
+                      color: p.isAchaemenid
+                          ? p.stoneBorder.withValues(alpha: 0.5)
+                          : null,
+                    ),
+                    KeyedSubtree(
+                      key: const Key('settings_tutorial_tile'),
+                      child: row(
+                        Icons.school_rounded,
+                        isFa
+                            ? 'آموزش گام‌به‌گام برنامه'
+                            : 'App Tutorial (Step-by-Step)',
+                        () => showInteractiveAppTour(
+                          context,
+                          core: _core,
+                          settings: s,
+                        ),
+                        isNew: true,
+                        symbol: AchaemenidSymbol.faravahar,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -925,17 +948,21 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         _Row(
           icon: Icons.school_outlined,
-          label: MobileStrings.of(context).appTourTitle,
-          child: TextButton(
+          label: Localizations.localeOf(context).languageCode == 'fa'
+              ? 'آموزش تصویری تمام بخش‌های برنامه'
+              : MobileStrings.of(context).appTourTitle,
+          child: FilledButton.tonalIcon(
+            key: const Key('general_tutorial_btn'),
             onPressed: () => showInteractiveAppTour(
               context,
               core: widget.core,
               settings: s,
             ),
-            child: Text(
+            icon: const Icon(Icons.play_circle_outline_rounded, size: 17),
+            label: Text(
               Localizations.localeOf(context).languageCode == 'fa'
-                  ? 'نمایش'
-                  : 'Open',
+                  ? 'مشاهده آموزش'
+                  : 'Watch Tutorial',
             ),
           ),
         ),

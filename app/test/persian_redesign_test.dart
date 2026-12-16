@@ -499,4 +499,70 @@ void main() {
       core.dispose();
     },
   );
+
+  testWidgets(
+    'Interactive 6-step Tutorial auto-opens on first launch, can be skipped, and re-opens anytime from Settings',
+    (tester) async {
+      stillMotion(tester);
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final api = FakeApi()..systemProxySupported = false;
+      final settings = AppSettings()
+        ..language = 'fa'
+        ..showTutorialOnStart = true;
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      await tester.pumpWidget(VpnApp(core: core, settings: settings));
+      core.start();
+      await tester.pumpAndSettle();
+
+      // Auto-opens 6-step tutorial dialog on first launch!
+      expect(find.byKey(const Key('app_tutorial_dialog')), findsOneWidget);
+      expect(find.byKey(const Key('tutorial_skip_btn')), findsOneWidget);
+      expect(find.textContaining('بخش ۱ از ۶'), findsOneWidget);
+
+      // Step forward through sections
+      await tester.tap(find.byKey(const Key('tutorial_next_or_done_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('بخش ۲ از ۶'), findsOneWidget);
+
+      // Jump to step 6 via progress dot
+      await tester.tap(find.byKey(const Key('tutorial_step_dot_5')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('بخش ۶ از ۶'), findsOneWidget);
+
+      // Skip closes tutorial and persists showTutorialOnStart = false
+      await tester.tap(find.byKey(const Key('tutorial_skip_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_tutorial_dialog')), findsNothing);
+      expect(settings.showTutorialOnStart, isFalse);
+
+      // Re-open tutorial anytime from dedicated Settings option
+      tester.view.physicalSize = const Size(1200, 900);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('util_settings_btn')));
+      await tester.pumpAndSettle();
+      final tutorialTile = find.byKey(const Key('settings_tutorial_tile'));
+      await tester.dragUntilVisible(
+        tutorialTile,
+        find.byType(ListView).first,
+        const Offset(0, -180),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(tutorialTile);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app_tutorial_dialog')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('tutorial_skip_btn')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
 }

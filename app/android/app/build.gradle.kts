@@ -49,11 +49,11 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // The core's aar is built for API 24 (gomobile bind -androidapi 24).
         minSdk = maxOf(24, flutter.minSdkVersion)
-        targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // Target stable Android 15 (API 35) while compiling against latest SDK so
+        // Android 14/15/16 & Samsung One UI PackageInstaller never hit provisional API-36 blocks.
+        targetSdk = 35
+        // Uses the version code from pubspec.yaml (with force-version-code-ignoring-abi=true
+        // in gradle.properties so universal and per-ABI APKs share one monotonic versionCode >= 5000).
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         externalNativeBuild {
@@ -68,7 +68,15 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         create("release") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             if (!releaseKey.isEmpty) {
                 storeFile = file(releaseKey.getProperty("storeFile"))
                 storePassword = releaseKey.getProperty("storePassword")

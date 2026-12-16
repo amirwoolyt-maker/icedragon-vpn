@@ -40,6 +40,10 @@ class AppSettings extends ChangeNotifier {
   /// True until the user finished the welcome page.
   bool firstRun = false;
 
+  /// True when loaded from disk until the user views or skips the interactive
+  /// onboarding tutorial (default false in in-memory unit test instances).
+  bool showTutorialOnStart = false;
+
   /// Android's first-run routing suggestion, prepared before the welcome
   /// page opens. Empty means no region; null keeps desktop suggestions.
   /// This is derived locally for this run and is not saved as a preference.
@@ -261,6 +265,7 @@ class AppSettings extends ChangeNotifier {
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
+        s.showTutorialOnStart = j['tutorial_v2_done'] != true;
         s.showPublicIp = j['show_public_ip'] == true;
         s.signInMethod =
             SignInMethod.values.asNameMap()[j['signin_method']] ??
@@ -405,8 +410,9 @@ class AppSettings extends ChangeNotifier {
         }
       }
     } on FileSystemException {
-      // First run: defaults, and the welcome page.
+      // First run: defaults, and the welcome page + interactive tutorial.
       s.firstRun = true;
+      s.showTutorialOnStart = true;
       s.deviceId = 'dev_${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(999999)}';
       unawaited(s._save());
     } on FormatException {
@@ -449,6 +455,7 @@ class AppSettings extends ChangeNotifier {
     CloseAction? closeAction,
     SignInMethod? signInMethod,
     bool? firstRun,
+    bool? showTutorialOnStart,
     bool? showPublicIp,
     DateTime? lowQuotaDismissedAt,
     String? dismissedUpdate,
@@ -582,6 +589,7 @@ class AppSettings extends ChangeNotifier {
     this.announcementAcknowledged =
         announcementAcknowledged ?? this.announcementAcknowledged;
     this.firstRun = firstRun ?? this.firstRun;
+    this.showTutorialOnStart = showTutorialOnStart ?? this.showTutorialOnStart;
     this.language = language ?? this.language;
     this.themeMode = themeMode ?? this.themeMode;
     this.themeStyle = themeStyle ?? this.themeStyle;
@@ -609,6 +617,7 @@ class AppSettings extends ChangeNotifier {
           'close': closeAction.name,
           'signin_method': signInMethod.name,
           'welcome_done': !firstRun,
+          'tutorial_v2_done': !showTutorialOnStart,
           'show_public_ip': showPublicIp,
           'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
           'dismissed_update': dismissedUpdate,
