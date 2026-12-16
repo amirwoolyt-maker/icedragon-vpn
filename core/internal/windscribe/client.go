@@ -27,6 +27,7 @@ import (
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/resolver"
 )
 
 const (
@@ -192,7 +193,7 @@ type Client struct {
 	Now        func() time.Time
 }
 
-// NewClient constructs a Windscribe API client backed by the IceDragon dialer.
+// NewClient constructs a Windscribe API client backed by the IceDragon DoH resolver & dialer.
 func NewClient() *Client {
 	d := egress.ClientDialer(15 * time.Second)
 	return &Client{
@@ -201,7 +202,12 @@ func NewClient() *Client {
 		HTTP: &http.Client{
 			Timeout: 20 * time.Second,
 			Transport: &http.Transport{
-				DialContext: d.DialContext,
+				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					if conn, err := resolver.DialWithin(ctx, 15*time.Second, network, addr); err == nil {
+						return conn, nil
+					}
+					return d.DialContext(ctx, network, addr)
+				},
 			},
 		},
 		Now: time.Now,
