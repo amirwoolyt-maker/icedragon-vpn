@@ -121,17 +121,19 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 }
 
 func initMASQUEStack(p Profile) (*channel.Endpoint, *stack.Stack, bool, bool, error) {
-	mtu := p.MASQUE.MTU
+	return initGVisorL3Stack(p.MASQUE.MTU, p.MASQUE.LocalAddresses)
+}
+
+func initGVisorL3Stack(mtu uint32, localAddrs []string) (*channel.Endpoint, *stack.Stack, bool, bool, error) {
 	if mtu == 0 {
 		mtu = 1280
 	}
 	linkEp := channel.New(256, mtu, "")
 	ipStack, err := tun.NewGVisorStack(linkEp)
 	if err != nil {
-		return nil, nil, false, false, fmt.Errorf("profiles: MASQUE netstack: %w", err)
+		return nil, nil, false, false, fmt.Errorf("profiles: netstack: %w", err)
 	}
 
-	localAddrs := p.MASQUE.LocalAddresses
 	if len(localAddrs) == 0 {
 		localAddrs = []string{"172.16.0.2/32"}
 	}
@@ -973,6 +975,7 @@ type masqueDialer struct {
 	hasV4        bool
 	hasV6        bool
 	stream       *http3.RequestStream
+	dnsServers   []string
 	allowHostDNS bool
 }
 
@@ -1038,6 +1041,33 @@ func unpackDNSAnswerIP(wireResp []byte) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
+func buildTunnelDNSList(configured []string) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(configured)+2)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		addr, err := netip.ParseAddr(s)
+		if err != nil || !addr.Unmap().Is4() {
+			return
+		}
+		canon := addr.Unmap().String()
+		if _, ok := seen[canon]; ok {
+			return
+		}
+		seen[canon] = struct{}{}
+		out = append(out, canon)
+	}
+	for _, s := range configured {
+		add(s)
+	}
+	add("1.1.1.1")
+	add("8.8.8.8")
+	return out
+}
+
 func (d *masqueDialer) resolveDNSOverTunnel(ctx context.Context, host string) (netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip, nil
@@ -1063,7 +1093,7 @@ func (d *masqueDialer) resolveDNSOverTunnel(ctx context.Context, host string) (n
 			Class: dnsmessage.ClassINET,
 		}}
 		if wire, err := msg.Pack(); err == nil {
-			resolvers := []string{"1.1.1.1", "8.8.8.8"}
+			resolvers := buildTunnelDNSList(d.dnsServers)
 			// 1. Fast DNS-over-UDP inside tunnel (no ISP DNS leak).
 			for _, srv := range resolvers {
 				if ctx.Err() != nil {

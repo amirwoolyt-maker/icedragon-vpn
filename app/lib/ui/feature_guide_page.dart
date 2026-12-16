@@ -31,11 +31,11 @@ class FeatureGuidePage extends StatelessWidget {
                   ? 'IceDragon VPN سه موتور مستقل را در یک هسته واحد ترکیب می‌کند:\n'
                         '۱) موتور اصلی موزیلا VPN (HTTP/2 و HTTP/3 + Fragment + ECH)\n'
                         '۲) موتور پروکسی تلگرام بدون نیاز به VPN سیستم (MTProto FakeTLS/dd روی CDN تلگرام + SOCKS5 و Cloudflare Worker + Media Rescue)\n'
-                        '۳) موتور چندپروتکله V2Ray و VPNهای دیگر (بر پایه هسته sing-box برای VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، WireGuard، WARP، OpenVPN و SSH)'
+                        '۳) موتور چندپروتکله V2Ray و VPNهای دیگر (بر پایه هسته داخلی برای VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، WireGuard، WARP، OpenVPN، IKEv2 و SSH)'
                   : 'IceDragon VPN unifies three independent engines in one Go core:\n'
                         '1) Mozilla VPN Engine (HTTP/2 & HTTP/3 + HelloSplit + ECH)\n'
                         '2) Standalone Telegram Proxy without system VPN permission (MTProto FakeTLS/dd over Telegram WebSocket CDN + SOCKS5 Cloudflare Worker + Media Rescue)\n'
-                        '3) Multi-Protocol V2Ray & VPN Engine powered by sing-box (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, WARP, OpenVPN, SSH)',
+                        '3) Multi-Protocol V2Ray & VPN Engine powered by sing-box + userspace IKEv2 (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, WARP, OpenVPN, IKEv2, SSH)',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 10),

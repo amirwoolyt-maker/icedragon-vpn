@@ -500,8 +500,8 @@ class _WindscribeProtocolBar extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               isFa
-                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500) است (در ویندوز مستقیم متصل می‌شود؛ اگر در گوشی یا اینترنت شما IKEv2 بسته بود، به WireGuard (443) یا OpenVPN تغییر دهید).'
-                  : 'Default IKEv2 (UDP 500) probes UDP/500 & dials via Windows IPsec; switch to WireGuard (443) or OpenVPN on mobile/filtered links.',
+                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500 یا 4500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500/4500 بسته بود، به WireGuard (443) یا OpenVPN تغییر دهید.'
+                  : 'Default IKEv2 (UDP 500/4500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500/4500, switch to WireGuard (443) or OpenVPN.',
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
                 color: scheme.onSurfaceVariant,

@@ -1,0 +1,836 @@
+package ikev2
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+)
+
+// Client connects to a remote IKEv2 responder in userspace using UDP sockets
+// and produces a Session carrying raw IPv4 packets inside ESP.
+type Client struct{ Config Config }
+
+// NewClient constructs a new pure-Go IKEv2 initiator.
+func NewClient(config Config) *Client { return &Client{Config: config} }
+
+// Start performs IKE_SA_INIT, IKE_AUTH (+ EAP-MSCHAPv2 when Username is set),
+// Child SA setup, and starts background ESP + NAT-T keepalive loops.
+func (client *Client) Start(ctx context.Context) (*Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	settings, err := resolveClientSettings(ctx, client.Config)
+	if err != nil {
+		return nil, err
+	}
+	routeTarget := settings.ikeAddr
+	if settings.directNATT {
+		routeTarget = settings.nattAddr
+	}
+	localIP, err := outboundIPv4(routeTarget)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil {
+		return nil, fmt.Errorf("ikev2: bind UDP: %w", err)
+	}
+	transport := &clientTransport{
+		settings: settings,
+		conn:     conn,
+		localIP:  localIP,
+		done:     make(chan error, 1),
+	}
+	closeOnError := true
+	defer func() {
+		if closeOnError {
+			_ = transport.Close()
+		}
+	}()
+
+	handshakeCtx, cancel := context.WithTimeout(ctx, settings.timeout)
+	defer cancel()
+	address, prefixBits, dnsServers, err := transport.handshake(handshakeCtx)
+	if err != nil {
+		return nil, fmt.Errorf("ikev2: handshake: %w", err)
+	}
+	assigned, ok := netip.AddrFromSlice(address)
+	if !ok {
+		return nil, errors.New("ikev2: responder assigned an invalid IPv4 address")
+	}
+	sess := newSession(
+		netip.PrefixFrom(assigned.Unmap(), prefixBits),
+		dnsServers,
+		settings.mtu,
+		func() error { return transport.Close() },
+		transport.done,
+	)
+	transport.session = sess
+	transport.start()
+	closeOnError = false
+	settings.logger.Printf("[ikev2] tunnel established: address=%s/%d dns=%v natt=%v", assigned, prefixBits, dnsServers, transport.natt)
+	return sess, nil
+}
+
+type clientTransport struct {
+	settings clientSettings
+	conn     *net.UDPConn
+	localIP  net.IP
+	session  *Session
+
+	initiatorSPI, responderSPI uint64
+	ni, nr                     []byte
+	keys                       ikeKeys
+	esp                        *espSA
+	natt                       bool
+	assigned                   net.IP
+	remoteSelectors            [][2]net.IP
+	skfIn                      skfCollector
+
+	runContext context.Context
+	cancelRun  context.CancelFunc
+	done       chan error
+	closeOnce  sync.Once
+	failOnce   sync.Once
+	writeMu    sync.Mutex
+}
+
+func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []net.IP, error) {
+	groups := append([]uint16(nil), client.settings.proposedGroups...)
+	if len(groups) == 0 {
+		groups = []uint16{dhECP256, dhMODP2048}
+	}
+	activeGroup := groups[0]
+
+	var (
+		message1, message2 []byte
+		from               *net.UDPAddr
+		payloads2          []payload
+		dh                 *dhKeyPair
+	)
+
+	// Up to 2 attempts: handles INVALID_KE_PAYLOAD when the server prefers another DH group.
+	for attempt := 0; attempt < 2; attempt++ {
+		spi, err := randomUint64()
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		client.initiatorSPI = spi
+		var public []byte
+		dh, public, err = generateDHKey(activeGroup)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		client.ni, err = randomBytes(32)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+
+		initRemote := client.settings.ikeAddr
+		initNATT := client.settings.directNATT
+		if initNATT {
+			initRemote = client.settings.nattAddr
+		}
+		localPort := client.conn.LocalAddr().(*net.UDPAddr).Port
+		natSourcePort := localPort
+		if client.settings.forceEncapsulation {
+			natSourcePort = 0
+		}
+
+		header := ikeHeader{
+			initiatorSPI: spi,
+			exchange:     exchangeIKEInit,
+			flags:        flagInitiator,
+		}
+		initPayloads := []payload{
+			ikeProposalsPayload(groups...),
+			keyExchangePayload(activeGroup, public),
+			{typeID: payloadNonce, data: client.ni},
+			notifyPayload(notifyNATSource, natDetectionHash(spi, 0, client.localIP, natSourcePort)),
+			notifyPayload(notifyNATDestination, natDetectionHash(spi, 0, initRemote.IP, initRemote.Port)),
+			notifyPayload(notifyFragmentationSupported, nil),
+			signatureHashAlgsPayload(),
+		}
+		message1, err = marshalMessage(header, initPayloads)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		message2, from, err = client.exchangeInit(ctx, message1, initRemote, initNATT, 0)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		header2, err := parseIKEHeader(message2)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		if header2.initiatorSPI != spi || header2.flags&flagResponse == 0 {
+			return nil, 0, nil, errors.New("invalid IKE_SA_INIT response header")
+		}
+		payloads2, err = parseMessagePayloads(message2, header2)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+
+		if preferred, ok := invalidKEGroup(payloads2); ok && dhPublicSize(preferred) != 0 && preferred != activeGroup {
+			activeGroup = preferred
+			groups = []uint16{preferred}
+			continue
+		}
+		if header2.responderSPI == 0 {
+			return nil, 0, nil, errors.New("IKE_SA_INIT response has zero responder SPI")
+		}
+		if err := notifyError(payloads2); err != nil {
+			return nil, 0, nil, err
+		}
+		client.responderSPI = header2.responderSPI
+		break
+	}
+
+	sa, ok := firstPayload(payloads2, payloadSA)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_SA_INIT response omitted SA")
+	}
+	_, chosenGroup, ok := selectProposal(sa.data, protocolIKE, groups...)
+	if !ok {
+		return nil, 0, nil, errors.New("responder selected an unsupported IKE proposal")
+	}
+	ke, ok := firstPayload(payloads2, payloadKE)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_SA_INIT response omitted KE")
+	}
+	peerPublic, err := parseKeyExchange(ke.data, chosenGroup)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	nonce, ok := firstPayload(payloads2, payloadNonce)
+	if !ok || len(nonce.data) < 16 {
+		return nil, 0, nil, errors.New("IKE_SA_INIT response has no valid nonce")
+	}
+	client.nr = append([]byte(nil), nonce.data...)
+	shared, err := dh.secret(peerPublic)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	client.keys = deriveIKEKeys(client.ni, client.nr, shared, client.initiatorSPI, client.responderSPI)
+	localPort := client.conn.LocalAddr().(*net.UDPAddr).Port
+	expectedSource := natDetectionHash(client.initiatorSPI, client.responderSPI, from.IP, from.Port)
+	expectedDestination := natDetectionHash(client.initiatorSPI, client.responderSPI, client.localIP, localPort)
+	client.natt = client.settings.directNATT || client.settings.forceEncapsulation || detectsNAT(payloads2, expectedSource, expectedDestination)
+	remote := client.settings.ikeAddr
+	if client.natt {
+		remote = client.settings.nattAddr
+	}
+	if client.settings.username != "" {
+		return client.handshakeEAP(ctx, message1, message2, remote)
+	}
+
+	clientSPI, err := randomUint32()
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	idBody := client.settings.localID.body()
+	auth := authenticationValue(client.settings.psk, message1, client.nr, client.keys.skPI, idBody)
+	allStart, allEnd := net.IPv4zero, net.IPv4bcast
+	inner := []payload{
+		{typeID: payloadIDi, data: idBody},
+		authPayload(auth),
+		configPayload(cfgRequest,
+			configAttribute{typeID: cfgIPv4},
+			configAttribute{typeID: cfgNetmask},
+			configAttribute{typeID: cfgDNS},
+		),
+		espProposal(clientSPI),
+		trafficSelectorPayload(payloadTSi, allStart, allEnd),
+		trafficSelectorPayload(payloadTSr, allStart, allEnd),
+	}
+	_, inner4, err := client.exchangeAuth(ctx, remote, 1, inner)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if err := notifyError(inner4); err != nil {
+		return nil, 0, nil, err
+	}
+	idPayload, ok := firstPayload(inner4, payloadIDr)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted IDr")
+	}
+	remoteID, err := decodeIdentity(idPayload.data)
+	if err != nil || !remoteID.equal(client.settings.remoteID) {
+		return nil, 0, nil, errors.New("responder identity does not match RemoteID")
+	}
+	authPayloadValue, ok := firstPayload(inner4, payloadAUTH)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted AUTH")
+	}
+	receivedAuth, err := parseAuth(authPayloadValue.data)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	expectedAuth := authenticationValue(client.settings.psk, message2, client.ni, client.keys.skPR, idPayload.data)
+	if !secretEqual(receivedAuth, expectedAuth) {
+		return nil, 0, nil, errors.New("responder authentication failed")
+	}
+	return client.completeChild(inner4, clientSPI)
+}
+
+func invalidKEGroup(payloads []payload) (uint16, bool) {
+	for _, item := range payloads {
+		kind, data, ok := notifyType(item)
+		if ok && kind == notifyInvalidKE && len(data) >= 2 {
+			return binary.BigEndian.Uint16(data[:2]), true
+		}
+	}
+	return 0, false
+}
+
+func (client *clientTransport) handshakeEAP(ctx context.Context, message1, message2 []byte, remote *net.UDPAddr) (net.IP, int, []net.IP, error) {
+	clientSPI, err := randomUint32()
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	idBody := client.settings.localID.body()
+	allStart, allEnd := net.IPv4zero, net.IPv4bcast
+	inner := []payload{
+		{typeID: payloadIDi, data: idBody},
+		configPayload(cfgRequest,
+			configAttribute{typeID: cfgIPv4},
+			configAttribute{typeID: cfgNetmask},
+			configAttribute{typeID: cfgDNS},
+		),
+		espProposal(clientSPI),
+		trafficSelectorPayload(payloadTSi, allStart, allEnd),
+		trafficSelectorPayload(payloadTSr, allStart, allEnd),
+	}
+	messageID := uint32(1)
+	_, responseInner, err := client.exchangeAuth(ctx, remote, messageID, inner)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if err := notifyError(responseInner); err != nil {
+		return nil, 0, nil, err
+	}
+	serverID, err := client.authenticateEAPResponder(responseInner, message2)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	eapItem, ok := firstPayload(responseInner, payloadEAP)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted EAP request")
+	}
+	state := eapClientState{username: client.settings.username, password: client.settings.password}
+	eapValue := eapItem.data
+	eapComplete := false
+	for rounds := 0; rounds < 16; rounds++ {
+		reply, complete, err := state.handle(eapValue)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		if complete {
+			eapComplete = true
+			break
+		}
+		messageID++
+		_, responseInner, err = client.exchangeAuth(ctx, remote, messageID, []payload{eapPayload(reply)})
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		if err := notifyError(responseInner); err != nil {
+			return nil, 0, nil, err
+		}
+		eapItem, ok = firstPayload(responseInner, payloadEAP)
+		if !ok {
+			return nil, 0, nil, errors.New("IKE_AUTH response omitted the next EAP packet")
+		}
+		eapValue = eapItem.data
+	}
+	if !eapComplete || len(state.msk) != 64 {
+		return nil, 0, nil, errors.New("EAP exchange did not complete within sixteen IKE_AUTH rounds")
+	}
+
+	messageID++
+	initiatorAuth := authenticationValue(state.msk, message1, client.nr, client.keys.skPI, idBody)
+	_, finalInner, err := client.exchangeAuth(ctx, remote, messageID, []payload{authPayload(initiatorAuth)})
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if err := notifyError(finalInner); err != nil {
+		return nil, 0, nil, err
+	}
+	authItem, ok := firstPayload(finalInner, payloadAUTH)
+	if !ok {
+		return nil, 0, nil, errors.New("final IKE_AUTH response omitted AUTH")
+	}
+	responderAuth, err := parseAuth(authItem.data)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	expected := authenticationValue(state.msk, message2, client.ni, client.keys.skPR, serverID)
+	if !secretEqual(responderAuth, expected) {
+		return nil, 0, nil, errors.New("final EAP responder authentication failed")
+	}
+	return client.completeChild(finalInner, clientSPI)
+}
+
+func (client *clientTransport) exchangeInit(ctx context.Context, request []byte, remote *net.UDPAddr, natt bool, messageID uint32) ([]byte, *net.UDPAddr, error) {
+	delay := 500 * time.Millisecond
+	buffer := make([]byte, 65535)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := client.send(request, remote, natt); err != nil {
+			return nil, nil, err
+		}
+		deadline := time.Now().Add(delay)
+		if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
+			deadline = contextDeadline
+		}
+		_ = client.conn.SetReadDeadline(deadline)
+		for {
+			n, from, err := client.conn.ReadFromUDP(buffer)
+			if err != nil {
+				if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+					break
+				}
+				return nil, nil, err
+			}
+			if !from.IP.Equal(remote.IP) {
+				continue
+			}
+			pkt := append([]byte(nil), buffer[:n]...)
+			if natt && len(pkt) >= 4 && binary.BigEndian.Uint32(pkt[:4]) == 0 {
+				pkt = pkt[4:]
+			}
+			header, err := parseIKEHeader(pkt)
+			if err != nil || header.exchange != exchangeIKEInit || header.messageID != messageID || header.flags&flagResponse == 0 {
+				continue
+			}
+			return pkt, from, nil
+		}
+		if delay < 4*time.Second {
+			delay *= 2
+		}
+	}
+}
+
+func (client *clientTransport) exchangeAuth(ctx context.Context, remote *net.UDPAddr, messageID uint32, inner []payload) (ikeHeader, []payload, error) {
+	request, err := encryptMessage(ikeHeader{
+		initiatorSPI: client.initiatorSPI,
+		responderSPI: client.responderSPI,
+		exchange:     exchangeIKEAuth,
+		flags:        flagInitiator,
+		messageID:    messageID,
+	}, inner, client.keys, true)
+	if err != nil {
+		return ikeHeader{}, nil, err
+	}
+
+	delay := 500 * time.Millisecond
+	buffer := make([]byte, 65535)
+	var collector skfCollector
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return ikeHeader{}, nil, err
+		}
+		if err := client.send(request, remote, client.natt); err != nil {
+			return ikeHeader{}, nil, err
+		}
+		deadline := time.Now().Add(delay)
+		if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
+			deadline = contextDeadline
+		}
+		_ = client.conn.SetReadDeadline(deadline)
+		for {
+			n, from, err := client.conn.ReadFromUDP(buffer)
+			if err != nil {
+				if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+					break
+				}
+				return ikeHeader{}, nil, err
+			}
+			if !from.IP.Equal(remote.IP) {
+				continue
+			}
+			pkt := append([]byte(nil), buffer[:n]...)
+			if len(pkt) >= 4 && binary.BigEndian.Uint32(pkt[:4]) == 0 {
+				pkt = pkt[4:]
+			}
+			h, innerNext, fragNum, fragTotal, plaintext, derr := decryptSKRaw(pkt, client.keys, false)
+			if derr != nil {
+				continue
+			}
+			if h.initiatorSPI != client.initiatorSPI || h.responderSPI != client.responderSPI ||
+				h.exchange != exchangeIKEAuth || h.messageID != messageID || h.flags&flagResponse == 0 {
+				continue
+			}
+			if fragTotal > 0 {
+				next, assembled, ready := collector.push(h, innerNext, fragNum, fragTotal, plaintext)
+				if !ready {
+					continue
+				}
+				decoded, perr := parseDecryptedPayloads(next, assembled)
+				if perr != nil {
+					return ikeHeader{}, nil, perr
+				}
+				return h, decoded, nil
+			}
+			decoded, perr := parseDecryptedPayloads(innerNext, plaintext)
+			if perr != nil {
+				return ikeHeader{}, nil, perr
+			}
+			return h, decoded, nil
+		}
+		if delay < 4*time.Second {
+			delay *= 2
+		}
+	}
+}
+
+func (client *clientTransport) authenticateEAPResponder(inner []payload, message2 []byte) ([]byte, error) {
+	idPayload, ok := firstPayload(inner, payloadIDr)
+	if !ok {
+		return nil, errors.New("EAP IKE_AUTH response omitted IDr")
+	}
+	remoteID, err := decodeIdentity(idPayload.data)
+	if err != nil {
+		return nil, fmt.Errorf("invalid responder IDr: %w", err)
+	}
+	certificates, err := certificatesFromPayloads(inner)
+	if err != nil {
+		return nil, err
+	}
+	if !client.settings.skipVerify {
+		if err := verifyCertificateChain(certificates, client.settings.ca, client.settings.serverName); err != nil {
+			return nil, err
+		}
+	}
+	if !verifyResponderIdentity(remoteID, client.settings.remoteID, certificates[0], client.settings.skipVerify) {
+		return nil, errors.New("responder identity does not match RemoteID or certificate SAN")
+	}
+	authItem, ok := firstPayload(inner, payloadAUTH)
+	if !ok {
+		return nil, errors.New("EAP IKE_AUTH response omitted responder AUTH")
+	}
+	method, sigBody, err := parseSignatureAuth(authItem.data)
+	if err != nil {
+		return nil, err
+	}
+	signed := signedOctets(message2, client.ni, client.keys.skPR, idPayload.data)
+	if err := verifyResponderSignature(certificates[0], method, signed, sigBody); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), idPayload.data...), nil
+}
+
+func verifyResponderIdentity(got, want identity, leaf *x509.Certificate, skipVerify bool) bool {
+	if got.equal(want) {
+		return true
+	}
+	if leaf == nil {
+		return false
+	}
+	if got.typeID == idFQDN || got.typeID == idIPv4 {
+		host := got.stringValue()
+		if err := leaf.VerifyHostname(host); err == nil {
+			return true
+		}
+	}
+	// When skipVerify is explicitly enabled in unit tests with custom IDr, allow cert CN/SAN match.
+	return skipVerify
+}
+
+func (client *clientTransport) completeChild(inner []payload, clientSPI uint32) (net.IP, int, []net.IP, error) {
+	childSA, ok := firstPayload(inner, payloadSA)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted Child SA")
+	}
+	serverSPIBytes, _, ok := selectProposal(childSA.data, protocolESP)
+	if !ok || len(serverSPIBytes) != 4 {
+		return nil, 0, nil, errors.New("responder selected an unsupported ESP proposal")
+	}
+	serverSPI := binary.BigEndian.Uint32(serverSPIBytes)
+	cp, ok := firstPayload(inner, payloadCP)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted address configuration")
+	}
+	assigned, prefixBits, dnsServers, err := parseAssignedIPv4(cp.data)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	selectedTSi, ok := firstPayload(inner, payloadTSi)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted TSi")
+	}
+	selectors, err := parseIPv4Selectors(selectedTSi.data)
+	if err != nil || !selectorsContain(selectors, assigned) {
+		return nil, 0, nil, errors.New("responder traffic selectors exclude the assigned address")
+	}
+	selectedTSr, ok := firstPayload(inner, payloadTSr)
+	if !ok {
+		return nil, 0, nil, errors.New("IKE_AUTH response omitted TSr")
+	}
+	remoteSelectors, err := parseIPv4Selectors(selectedTSr.data)
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("invalid responder traffic selector: %w", err)
+	}
+	client.assigned = assigned
+	client.remoteSelectors = remoteSelectors
+	material := deriveESPKeys(client.keys, client.ni, client.nr)
+	client.esp = newInitiatorESP(serverSPI, clientSPI, material)
+	_ = client.conn.SetReadDeadline(time.Time{})
+	return assigned, prefixBits, dnsServers, nil
+}
+
+func (client *clientTransport) send(message []byte, remote *net.UDPAddr, natt bool) error {
+	client.writeMu.Lock()
+	defer client.writeMu.Unlock()
+	if natt {
+		message = append([]byte{0, 0, 0, 0}, message...)
+	}
+	_, err := client.conn.WriteToUDP(message, remote)
+	return err
+}
+
+func (client *clientTransport) start() {
+	client.runContext, client.cancelRun = context.WithCancel(context.Background())
+	go client.receiveLoop()
+	go client.packetLoop()
+	if client.natt {
+		go client.keepaliveLoop()
+	}
+}
+
+func (client *clientTransport) receiveLoop() {
+	buffer := make([]byte, 65535)
+	for {
+		n, from, err := client.conn.ReadFromUDP(buffer)
+		if err != nil {
+			if client.runContext.Err() == nil {
+				client.fail(fmt.Errorf("ikev2: UDP receive: %w", err))
+			}
+			return
+		}
+		if !from.IP.Equal(client.settings.ikeAddr.IP) {
+			continue
+		}
+		pkt := append([]byte(nil), buffer[:n]...)
+		if len(pkt) == 1 && pkt[0] == 0xff {
+			continue
+		}
+		if len(pkt) >= 4 && binary.BigEndian.Uint32(pkt[:4]) == 0 {
+			client.handleIKE(pkt[4:], from, true)
+			continue
+		}
+		if from.Port == client.settings.ikeAddr.Port && !client.settings.directNATT {
+			client.handleIKE(pkt, from, false)
+			continue
+		}
+		client.handleESP(pkt)
+	}
+}
+
+func (client *clientTransport) handleESP(value []byte) {
+	inner, err := client.esp.decapsulate(value)
+	if err != nil || len(inner) < 20 || !net.IP(inner[16:20]).Equal(client.assigned) ||
+		!selectorsContain(client.remoteSelectors, net.IP(inner[12:16])) {
+		return
+	}
+	client.session.enqueueInbound(inner)
+}
+
+func (client *clientTransport) packetLoop() {
+	for {
+		inner, err := client.session.readOutbound(client.runContext)
+		if err != nil {
+			if client.runContext.Err() == nil {
+				client.fail(fmt.Errorf("ikev2: packet loop: %w", err))
+			}
+			return
+		}
+		if len(inner) < 20 || !net.IP(inner[12:16]).Equal(client.assigned) ||
+			!selectorsContain(client.remoteSelectors, net.IP(inner[16:20])) {
+			continue
+		}
+		value, err := client.esp.encapsulate(inner)
+		if err != nil {
+			client.fail(err)
+			return
+		}
+		client.writeMu.Lock()
+		_, err = client.conn.WriteToUDP(value, client.settings.nattAddr)
+		client.writeMu.Unlock()
+		if err != nil {
+			client.fail(fmt.Errorf("ikev2: send ESP: %w", err))
+			return
+		}
+	}
+}
+
+func (client *clientTransport) handleIKE(raw []byte, from *net.UDPAddr, natt bool) {
+	h, innerNext, fragNum, fragTotal, plaintext, err := decryptSKRaw(raw, client.keys, false)
+	if err != nil {
+		return
+	}
+	if h.initiatorSPI != client.initiatorSPI || h.responderSPI != client.responderSPI || h.flags&flagResponse != 0 {
+		return
+	}
+	var inner []payload
+	if fragTotal > 0 {
+		next, assembled, ready := client.skfIn.push(h, innerNext, fragNum, fragTotal, plaintext)
+		if !ready {
+			return
+		}
+		inner, err = parseDecryptedPayloads(next, assembled)
+	} else {
+		inner, err = parseDecryptedPayloads(innerNext, plaintext)
+	}
+	if err != nil {
+		return
+	}
+	responseHeader := ikeHeader{
+		initiatorSPI: client.initiatorSPI,
+		responderSPI: client.responderSPI,
+		exchange:     h.exchange,
+		flags:        flagInitiator | flagResponse,
+		messageID:    h.messageID,
+	}
+	var response []payload
+	switch h.exchange {
+	case exchangeInformation:
+	case exchangeCreateChild:
+		response = []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+	default:
+		return
+	}
+	message, err := encryptMessage(responseHeader, response, client.keys, true)
+	if err == nil {
+		_ = client.send(message, from, natt)
+	}
+	if _, deleted := firstPayload(inner, payloadDelete); deleted {
+		client.fail(nil)
+	}
+}
+
+func (client *clientTransport) keepaliveLoop() {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			client.writeMu.Lock()
+			_, _ = client.conn.WriteToUDP([]byte{0xff}, client.settings.nattAddr)
+			client.writeMu.Unlock()
+		case <-client.runContext.Done():
+			return
+		}
+	}
+}
+
+func (client *clientTransport) Close() error {
+	client.closeOnce.Do(func() {
+		if client.cancelRun != nil {
+			header := ikeHeader{
+				initiatorSPI: client.initiatorSPI,
+				responderSPI: client.responderSPI,
+				exchange:     exchangeInformation,
+				flags:        flagInitiator,
+				messageID:    2,
+			}
+			if message, err := encryptMessage(header, []payload{deleteIKEPayload()}, client.keys, true); err == nil {
+				remote := client.settings.ikeAddr
+				if client.natt {
+					remote = client.settings.nattAddr
+				}
+				_ = client.send(message, remote, client.natt)
+			}
+			client.cancelRun()
+		}
+		_ = client.conn.Close()
+	})
+	return nil
+}
+
+func (client *clientTransport) fail(err error) {
+	client.failOnce.Do(func() {
+		if client.cancelRun != nil {
+			client.cancelRun()
+		}
+		_ = client.conn.Close()
+		client.done <- err
+	})
+}
+
+func parseAssignedIPv4(data []byte) (net.IP, int, []net.IP, error) {
+	kind, attributes, err := parseConfig(data)
+	if err != nil || kind != cfgReply {
+		return nil, 0, nil, errors.New("invalid CFG_REPLY")
+	}
+	var address net.IP
+	var dnsServers []net.IP
+	prefixBits := 32
+	for _, attribute := range attributes {
+		switch attribute.typeID {
+		case cfgIPv4:
+			if len(attribute.value) == 4 && address == nil {
+				address = append(net.IP(nil), attribute.value...)
+			}
+		case cfgNetmask:
+			if len(attribute.value) == 4 {
+				ones, bits := net.IPMask(attribute.value).Size()
+				if bits != 32 {
+					return nil, 0, nil, errors.New("responder supplied a non-contiguous IPv4 netmask")
+				}
+				prefixBits = ones
+			}
+		case cfgDNS:
+			if len(attribute.value) == 4 {
+				dnsServers = append(dnsServers, append(net.IP(nil), attribute.value...))
+			}
+		}
+	}
+	if address == nil || address.IsUnspecified() {
+		return nil, 0, nil, errors.New("responder did not assign an IPv4 address")
+	}
+	return address, prefixBits, dnsServers, nil
+}
+
+func notifyError(payloads []payload) error {
+	for _, item := range payloads {
+		kind, _, ok := notifyType(item)
+		if !ok || kind >= 16384 {
+			continue
+		}
+		switch kind {
+		case notifyNoProposalChosen:
+			return errors.New("peer rejected the cryptographic proposal")
+		case notifyInvalidKE:
+			return errors.New("peer rejected the Diffie-Hellman group")
+		case notifyAuthenticationFailed:
+			return errors.New("peer rejected the IKE identity or authentication credentials")
+		case notifyInternalAddressFail:
+			return errors.New("peer could not allocate an internal address")
+		case notifyTSUnacceptable:
+			return errors.New("peer rejected the traffic selectors")
+		default:
+			return fmt.Errorf("peer returned IKEv2 error notify %d", kind)
+		}
+	}
+	return nil
+}
+
+func selectorsContain(selectors [][2]net.IP, address net.IP) bool {
+	value := ipv4Key(address)
+	for _, selector := range selectors {
+		if ipv4Key(selector[0]) <= value && value <= ipv4Key(selector[1]) {
+			return true
+		}
+	}
+	return false
+}
