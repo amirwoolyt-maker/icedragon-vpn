@@ -471,9 +471,10 @@ class FakeApi implements CoreApi {
   @override
   Future<String> generateTgSecret(
     String type, {
-    String tlsDomain = 'web.telegram.org',
-  }) async => type == 'ee'
-      ? 'ee111111111111111111111111111111117765622e74656c656772616d2e6f7267'
+    String tlsDomain = '',
+    String deleteSecret = '',
+  }) async => type == 'ee' || type == 'ee_add'
+      ? 'ee11111111111111111111111111111111676f6f676c652e636f6d'
       : 'dd22222222222222222222222222222222';
 
   @override

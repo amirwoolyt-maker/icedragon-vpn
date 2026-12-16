@@ -601,11 +601,13 @@ class CoreApi {
 
   Future<String> generateTgSecret(
     String type, {
-    String tlsDomain = 'web.telegram.org',
+    String tlsDomain = '',
+    String deleteSecret = '',
   }) async {
     final res = await _json('POST', '/api/tgproxy/secret', {
       'type': type,
       'tls_domain': tlsDomain,
+      if (deleteSecret.isNotEmpty) 'delete_secret': deleteSecret,
     });
     return res['secret'] as String? ?? '';
   }

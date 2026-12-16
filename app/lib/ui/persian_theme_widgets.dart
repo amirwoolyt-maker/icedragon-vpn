@@ -33,60 +33,58 @@ class PersianColors extends ThemeExtension<PersianColors> {
   static const Color dnsScrollInk = Color(0xFF122B6B); // Deep Lapis / Dark Blue
   static const Color proxyScrollInk = Color(0xFF7B1113); // Deep Crimson / Dark Red
 
-  /// Eye-comfort Achaemenid Night Basalt (low-glare smoked volcanic stone,
-  /// muted antique brushed gold, weathered bronze, soft Badakhshan lapis,
-  /// Persian malachite, and matte aged parchment that never hurts the eyes).
+  /// Persian Heritage Midnight Lapis (inspired by 2,500-year-old Persepolis
+  /// stone reliefs, Achaemenid royal gold, firoozeh turquoise, and warm ivory).
   static const obsidian = PersianColors(
-    stoneCanvas: Color(0xFF161412),
-    stoneSurface: Color(0xFF1F1C19),
-    stoneElevated: Color(0xFF28231F),
-    stoneBorder: Color(0xFF473D31),
-    goldAccent: Color(0xFFC4A462),
-    bronzeAccent: Color(0xFF9B7E52),
-    lapisAccent: Color(0xFF4C73AD),
-    crimsonAccent: Color(0xFFB55852),
-    emeraldActive: Color(0xFF4D9A7A),
-    parchmentLight: Color(0xFFCFC2AB),
-    parchmentDark: Color(0xFFB5A58B),
-    textPrimary: Color(0xFFE6DEC8),
-    textMuted: Color(0xFFA39886),
+    stoneCanvas: Color(0xFF0B1A2F),
+    stoneSurface: Color(0xFF12294A),
+    stoneElevated: Color(0xFF18365E),
+    stoneBorder: Color(0xFF274875),
+    goldAccent: Color(0xFFC9A227),
+    bronzeAccent: Color(0xFFE0B84C),
+    lapisAccent: Color(0xFF2AA6A0),
+    crimsonAccent: Color(0xFFB3261E),
+    emeraldActive: Color(0xFF2AA6A0),
+    parchmentLight: Color(0xFFEFE4C9),
+    parchmentDark: Color(0xFFD8C7A3),
+    textPrimary: Color(0xFFF3E9D2),
+    textMuted: Color(0xFFC4BAA1),
     isDark: true,
     isAchaemenid: true,
   );
 
-  /// Eye-comfort Achaemenid Warm Travertine Limestone (matte sunlit Persepolis
-  /// stone — desaturated and gentle on the eyes with zero bright yellow glare).
+  /// Persian Heritage Sunlit Persepolis Limestone & Lapis (light mode).
   static const sunlit = PersianColors(
-    stoneCanvas: Color(0xFFDDD3C0),
-    stoneSurface: Color(0xFFE6DEC9),
-    stoneElevated: Color(0xFFD2C5AE),
-    stoneBorder: Color(0xFFAC9B81),
-    goldAccent: Color(0xFF866424),
-    bronzeAccent: Color(0xFF6E5028),
-    lapisAccent: Color(0xFF234782),
-    crimsonAccent: Color(0xFF872B29),
-    emeraldActive: Color(0xFF256F52),
-    parchmentLight: Color(0xFFE5DBC6),
-    parchmentDark: Color(0xFFCEBF9F),
-    textPrimary: Color(0xFF24201B),
-    textMuted: Color(0xFF5A5042),
+    stoneCanvas: Color(0xFFF3EDE0),
+    stoneSurface: Color(0xFFFCF9F2),
+    stoneElevated: Color(0xFFE8DFCC),
+    stoneBorder: Color(0xFFCABAA0),
+    goldAccent: Color(0xFF9E7714),
+    bronzeAccent: Color(0xFFB88E22),
+    lapisAccent: Color(0xFF163B6E),
+    crimsonAccent: Color(0xFFA6261E),
+    emeraldActive: Color(0xFF1B8680),
+    parchmentLight: Color(0xFFF5EEDB),
+    parchmentDark: Color(0xFFE2D4B7),
+    textPrimary: Color(0xFF142238),
+    textMuted: Color(0xFF535E70),
     isDark: false,
     isAchaemenid: true,
   );
 
-  /// Original IceDragon VPN classic Cyber-Slate dark palette.
+  /// Original IceDragon VPN classic Sapphire-Slate dark palette.
   static const originalDark = PersianColors(
-    stoneCanvas: Color(0xFF070A10),
-    stoneSurface: Color(0xFF101726),
-    stoneElevated: Color(0xFF162238),
-    stoneBorder: Color(0xFF1E293B),
-    goldAccent: Color(0xFF3B82F6),
+    stoneCanvas: Color(0xFF080D1A),
+    stoneSurface: Color(0xFF10192D),
+    stoneElevated: Color(0xFF172540),
+    stoneBorder: Color(0xFF233554),
+    goldAccent: Color(0xFF38BDF8),
     bronzeAccent: Color(0xFF60A5FA),
     lapisAccent: Color(0xFF2DD4BF),
     crimsonAccent: Color(0xFFF43F5E),
-    emeraldActive: Color(0xFF10B981),
-    parchmentLight: Color(0xFF172236),
-    parchmentDark: Color(0xFF0F172A),
+    emeraldActive: Color(0xFF14B8A6),
+    parchmentLight: Color(0xFF172540),
+    parchmentDark: Color(0xFF0F182B),
     textPrimary: Color(0xFFF8FAFC),
     textMuted: Color(0xFF94A3B8),
     isDark: true,
@@ -410,19 +408,22 @@ class PersepolisColumnCard extends StatelessWidget {
         : isStaged
         ? c.goldAccent
         : c.stoneBorder.withValues(alpha: c.isAchaemenid ? 0.78 : 0.90);
+    final baseSurface = c.isAchaemenid && c.isDark
+        ? c.stoneSurface.withValues(alpha: 0.90)
+        : c.stoneSurface;
     final bgColor = isConnected
         ? Color.alphaBlend(
-            activeColor.withValues(alpha: c.isDark ? 0.11 : 0.08),
-            c.stoneSurface,
+            activeColor.withValues(alpha: c.isDark ? 0.14 : 0.09),
+            baseSurface,
           )
         : isStaged
         ? Color.alphaBlend(
-            c.goldAccent.withValues(alpha: c.isDark ? 0.10 : 0.07),
-            c.stoneSurface,
+            c.goldAccent.withValues(alpha: c.isDark ? 0.13 : 0.08),
+            baseSurface,
           )
-        : c.stoneSurface;
+        : baseSurface;
 
-    final radius = c.isAchaemenid ? 10.0 : 18.0;
+    final radius = c.isAchaemenid ? 12.0 : 18.0;
 
     Widget content = c.isAchaemenid
         ? CustomPaint(

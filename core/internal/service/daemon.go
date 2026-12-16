@@ -597,8 +597,21 @@ func (d *Daemon) networkChange(up bool) {
 		d.RequestRestart() // a start waiting for the network goes on
 		return
 	}
-	if engine.profileEng != nil || (engine.listener == nil && engine.tgSrv != nil) {
-		d.RequestRestart()
+	if engine.profileEng != nil {
+		go func(eng *proxyEngine) {
+			if err := eng.profileEng.Reconnect(); err == nil {
+				if eng.tgSrv != nil {
+					eng.tgSrv.ResetPool()
+				}
+				d.autoTestProfile(eng, make(chan struct{}), "network changed")
+				return
+			}
+			d.RequestRestart()
+		}(engine)
+		return
+	}
+	if engine.listener == nil && engine.tgSrv != nil {
+		engine.tgSrv.ResetPool()
 		return
 	}
 	controller := engine.currentController()
@@ -1088,13 +1101,20 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		activeProfileChanged = prevHasActive != nextHasActive || next.ActiveProfileID != prev.ActiveProfileID || !reflect.DeepEqual(prevActive, nextActive)
 	}
 	tgChanged := !reflect.DeepEqual(prev.TelegramProxy, next.TelegramProxy)
-	if tgChanged && prev.TelegramProxy.Secret != next.TelegramProxy.Secret {
+	if tgChanged {
 		prevSecretNorm := prev.TelegramProxy
 		prevSecretNorm.Secret = next.TelegramProxy.Secret
+		prevSecretNorm.ExtraSecrets = next.TelegramProxy.ExtraSecrets
 		if reflect.DeepEqual(prevSecretNorm, next.TelegramProxy) {
 			if e := d.currentEngine(); e != nil && e.tgSrv != nil {
 				if parsed, perr := tgproxy.ParseSecret(next.TelegramProxy.Secret); perr == nil {
-					e.tgSrv.SetSecret(parsed)
+					var extras []tgproxy.ParsedSecret
+					for _, ex := range next.TelegramProxy.ExtraSecrets {
+						if pe, eerr := tgproxy.ParseSecret(ex); eerr == nil {
+							extras = append(extras, pe)
+						}
+					}
+					e.tgSrv.SetKeyring(parsed, extras)
 					tgChanged = false
 				}
 			}

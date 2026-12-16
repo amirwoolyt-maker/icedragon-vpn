@@ -93,6 +93,7 @@ type TelegramProxy struct {
 	Listen              string   `json:"listen,omitempty"`
 	SocksListen         string   `json:"socks_listen,omitempty"`
 	Secret              string   `json:"secret,omitempty"`
+	ExtraSecrets        []string `json:"extra_secrets,omitempty"`
 	MediaRescue         bool     `json:"media_rescue,omitempty"`
 	AllowPort80Fallback bool     `json:"allow_port80_fallback,omitempty"`
 	UseTLSSplit         bool     `json:"use_tls_split,omitempty"`

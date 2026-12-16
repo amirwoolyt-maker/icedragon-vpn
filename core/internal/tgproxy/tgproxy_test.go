@@ -697,3 +697,108 @@ func TestMTProtoUsesConfiguredCFWorkerURL(t *testing.T) {
 		t.Fatalf("unexpected worker dial params: dst=%q port=%q token=%q", seenDst, seenPort, seenToken)
 	}
 }
+
+func TestMultiSecretKeyringMediaDCAndFlowsealMapping(t *testing.T) {
+	if dc, media, ok := FindDCByTarget("149.154.167.52"); !ok || dc != 2 || !media {
+		t.Fatalf("expected DC2 media for 149.154.167.52, got dc=%d media=%v ok=%v", dc, media, ok)
+	}
+	if dc, media, ok := FindDCByTarget("2001:67c:4e8:f004::a"); !ok || dc != 4 || media {
+		t.Fatalf("expected DC4 text for IPv6, got dc=%d media=%v ok=%v", dc, media, ok)
+	}
+	if dc, media, ok := FindDCByTarget("64:ff9b::959a:a733"); !ok || dc != 2 || media {
+		t.Fatalf("expected NAT64 DC2 unwrap, got dc=%d media=%v ok=%v", dc, media, ok)
+	}
+
+	PromoteFlowsealHost("kws2.lovetrue.co.uk")
+	fs := DefaultFlowsealDomains(2)
+	if len(fs) == 0 || fs[0] != "kws2.lovetrue.co.uk" {
+		t.Fatalf("expected promoted flowseal domain first, got %v", fs)
+	}
+
+	var gotRelayDC int16
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, brw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		accept := computeWSAccept(r.Header.Get("Sec-WebSocket-Key"))
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n")
+		_ = brw.Flush()
+		ws := &WSConn{conn: conn, br: brw.Reader}
+
+		initBytes, err := ws.ReadBinary(3 * time.Second)
+		if err != nil || len(initBytes) != 64 {
+			return
+		}
+		var init64 [64]byte
+		copy(init64[:], initBytes)
+		dec, _ := NewTrackedStream(init64[8:40], init64[40:56])
+		var plain [64]byte
+		dec.XORKeyStream(plain[:], init64[:])
+		gotRelayDC = int16(binary.LittleEndian.Uint16(plain[60:62]))
+
+		var encKeyIV [48]byte
+		for i := 0; i < 48; i++ {
+			encKeyIV[i] = init64[8+47-i]
+		}
+		enc, _ := NewTrackedStream(encKeyIV[:32], encKeyIV[32:])
+
+		frame, err := ws.ReadBinary(3 * time.Second)
+		if err != nil {
+			return
+		}
+		dec.XORKeyStream(frame, frame)
+		enc.XORKeyStream(frame, frame)
+		_ = ws.SendBinary(frame)
+	}))
+	defer wsSrv.Close()
+
+	sec1, _ := GenerateSecret(SecretPadded, "")
+	sec2, _ := GenerateSecret(SecretPadded, "")
+	p1, _ := ParseSecret(sec1)
+	p2, _ := ParseSecret(sec2)
+
+	srv, err := Start(context.Background(), Config{
+		ListenAddr:    "127.0.0.1:0",
+		Secret:        sec2,
+		ExtraSecrets:  []string{sec1},
+		TestWSBaseURL: strings.Replace(wsSrv.URL, "http://", "ws://", 1),
+	})
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer srv.Stop()
+
+	// Connect using older extra secret sec1 with negative media DC -2!
+	c, err := net.DialTimeout("tcp", srv.MTProtoAddr(), 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	init64, cltEnc, cltDec := buildClientObfs2Handshake(p1.Raw, -2, ProtoAbridged)
+	_, _ = c.Write(init64[:])
+	pkt := append([]byte{0x02}, []byte("MEDIADC2")...)
+	enc := make([]byte, len(pkt))
+	cltEnc.XORKeyStream(enc, pkt)
+	_, _ = c.Write(enc)
+	got := make([]byte, len(pkt))
+	if _, err := io.ReadFull(c, got); err != nil {
+		_ = c.Close()
+		t.Fatalf("read echoed packet failed: %v", err)
+	}
+	_ = c.Close()
+	cltDec.XORKeyStream(got, got)
+	if !bytes.Equal(got, pkt) {
+		t.Fatalf("mismatch got %x want %x", got, pkt)
+	}
+	if gotRelayDC != -2 {
+		t.Fatalf("expected negative media DC -2 forwarded to upstream gateway, got %d", gotRelayDC)
+	}
+	if len(srv.AllSecrets()) != 2 || srv.CurrentSecret().Hex != p2.Hex {
+		t.Fatalf("unexpected keyring state: %+v", srv.AllSecrets())
+	}
+}

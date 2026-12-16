@@ -38,6 +38,116 @@ func (u *profileUpstream) OpenUDP(authority, clientKey string) (proxy.UDPTunnel,
 	return pt, nil
 }
 
+func (d *Daemon) persistProfileMASQUE(profileID string, m *profiles.MASQUEConfig) {
+	if profileID == "" || m == nil {
+		return
+	}
+	d.mu.Lock()
+	changed := false
+	for i := range d.cfg.Profiles {
+		if d.cfg.Profiles[i].ID == profileID && d.cfg.Profiles[i].MASQUE == nil {
+			cp := *m
+			d.cfg.Profiles[i].MASQUE = &cp
+			changed = true
+			break
+		}
+	}
+	nextCfg := d.cfg
+	d.mu.Unlock()
+	if changed {
+		if err := config.Save(d.paths.Config, nextCfg); err != nil {
+			logx.Warn("saving upgraded WARP MASQUE credentials failed err=%v", err)
+		} else {
+			logx.Info("persisted enrolled MASQUE credentials for WARP profile id=%s", profileID)
+		}
+	}
+}
+
+type tgProxyEntryView struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Kind      string `json:"kind"` // "faketls" | "padded" | "socks5"
+	Secret    string `json:"secret,omitempty"`
+	TLSDomain string `json:"tls_domain,omitempty"`
+	TGLink    string `json:"tg_link"`
+	TMeLink   string `json:"tme_link,omitempty"`
+	Primary   bool   `json:"primary"`
+}
+
+func buildTGProxyEntries(mtListen, socksListen, primarySecret string, extras []string) []tgProxyEntryView {
+	mtHost, mtPort := "127.0.0.1", 1443
+	if h, pStr, err := net.SplitHostPort(strings.TrimSpace(mtListen)); err == nil {
+		if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
+			mtPort = p
+			if ip := net.ParseIP(h); h != "" && (ip == nil || !ip.IsUnspecified()) {
+				mtHost = h
+			}
+		}
+	}
+	var out []tgProxyEntryView
+	seen := make(map[string]struct{})
+	addSecret := func(sec string, isPrimary bool) {
+		sec = strings.TrimSpace(sec)
+		if sec == "" || tgproxy.IsPlaceholderSecret(sec) {
+			return
+		}
+		parsed, err := tgproxy.ParseSecret(sec)
+		if err != nil {
+			return
+		}
+		key := strings.ToLower(parsed.Hex)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		kind := "padded"
+		label := "MTProto (dd)"
+		if parsed.Type == tgproxy.SecretFakeTLS {
+			kind = "faketls"
+			dom := parsed.TLSDomain
+			if dom == "" {
+				dom = "google.com"
+			}
+			label = "FakeTLS · " + dom
+		} else if parsed.Type == tgproxy.SecretPlain {
+			kind = "plain"
+			label = "MTProto"
+		}
+		out = append(out, tgProxyEntryView{
+			ID:        key[:min(12, len(key))],
+			Label:     label,
+			Kind:      kind,
+			Secret:    parsed.Hex,
+			TLSDomain: parsed.TLSDomain,
+			TGLink:    tgproxy.BuildTGProxyLink(mtHost, mtPort, parsed.Hex),
+			TMeLink:   tgproxy.BuildTMeProxyLink(mtHost, mtPort, parsed.Hex),
+			Primary:   isPrimary,
+		})
+	}
+
+	addSecret(primarySecret, true)
+	for _, ex := range extras {
+		addSecret(ex, false)
+	}
+
+	if h, pStr, err := net.SplitHostPort(strings.TrimSpace(socksListen)); err == nil {
+		if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
+			sxHost := "127.0.0.1"
+			if ip := net.ParseIP(h); h != "" && (ip == nil || !ip.IsUnspecified()) {
+				sxHost = h
+			}
+			out = append(out, tgProxyEntryView{
+				ID:      "socks5",
+				Label:   "SOCKS5 Relay",
+				Kind:    "socks5",
+				TGLink:  tgproxy.BuildTGSocksLink(sxHost, p, "", ""),
+				Primary: false,
+			})
+		}
+	}
+	return out
+}
+
 func startTGProxyServer(cfg config.Config) (*tgproxy.Server, error) {
 	tgCfg := cfg.TelegramProxy
 	listen := strings.TrimSpace(tgCfg.Listen)
@@ -61,6 +171,7 @@ func startTGProxyServer(cfg config.Config) (*tgproxy.Server, error) {
 		ListenAddr:          listen,
 		SocksListenAddr:     socksListen,
 		Secret:              secret,
+		ExtraSecrets:        tgCfg.ExtraSecrets,
 		MediaRescue:         tgCfg.MediaRescue,
 		AllowPort80Fallback: tgCfg.AllowPort80Fallback,
 		UseTLSSplit:         useSplit,
@@ -170,9 +281,16 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
+	proxies := buildTGProxyEntries(
+		stats.ListenAddr,
+		stats.SocksListenAddr,
+		cfg.TelegramProxy.Secret,
+		cfg.TelegramProxy.ExtraSecrets,
+	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config":         cfg.TelegramProxy,
 		"stats":          stats,
+		"proxies":        proxies,
 		"port_conflicts": checkPortConflicts(cfg, eng),
 	})
 }
@@ -181,45 +299,100 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 	var in struct {
 		Type      string `json:"type"`
 		TLSDomain string `json:"tls_domain"`
+		Append    bool   `json:"append"`
+		DeleteHex string `json:"delete_secret"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
+	cfg := s.d.config()
+
+	if del := strings.TrimSpace(in.DeleteHex); del != "" {
+		var kept []string
+		for _, ex := range cfg.TelegramProxy.ExtraSecrets {
+			if !strings.EqualFold(strings.TrimSpace(ex), del) {
+				kept = append(kept, ex)
+			}
+		}
+		cfg.TelegramProxy.ExtraSecrets = kept
+		if _, err := s.d.updateSettings(cfg, nil); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		listen := cfg.TelegramProxy.Listen
+		if listen == "" {
+			listen = config.DefaultTGProxyListen
+		}
+		socks := cfg.TelegramProxy.SocksListen
+		if socks == "" {
+			socks = config.DefaultTGSocksListen
+		}
+		if eng := s.d.currentEngine(); eng != nil && eng.tgSrv != nil {
+			st := eng.tgSrv.Stats()
+			listen, socks = st.ListenAddr, st.SocksListenAddr
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"secret":  cfg.TelegramProxy.Secret,
+			"proxies": buildTGProxyEntries(listen, socks, cfg.TelegramProxy.Secret, cfg.TelegramProxy.ExtraSecrets),
+		})
+		return
+	}
+
 	secType := tgproxy.SecretPadded
 	if strings.EqualFold(in.Type, "ee") || strings.EqualFold(in.Type, "faketls") {
 		secType = tgproxy.SecretFakeTLS
 	} else if strings.EqualFold(in.Type, "plain") {
 		secType = tgproxy.SecretPlain
 	}
-	secret, err := tgproxy.GenerateSecret(secType, in.TLSDomain)
+	tlsDom := strings.TrimSpace(in.TLSDomain)
+	if secType == tgproxy.SecretFakeTLS && tlsDom == "" {
+		// Cycle across clean widely-allowed SNI domains when creating extra FakeTLS proxies.
+		sniPool := []string{"google.com", "cloudflare.com", "wikipedia.org", "microsoft.com", "apple.com"}
+		tlsDom = sniPool[len(cfg.TelegramProxy.ExtraSecrets)%len(sniPool)]
+	}
+	secret, err := tgproxy.GenerateSecret(secType, tlsDom)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	cfg := s.d.config()
+	prevSecret := strings.TrimSpace(cfg.TelegramProxy.Secret)
 	cfg.TelegramProxy.Secret = secret
+	if prevSecret != "" && !tgproxy.IsPlaceholderSecret(prevSecret) && !strings.EqualFold(prevSecret, secret) {
+		var extras []string
+		extras = append(extras, prevSecret)
+		for _, ex := range cfg.TelegramProxy.ExtraSecrets {
+			if !strings.EqualFold(ex, prevSecret) && !strings.EqualFold(ex, secret) {
+				extras = append(extras, ex)
+			}
+		}
+		if len(extras) > 8 {
+			extras = extras[:8]
+		}
+		cfg.TelegramProxy.ExtraSecrets = extras
+	}
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	listen := strings.TrimSpace(cfg.TelegramProxy.Listen)
+	if listen == "" {
+		listen = config.DefaultTGProxyListen
+	}
+	socksListen := strings.TrimSpace(cfg.TelegramProxy.SocksListen)
+	if socksListen == "" {
+		socksListen = config.DefaultTGSocksListen
+	}
 	var mtLink, tmeLink, socksLink string
 	if eng := s.d.currentEngine(); eng != nil && eng.tgSrv != nil {
 		st := eng.tgSrv.Stats()
+		listen, socksListen = st.ListenAddr, st.SocksListenAddr
 		mtLink, tmeLink, socksLink = st.MTProtoLink, st.TMeLink, st.SocksLink
 	} else {
-		listen := strings.TrimSpace(cfg.TelegramProxy.Listen)
-		if listen == "" {
-			listen = config.DefaultTGProxyListen
-		}
 		if h, pStr, err := net.SplitHostPort(listen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
 				mtLink = tgproxy.BuildTGProxyLink(h, p, secret)
 				tmeLink = tgproxy.BuildTMeProxyLink(h, p, secret)
 			}
-		}
-		socksListen := strings.TrimSpace(cfg.TelegramProxy.SocksListen)
-		if socksListen == "" {
-			socksListen = config.DefaultTGSocksListen
 		}
 		if h, pStr, err := net.SplitHostPort(socksListen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
@@ -233,6 +406,7 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 		"mtproto_link": mtLink,
 		"tme_link":     tmeLink,
 		"socks_link":   socksLink,
+		"proxies":      buildTGProxyEntries(listen, socksListen, cfg.TelegramProxy.Secret, cfg.TelegramProxy.ExtraSecrets),
 	})
 }
 

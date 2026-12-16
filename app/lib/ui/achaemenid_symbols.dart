@@ -230,8 +230,8 @@ class AchaemenidSymbolPainter extends CustomPainter {
     );
   }
 
-  /// Mythical Simurgh / Ghoghnoos (Persian Phoenix) with soaring triple wings
-  /// and radiant three-plume tail.
+  /// Mythical Simurgh / Huma (سیمرغ / هما): royal Persian bird of fortune &
+  /// freedom with arched crest plumes, multi-layered pinions, and triple tail.
   void _paintSimurgh(
     Canvas canvas,
     Size s,
@@ -243,65 +243,74 @@ class AchaemenidSymbolPainter extends CustomPainter {
     final h = s.height;
     final cx = w * 0.5;
 
-    // Symmetrical 3-tiered soaring Phoenix/Simurgh wings
+    // Symmetrical 3-tiered soaring Simurgh/Huma wings
     for (final side in [-1.0, 1.0]) {
       final wingOuter = Path()
-        ..moveTo(cx + side * w * 0.07, h * 0.48)
+        ..moveTo(cx + side * w * 0.08, h * 0.46)
         ..cubicTo(
-          cx + side * w * 0.24,
+          cx + side * w * 0.22,
           h * 0.16,
-          cx + side * w * 0.46,
-          h * 0.14,
-          cx + side * w * 0.45,
-          h * 0.34,
+          cx + side * w * 0.48,
+          h * 0.12,
+          cx + side * w * 0.47,
+          h * 0.30,
         )
         ..quadraticBezierTo(
-          cx + side * w * 0.34,
-          h * 0.48,
-          cx + side * w * 0.10,
-          h * 0.56,
-        );
+          cx + side * w * 0.38,
+          h * 0.44,
+          cx + side * w * 0.11,
+          h * 0.53,
+        )
+        ..close();
       canvas.drawPath(wingOuter, fillSoft);
       canvas.drawPath(wingOuter, stroke);
 
-      // Inner flame feather
-      final midFeather = Path()
-        ..moveTo(cx + side * w * 0.10, h * 0.52)
-        ..quadraticBezierTo(
-          cx + side * w * 0.30,
-          h * 0.44,
-          cx + side * w * 0.38,
-          h * 0.54,
-        );
-      canvas.drawPath(midFeather, stroke);
+      // Second & third carved Persepolis feather tiers
+      for (var tier = 1; tier <= 2; tier++) {
+        final fPath = Path()
+          ..moveTo(cx + side * w * 0.10, h * (0.48 + tier * 0.04))
+          ..quadraticBezierTo(
+            cx + side * w * (0.30 - tier * 0.03),
+            h * (0.34 + tier * 0.08),
+            cx + side * w * (0.43 - tier * 0.06),
+            h * (0.38 + tier * 0.09),
+          );
+        canvas.drawPath(fPath, stroke..strokeWidth = strokeWidth * 0.82);
+      }
+      stroke.strokeWidth = strokeWidth;
     }
 
-    // Crested head & neck
-    final neck = Path()
-      ..moveTo(cx, h * 0.58)
-      ..quadraticBezierTo(cx, h * 0.34, cx + w * 0.03, h * 0.22)
-      ..lineTo(cx + w * 0.09, h * 0.25); // beak
-    canvas.drawPath(neck, stroke);
-    // Crown plume
-    canvas.drawLine(
-      Offset(cx + w * 0.02, h * 0.21),
-      Offset(cx - w * 0.06, h * 0.12),
-      stroke,
-    );
+    // Graceful arched Huma neck, falcon beak & 3-plume royal crown
+    final head = Path()
+      ..moveTo(cx, h * 0.54)
+      ..quadraticBezierTo(cx - w * 0.02, h * 0.32, cx + w * 0.04, h * 0.20)
+      ..quadraticBezierTo(cx + w * 0.11, h * 0.20, cx + w * 0.12, h * 0.25)
+      ..quadraticBezierTo(cx + w * 0.06, h * 0.26, cx + w * 0.04, h * 0.31);
+    canvas.drawPath(head, stroke);
+    for (var i = 0; i < 3; i++) {
+      canvas.drawLine(
+        Offset(cx + w * 0.02, h * 0.20),
+        Offset(cx - w * (0.04 + i * 0.045), h * (0.10 + i * 0.03)),
+        stroke..strokeWidth = strokeWidth * 0.78,
+      );
+    }
+    stroke.strokeWidth = strokeWidth;
 
-    // Central sun breast
-    canvas.drawCircle(Offset(cx, h * 0.52), w * 0.08, accentFill);
-    canvas.drawCircle(Offset(cx, h * 0.52), w * 0.08, stroke);
+    // Solar medallion on chest
+    canvas.drawCircle(Offset(cx, h * 0.50), w * 0.085, accentFill);
+    canvas.drawCircle(Offset(cx, h * 0.50), w * 0.085, stroke);
 
-    // Three flowing tail plumes
-    for (final dx in [-0.14, 0.0, 0.14]) {
+    // Three flowing Shahnameh royal tail ribbons
+    for (final dx in [-0.16, 0.0, 0.16]) {
       final tail = Path()
-        ..moveTo(cx, h * 0.60)
-        ..quadraticBezierTo(
-          cx + dx * w * 0.6,
-          h * 0.76,
-          cx + dx * w,
-          h * 0.88,
+        ..moveTo(cx + dx * w * 0.25, h * 0.58)
+        ..cubicTo(
+          cx + dx * w * 0.55,
+          h * 0.72,
+          cx + dx * w * 1.05,
+          h * 0.80,
+          cx + dx * w * 0.85,
+          h * 0.91,
         );
       canvas.drawPath(tail, stroke);
     }
@@ -486,7 +495,9 @@ class AchaemenidSymbolPainter extends CustomPainter {
     }
   }
 
-  /// Achaemenid Winged Disk / Faravahar (فروهر).
+  /// Authentic Persepolis Winged Solar Disk / Faravahar (فروهر تخت جمشید):
+  /// 3-tiered carved stone feather rows, central solar ring of sovereignty,
+  /// 5-pleated tail fan, and twin curled Farr scrolls.
   void _paintFaravahar(
     Canvas canvas,
     Size s,
@@ -498,48 +509,105 @@ class AchaemenidSymbolPainter extends CustomPainter {
     final h = s.height;
     final cx = w * 0.5;
     final cy = h * 0.44;
+    final ringR = w * 0.135;
 
-    // Three-tiered rectilinear Achaemenid wings
+    // 3-tiered architectural Persepolis wings with individual feather notches
     for (final side in [-1.0, 1.0]) {
-      for (var tier = 0; tier < 3; tier++) {
-        final y = cy - h * 0.06 + tier * h * 0.095;
-        final xEnd = cx + side * w * (0.45 - tier * 0.05);
-        canvas.drawLine(Offset(cx + side * w * 0.12, y), Offset(xEnd, y), stroke);
-      }
-      // Curved outer wing tip
-      canvas.drawLine(
-        Offset(cx + side * w * 0.45, cy - h * 0.06),
-        Offset(cx + side * w * 0.35, cy + h * 0.13),
-        stroke,
-      );
-      // Lower flowing ribbon curls
-      final ribbon = Path()
-        ..moveTo(cx + side * w * 0.08, cy + h * 0.12)
+      final wingOutline = Path()
+        ..moveTo(cx + side * ringR, cy - h * 0.07)
+        ..lineTo(cx + side * w * 0.47, cy - h * 0.09)
         ..quadraticBezierTo(
-          cx + side * w * 0.24,
+          cx + side * w * 0.48,
+          cy + h * 0.03,
+          cx + side * w * 0.41,
+          cy + h * 0.08,
+        )
+        ..quadraticBezierTo(
+          cx + side * w * 0.36,
+          cy + h * 0.15,
+          cx + side * ringR * 0.9,
+          cy + h * 0.12,
+        )
+        ..close();
+      canvas.drawPath(wingOutline, fillSoft);
+      canvas.drawPath(wingOutline, stroke);
+
+      // Horizontal Persepolis relief feather tiers
+      for (var tier = 1; tier <= 2; tier++) {
+        final y = cy - h * 0.07 + tier * h * 0.065;
+        final reach = w * (0.45 - tier * 0.045);
+        canvas.drawLine(
+          Offset(cx + side * ringR, y),
+          Offset(cx + side * reach, y),
+          stroke..strokeWidth = strokeWidth * 0.78,
+        );
+      }
+      // Vertical feather segment cuts
+      for (var seg = 1; seg <= 3; seg++) {
+        final fx = cx + side * (ringR + seg * w * 0.078);
+        canvas.drawLine(
+          Offset(fx, cy - h * 0.075),
+          Offset(fx, cy + h * (0.11 - seg * 0.012)),
+          stroke..strokeWidth = strokeWidth * 0.65,
+        );
+      }
+      stroke.strokeWidth = strokeWidth;
+
+      // Twin descending curled Farr ribbons
+      final ribbon = Path()
+        ..moveTo(cx + side * w * 0.08, cy + ringR * 0.85)
+        ..cubicTo(
+          cx + side * w * 0.18,
+          h * 0.68,
+          cx + side * w * 0.34,
           h * 0.72,
           cx + side * w * 0.34,
-          h * 0.76,
+          h * 0.80,
+        )
+        ..arcToPoint(
+          Offset(cx + side * w * 0.27, h * 0.79),
+          radius: Radius.circular(w * 0.04),
+          clockwise: side > 0,
         );
       canvas.drawPath(ribbon, stroke);
     }
 
-    // Central eternity ring & rising crown
-    canvas.drawCircle(Offset(cx, cy), w * 0.12, accentFill);
-    canvas.drawCircle(Offset(cx, cy), w * 0.12, stroke);
-    canvas.drawLine(
-      Offset(cx, cy - w * 0.12),
-      Offset(cx, h * 0.16),
-      stroke,
-    );
-    // Tail fan
+    // Pleated Persepolis tail fan below central ring
     final tail = Path()
-      ..moveTo(cx - w * 0.08, cy + h * 0.12)
-      ..lineTo(cx - w * 0.14, h * 0.84)
-      ..lineTo(cx + w * 0.14, h * 0.84)
-      ..lineTo(cx + w * 0.08, cy + h * 0.12);
+      ..moveTo(cx - w * 0.075, cy + ringR * 0.85)
+      ..lineTo(cx - w * 0.145, h * 0.83)
+      ..quadraticBezierTo(cx, h * 0.87, cx + w * 0.145, h * 0.83)
+      ..lineTo(cx + w * 0.075, cy + ringR * 0.85)
+      ..close();
     canvas.drawPath(tail, fillSoft);
     canvas.drawPath(tail, stroke);
+    canvas.drawLine(
+      Offset(cx, cy + ringR),
+      Offset(cx, h * 0.85),
+      stroke..strokeWidth = strokeWidth * 0.7,
+    );
+    stroke.strokeWidth = strokeWidth;
+
+    // Central Solar Ring of Sovereignty + triple Achaemenid crown finial above
+    canvas.drawCircle(Offset(cx, cy), ringR, accentFill);
+    canvas.drawCircle(Offset(cx, cy), ringR, stroke);
+    canvas.drawCircle(
+      Offset(cx, cy),
+      ringR * 0.56,
+      stroke..strokeWidth = strokeWidth * 0.75,
+    );
+    stroke.strokeWidth = strokeWidth;
+
+    final crown = Path()
+      ..moveTo(cx - w * 0.08, cy - ringR * 0.95)
+      ..lineTo(cx - w * 0.10, h * 0.17)
+      ..lineTo(cx - w * 0.04, h * 0.21)
+      ..lineTo(cx, h * 0.13)
+      ..lineTo(cx + w * 0.04, h * 0.21)
+      ..lineTo(cx + w * 0.10, h * 0.17)
+      ..lineTo(cx + w * 0.08, cy - ringR * 0.95);
+    canvas.drawPath(crown, fillSoft);
+    canvas.drawPath(crown, stroke);
   }
 
   /// 12-petal Persepolis Apadana Lotus Rosette.
@@ -665,7 +733,8 @@ class AchaemenidSymbolPainter extends CustomPainter {
     drawWedge(w * 0.52, h * 0.74, w * 0.30, true);
   }
 
-  /// Achaemenid Immortal Guard scalloped shield & spear.
+  /// Shahnameh Rostam's Shield (سپر رستم و گارد جاویدان): circular Persian Separ
+  /// shield with central lotus boss, 4 cardinal rosette studs, and royal spear.
   void _paintImmortalShield(
     Canvas canvas,
     Size s,
@@ -675,34 +744,44 @@ class AchaemenidSymbolPainter extends CustomPainter {
   ) {
     final w = s.width;
     final h = s.height;
-    final cx = w * 0.5;
+    final center = Offset(w * 0.5, h * 0.5);
+    final outerR = math.min(w, h) * 0.36;
 
-    // Diagonal royal spear behind shield
-    canvas.drawLine(Offset(w * 0.16, h * 0.86), Offset(w * 0.84, h * 0.14), stroke);
-    final spearHead = Path()
-      ..moveTo(w * 0.76, h * 0.14)
-      ..lineTo(w * 0.86, h * 0.12)
-      ..lineTo(w * 0.84, h * 0.22)
-      ..close();
-    canvas.drawPath(spearHead, accentFill);
-    canvas.drawPath(spearHead, stroke);
+    // Crossed Achaemenid spears behind Rostam's Separ shield
+    for (final dir in [-1.0, 1.0]) {
+      canvas.drawLine(
+        Offset(center.dx - dir * w * 0.35, h * 0.85),
+        Offset(center.dx + dir * w * 0.35, h * 0.15),
+        stroke..strokeWidth = strokeWidth * 0.82,
+      );
+    }
+    stroke.strokeWidth = strokeWidth;
 
-    // Figure-eight scalloped Achaemenid shield (Dipylon / Immortal style)
-    final shield = Path()
-      ..moveTo(cx, h * 0.18)
-      ..quadraticBezierTo(w * 0.78, h * 0.20, w * 0.74, h * 0.42)
-      ..quadraticBezierTo(w * 0.66, h * 0.50, w * 0.74, h * 0.58)
-      ..quadraticBezierTo(w * 0.78, h * 0.80, cx, h * 0.84)
-      ..quadraticBezierTo(w * 0.22, h * 0.80, w * 0.26, h * 0.58)
-      ..quadraticBezierTo(w * 0.34, h * 0.50, w * 0.26, h * 0.42)
-      ..quadraticBezierTo(w * 0.22, h * 0.20, cx, h * 0.18)
-      ..close();
-    canvas.drawPath(shield, fillSoft);
-    canvas.drawPath(shield, stroke);
+    // Outer engraved Persian Separ round shield + inner rim
+    canvas.drawCircle(center, outerR, fillSoft);
+    canvas.drawCircle(center, outerR, stroke);
+    canvas.drawCircle(
+      center,
+      outerR * 0.78,
+      stroke..strokeWidth = strokeWidth * 0.75,
+    );
+    stroke.strokeWidth = strokeWidth;
 
-    // Central bronze shield boss
-    canvas.drawCircle(Offset(cx, h * 0.51), w * 0.11, accentFill);
-    canvas.drawCircle(Offset(cx, h * 0.51), w * 0.11, stroke);
+    // 4 Cardinal Persepolis rosette studs
+    for (var i = 0; i < 4; i++) {
+      final a = i * math.pi / 2;
+      final pt = Offset(
+        center.dx + outerR * 0.54 * math.cos(a),
+        center.dy + outerR * 0.54 * math.sin(a),
+      );
+      canvas.drawCircle(pt, w * 0.032, accentFill);
+      canvas.drawCircle(pt, w * 0.032, stroke..strokeWidth = strokeWidth * 0.7);
+    }
+    stroke.strokeWidth = strokeWidth;
+
+    // Central golden shield boss
+    canvas.drawCircle(center, outerR * 0.28, accentFill);
+    canvas.drawCircle(center, outerR * 0.28, stroke);
   }
 
   @override
@@ -765,18 +844,18 @@ class PersepolisMerlonFriezePainter extends CustomPainter {
       old.color != color || old.inverted != inverted;
 }
 
-/// Calm, eye-comfort 2,500-year-old Persepolis palace stone backdrop with:
-/// - Warm muted basalt (dark) or matte travertine limestone (light) surface
-/// - Subtle carved ashlar stone courses & side column fluting
-/// - Stepped merlon cornice along the top edge
-/// - Low-contrast carved stone watermark of a Persian mythological guardian
-///   (Shir-e Dal, Simurgh, Arash, Derafsh Kaviani, Zahhak, or Faravahar).
+/// Calm, architectural Persepolis (Takht-e Jamshid) Heritage backdrop:
+/// - Deep Lapis Lazuli (`#0B1A2F`) midnight canvas (or sunlit Persepolis limestone in light mode)
+/// - Dedicated Persepolis fluted-column twilight artwork (`persepolis_desktop.jpg` on wide screens,
+///   `persepolis_mobile.jpg` on portrait mobile screens) framed along the outer edges / lower horizon
+///   with a smooth protective center mask so UI cards and text remain 100% uncluttered and legible
+/// - Sub-8% (`4.5%`) Persepolis relief line-art & subtle corner guardian emblem.
 class AchaemenidBackdrop extends StatelessWidget {
   const AchaemenidBackdrop({
     super.key,
     required this.child,
-    this.watermark = AchaemenidSymbol.shirdal,
-    this.secondaryWatermark = AchaemenidSymbol.simurgh,
+    this.watermark = AchaemenidSymbol.faravahar,
+    this.secondaryWatermark = AchaemenidSymbol.lotusRosette,
     this.enabled = true,
     this.topColor,
     this.bottomColor,
@@ -796,13 +875,12 @@ class AchaemenidBackdrop extends StatelessWidget {
     if (!enabled) return child;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final top = topColor ?? theme.scaffoldBackgroundColor;
+    final top = topColor ?? (isDark ? const Color(0xFF0B1A2F) : theme.scaffoldBackgroundColor);
     final bottom = bottomColor ??
-        (isDark ? const Color(0xFF13110F) : const Color(0xFFD5C9B4));
-    final bronze = accentColor ?? theme.colorScheme.primary;
-    final stoneLine = isDark
-        ? const Color(0xFF3A3127).withValues(alpha: 0.24)
-        : const Color(0xFF8C7B63).withValues(alpha: 0.18);
+        (isDark ? const Color(0xFF081426) : const Color(0xFFEAE0CC));
+    final gold = accentColor ?? theme.colorScheme.primary;
+    // Strictly under 8% opacity for architectural relief lines.
+    final stoneLine = gold.withValues(alpha: isDark ? 0.045 : 0.055);
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -812,57 +890,99 @@ class AchaemenidBackdrop extends StatelessWidget {
           colors: [top, bottom],
         ),
       ),
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: [
-          // Subtle carved Persepolis stone courses & merlon cornice
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _PersepolisWallPainter(
-                  stoneLine: stoneLine,
-                  bronze: bronze.withValues(alpha: isDark ? 0.14 : 0.18),
-                  isDark: isDark,
-                ),
-              ),
-            ),
-          ),
-          // Subtle monumental bas-relief watermark (top-right / far corner)
-          Positioned(
-            top: 44,
-            right: -28,
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: isDark ? 0.055 : 0.065,
-                child: AchaemenidSymbolIcon(
-                  symbol: watermark,
-                  size: 210,
-                  color: bronze,
-                  accentColor: theme.colorScheme.secondary,
-                  strokeWidth: 2.2,
-                ),
-              ),
-            ),
-          ),
-          if (secondaryWatermark != null)
-            Positioned(
-              bottom: 36,
-              left: -24,
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: isDark ? 0.045 : 0.055,
-                  child: AchaemenidSymbolIcon(
-                    symbol: secondaryWatermark!,
-                    size: 180,
-                    color: bronze,
-                    accentColor: theme.colorScheme.secondary,
-                    strokeWidth: 2.0,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 600;
+          final assetPath = isWide
+              ? 'assets/persian/persepolis_desktop.jpg'
+              : 'assets/persian/persepolis_mobile.jpg';
+
+          return Stack(
+            fit: StackFit.passthrough,
+            children: [
+              // 1. Dedicated Persepolis Columns Background (Desktop landscape vs Mobile portrait)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: isDark ? 0.44 : 0.14,
+                    child: Image.asset(
+                      assetPath,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.bottomCenter,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
-            ),
-          child,
-        ],
+              // 2. Protective Center & Text Readability Vignette Mask:
+              // Keeps the center workspace calm & high-contrast while letting the
+              // Persepolis columns frame the outer edges (desktop) and bottom horizon (mobile).
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: isWide
+                          ? LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              stops: const [0.0, 0.24, 0.50, 0.76, 1.0],
+                              colors: [
+                                top.withValues(alpha: isDark ? 0.18 : 0.45),
+                                top.withValues(alpha: isDark ? 0.80 : 0.88),
+                                top.withValues(alpha: isDark ? 0.92 : 0.95),
+                                top.withValues(alpha: isDark ? 0.80 : 0.88),
+                                top.withValues(alpha: isDark ? 0.18 : 0.45),
+                              ],
+                            )
+                          : LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.58, 0.82, 1.0],
+                              colors: [
+                                top.withValues(alpha: isDark ? 0.90 : 0.94),
+                                top.withValues(alpha: isDark ? 0.82 : 0.90),
+                                top.withValues(alpha: isDark ? 0.42 : 0.72),
+                                bottom.withValues(alpha: isDark ? 0.22 : 0.60),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+              // 3. Faint (< 8% opacity) Persepolis architectural cornice & margin lines
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _PersepolisWallPainter(
+                      stoneLine: stoneLine,
+                      bronze: gold.withValues(alpha: isDark ? 0.12 : 0.15),
+                      isDark: isDark,
+                    ),
+                  ),
+                ),
+              ),
+              // 4. Restrained corner relief watermark (< 5% opacity, out of text path)
+              Positioned(
+                top: 38,
+                right: -24,
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: isDark ? 0.045 : 0.05,
+                    child: AchaemenidSymbolIcon(
+                      symbol: watermark,
+                      size: 188,
+                      color: gold,
+                      accentColor: theme.colorScheme.secondary,
+                      strokeWidth: 1.8,
+                    ),
+                  ),
+                ),
+              ),
+              child,
+            ],
+          );
+        },
       ),
     );
   }
@@ -881,45 +1001,31 @@ class _PersepolisWallPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Subtle horizontal ashlar stone block seams (very low contrast for eye comfort)
-    final coursePaint = Paint()
+    // Faint cuneiform-inspired margin rules only near outer borders (< 8% opacity),
+    // leaving the center text zone completely untouched.
+    final linePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.75
+      ..strokeWidth = 0.8
       ..color = stoneLine;
 
-    const rowHeight = 68.0;
-    for (var y = 36.0, row = 0; y < size.height; y += rowHeight, row++) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), coursePaint);
-      final offset = (row.isOdd ? 72.0 : 28.0);
-      for (var x = offset; x < size.width; x += 144.0) {
-        canvas.drawLine(
-          Offset(x, y),
-          Offset(x, math.min(y + rowHeight, size.height)),
-          coursePaint,
-        );
-      }
+    final marginW = math.min(96.0, size.width * 0.14);
+    for (var y = 64.0; y < size.height - 40; y += 84.0) {
+      canvas.drawLine(Offset(12, y), Offset(marginW, y), linePaint);
+      canvas.drawLine(
+        Offset(size.width - marginW, y),
+        Offset(size.width - 12, y),
+        linePaint,
+      );
     }
 
-    // 2. Stepped merlon cornice along the very top
+    // Restrained Persepolis stepped cornice hairline along top edge
     final merlonPainter = PersepolisMerlonFriezePainter(
       color: bronze,
       inverted: true,
     );
     canvas.save();
-    merlonPainter.paint(canvas, Size(size.width, 12));
+    merlonPainter.paint(canvas, Size(size.width, 9));
     canvas.restore();
-
-    // 3. Soft warm Persepolis torchlight vignette (calm, zero neon glare)
-    final vignette = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(0, -0.55),
-        radius: 1.05,
-        colors: [
-          bronze.withValues(alpha: isDark ? 0.065 : 0.05),
-          Colors.transparent,
-        ],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, vignette);
   }
 
   @override

@@ -142,11 +142,18 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 		},
 	}
 	if client == nil && strings.TrimSpace(baseURL) == "" {
+		// Quick 2s raw WireGuard UDP probe (with MASQUE enrollment disabled so we
+		// never spam Cloudflare /reg across 7 parallel UDP port checks).
 		p = selectReachableWARPEndpoint(ctx, p)
-		// Also enroll MASQUE HTTP/2 TCP/443 credentials so WARP works out of the box
-		// even on ISPs that block WireGuard UDP and QUIC UDP.
+		// Enroll MASQUE HTTP/2 TCP/443 credentials once so WARP connects reliably
+		// even on ISPs that drop all WireGuard UDP and QUIC UDP traffic.
 		if mProf, mErr := RegisterMASQUE(ctx, nil, "", licenseKey); mErr == nil && mProf.MASQUE != nil {
 			p.MASQUE = mProf.MASQUE
+			if p.LatencyMs <= 0 {
+				if rtt := pingProfileInternal(ctx, p, "", true); rtt > 0 {
+					p.LatencyMs = rtt
+				}
+			}
 		}
 	}
 	p.RawURI = BuildWireGuardShareURI(p)
@@ -169,7 +176,7 @@ func selectReachableWARPEndpoint(ctx context.Context, base Profile) Profile {
 		{"188.114.97.3", 4500},
 		{"188.114.96.3", 1701},
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	type res struct {
 		host string
@@ -182,7 +189,7 @@ func selectReachableWARPEndpoint(ctx context.Context, base Profile) Profile {
 		cand.Server = c.host
 		cand.Port = c.port
 		go func(h string, pt int, p Profile) {
-			rtt := PingProfile(probeCtx, p, "")
+			rtt := pingProfileUDPOnly(probeCtx, p)
 			ch <- res{host: h, port: pt, rtt: rtt}
 		}(c.host, c.port, cand)
 	}

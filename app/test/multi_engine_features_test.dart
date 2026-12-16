@@ -70,11 +70,16 @@ class _TrackingFakeApi extends FakeApi {
   @override
   Future<String> generateTgSecret(
     String type, {
-    String tlsDomain = 'web.telegram.org',
+    String tlsDomain = '',
+    String deleteSecret = '',
   }) async {
     lastSecretType = type;
     lastSecretDomain = tlsDomain;
-    lastSecret = await super.generateTgSecret(type, tlsDomain: tlsDomain);
+    lastSecret = await super.generateTgSecret(
+      type,
+      tlsDomain: tlsDomain,
+      deleteSecret: deleteSecret,
+    );
     return lastSecret;
   }
 

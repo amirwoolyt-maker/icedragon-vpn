@@ -116,6 +116,9 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			_ = ln.Close()
 			return nil, err
 		}
+		if prof.MASQUE == nil && profEng.Profile().MASQUE != nil {
+			d.persistProfileMASQUE(prof.ID, profEng.Profile().MASQUE)
+		}
 		var tgSrv *tgproxy.Server
 		if cfg.TelegramProxy.Enabled {
 			tgSrv, err = startTGProxyServer(cfg)

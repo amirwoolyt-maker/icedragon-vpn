@@ -3,11 +3,202 @@ package tgproxy
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+var (
+	flowsealMu    sync.RWMutex
+	flowsealBases = []string{
+		"pclead.co.uk",
+		"offshor.co.uk",
+		"cakeisalie.co.uk",
+		"lovetrue.co.uk",
+		"noskomnadzor.co.uk",
+		"sorokdva.co.uk",
+		"pyatdesyatdva.co.uk",
+		"kartoshka.co.uk",
+		"sorokodin.co.uk",
+		"pyatdesyatodin.co.uk",
+		"notelega.co.uk",
+		"havegreatday.co.uk",
+		"pomogite.co.uk",
+		"fixtelega.co.uk",
+		"sadnews.co.uk",
+		"onedaychamp.co.uk",
+		"stopblocking.co.uk",
+		"nothingthere.co.uk",
+	}
+)
+
+// DefaultFlowsealDomains returns Cloudflare-fronted WebSocket gateway domains for dc
+// (matching Mirrly's Flowseal CDN pool for networks that IP-block Telegram AS62041/AS44907).
+func DefaultFlowsealDomains(dc int) []string {
+	targetDC := dc
+	if targetDC == 203 {
+		targetDC = 2
+	} else if targetDC < 1 || targetDC > 5 {
+		targetDC = 2
+	}
+	flowsealMu.RLock()
+	bases := append([]string(nil), flowsealBases...)
+	flowsealMu.RUnlock()
+
+	out := make([]string, 0, len(bases))
+	for _, b := range bases {
+		out = append(out, fmt.Sprintf("kws%d.%s", targetDC, b))
+	}
+	return out
+}
+
+// PromoteFlowsealHost moves a fast/winning Flowseal base domain to the front of the pool.
+func PromoteFlowsealHost(host string) {
+	lower := strings.ToLower(strings.TrimSpace(host))
+	if idx := strings.IndexByte(lower, '.'); idx > 0 && strings.HasPrefix(lower, "kws") {
+		lower = lower[idx+1:]
+	}
+	if lower == "" || strings.HasSuffix(lower, "telegram.org") {
+		return
+	}
+	flowsealMu.Lock()
+	defer flowsealMu.Unlock()
+	for i, b := range flowsealBases {
+		if b == lower {
+			if i > 0 {
+				copy(flowsealBases[1:i+1], flowsealBases[0:i])
+				flowsealBases[0] = lower
+			}
+			return
+		}
+	}
+}
+
+// FindDCByTarget maps a Telegram datacenter IPv4, IPv6, NAT64 address, or gateway
+// hostname to (dc, isMedia, ok), enabling SOCKS5 connections to bridge directly over
+// WebSocket gateways even when direct TCP to Telegram IPs is blocked.
+func FindDCByTarget(host string) (dc int, isMedia bool, ok bool) {
+	lower := strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
+	if lower == "" {
+		return 0, false, false
+	}
+	// Unwrap RFC 6052 well-known NAT64 prefix 64:ff9b::/96 if present.
+	if strings.HasPrefix(lower, "64:ff9b:") || strings.HasPrefix(lower, "0064:ff9b:") {
+		if ip := net.ParseIP(lower); ip != nil {
+			ip16 := ip.To16()
+			if len(ip16) == 16 && ip16[0] == 0 && ip16[1] == 0x64 && ip16[2] == 0xff && ip16[3] == 0x9b {
+				lower = net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15]).String()
+			}
+		}
+	}
+
+	switch lower {
+	case "149.154.175.50", "149.154.175.10":
+		return 1, false, true
+	case "149.154.175.51", "149.154.175.52":
+		return 1, true, true
+	case "149.154.167.51", "149.154.167.50", "149.154.167.40":
+		return 2, false, true
+	case "149.154.167.52", "149.154.167.53":
+		return 2, true, true
+	case "149.154.175.100", "149.154.175.117":
+		return 3, false, true
+	case "149.154.175.101":
+		return 3, true, true
+	case "149.154.167.91", "149.154.167.92":
+		return 4, false, true
+	case "149.154.167.93":
+		return 4, true, true
+	case "91.108.56.130", "91.108.56.165", "91.108.4.130":
+		return 5, false, true
+	case "91.108.56.131", "91.108.56.166":
+		return 5, true, true
+	case "91.105.192.100":
+		return 203, false, true
+	case "2001:b28:f23d:f001::a":
+		return 1, false, true
+	case "2001:b28:f23d:f001::b":
+		return 1, true, true
+	case "2001:67c:4e8:f002::a":
+		return 2, false, true
+	case "2001:67c:4e8:f002::b":
+		return 2, true, true
+	case "2001:b28:f23d:f003::a":
+		return 3, false, true
+	case "2001:b28:f23d:f003::b":
+		return 3, true, true
+	case "2001:67c:4e8:f004::a":
+		return 4, false, true
+	case "2001:67c:4e8:f004::b":
+		return 4, true, true
+	case "2001:b28:f23f:f005::a":
+		return 5, false, true
+	case "2001:b28:f23f:f005::b":
+		return 5, true, true
+	}
+
+	if strings.Contains(lower, "pluto.web.telegram.org") {
+		return 1, false, true
+	}
+	if strings.Contains(lower, "venus.web.telegram.org") {
+		return 2, false, true
+	}
+	if strings.Contains(lower, "aurora.web.telegram.org") {
+		return 3, false, true
+	}
+	if strings.Contains(lower, "vesta.web.telegram.org") {
+		return 4, false, true
+	}
+	if strings.Contains(lower, "flora.web.telegram.org") {
+		return 5, false, true
+	}
+
+	if strings.HasPrefix(lower, "149.154.175.") {
+		last, _ := strconv.Atoi(lower[strings.LastIndexByte(lower, '.')+1:])
+		if last >= 100 {
+			return 3, false, true
+		}
+		return 1, false, true
+	}
+	if strings.HasPrefix(lower, "149.154.167.") {
+		last, _ := strconv.Atoi(lower[strings.LastIndexByte(lower, '.')+1:])
+		if last >= 90 {
+			return 4, false, true
+		}
+		return 2, false, true
+	}
+	if strings.HasPrefix(lower, "91.108.") {
+		return 5, false, true
+	}
+	if strings.HasPrefix(lower, "91.105.192.") {
+		return 203, false, true
+	}
+	if strings.HasPrefix(lower, "185.76.151.") {
+		return 2, false, true
+	}
+	if strings.HasPrefix(lower, "2001:b28:f23d:f001:") {
+		return 1, strings.HasSuffix(lower, "::b"), true
+	}
+	if strings.HasPrefix(lower, "2001:67c:4e8:f002:") {
+		return 2, strings.HasSuffix(lower, "::b"), true
+	}
+	if strings.HasPrefix(lower, "2001:b28:f23d:f003:") {
+		return 3, strings.HasSuffix(lower, "::b"), true
+	}
+	if strings.HasPrefix(lower, "2001:67c:4e8:f004:") {
+		return 4, strings.HasSuffix(lower, "::b"), true
+	}
+	if strings.HasPrefix(lower, "2001:b28:f23f:f005:") || strings.HasPrefix(lower, "2a0a:f28") {
+		return 5, strings.HasSuffix(lower, "::b"), true
+	}
+	if strings.HasPrefix(lower, "2001:b28:f23e:") {
+		return 4, false, true
+	}
+	return 0, false, false
+}
 
 // DefaultNamedGateway returns Telegram's named WebSocket gateway for dc (Mirrly style).
 func DefaultNamedGateway(dc int) string {
@@ -158,6 +349,12 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 // Close tears down all pooled sockets and stops background refills.
 func (p *WsPool) Close() {
 	p.cancel()
+	p.Reset()
+}
+
+// Reset invalidates and closes all currently pooled standby sockets and clears
+// temporary cooldowns (e.g. after a network or TUN route change).
+func (p *WsPool) Reset() {
 	p.generation.Add(1)
 
 	p.mu.Lock()
@@ -168,6 +365,7 @@ func (p *WsPool) Close() {
 		}
 		delete(p.slots, k)
 	}
+	clear(p.cooldowns)
 	p.mu.Unlock()
 
 	for _, ws := range toClose {

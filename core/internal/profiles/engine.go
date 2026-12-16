@@ -84,20 +84,22 @@ func (pt *PacketTunnel) Close() error {
 
 // EngineOptions controls sing-box multi-protocol execution.
 type EngineOptions struct {
-	TLSFragment   bool
-	DialTimeout   time.Duration
+	TLSFragment         bool
+	DialTimeout         time.Duration
+	DisableMASQUEEnroll bool
 }
 
 // Engine hosts a single active Profile inside an embedded sing-box instance,
 // providing TCP OpenTunnel and UDP OpenUDP directly to IceDragon's RoutedOpener.
 type Engine struct {
-	profile Profile
-	boxInst *box.Box
-	dialer  N.Dialer
-	closeFn func() error
-	timeout time.Duration
-	mu      sync.RWMutex
-	closed  bool
+	profile     Profile
+	boxInst     *box.Box
+	dialer      N.Dialer
+	closeFn     func() error
+	reconnectFn func() error
+	timeout     time.Duration
+	mu          sync.RWMutex
+	closed      bool
 }
 
 func newBoxContext(base context.Context) context.Context {
@@ -144,6 +146,11 @@ func newBoxContext(base context.Context) context.Context {
 	return box.Context(base, inReg, outReg, epReg, dnsReg, svcReg, certReg)
 }
 
+// IsCloudflareWARPServer reports whether host belongs to Cloudflare WARP Anycast endpoints.
+func IsCloudflareWARPServer(host string) bool {
+	return isCloudflareWARPServer(host)
+}
+
 func isCloudflareWARPServer(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
 	return strings.HasPrefix(h, "162.159.") ||
@@ -169,8 +176,9 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 	}
 	if p.Protocol == ProtoWARP && p.MASQUE != nil && !isLoopbackServer(p.Server) {
 		// Race MASQUE (HTTP/2 TCP + HTTP/3) first when enrolled on a WARP profile
-		// so UDP-blocked ISPs connect immediately over TCP/443.
+		// so UDP-blocked ISPs connect immediately over TCP/443 without hitting /reg.
 		if mEng, err := startMASQUEEngine(ctx, p, opts); err == nil {
+			mEng.profile = p
 			return mEng, nil
 		}
 	}
@@ -215,28 +223,48 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 
 	// Automatic UDP-block bypass for legacy/saved Cloudflare WARP WireGuard profiles:
 	// verify if WireGuard UDP actually passes traffic; if the ISP drops WireGuard UDP,
-	// transparently switch to Cloudflare MASQUE over HTTP/2 TCP/443.
-	if p.Protocol == ProtoWARP && isCloudflareWARPServer(p.Server) {
-		probeCtx, cancelProbe := context.WithTimeout(ctx, 2500*time.Millisecond)
+	// transparently enroll & switch to Cloudflare MASQUE over HTTP/2 TCP/443.
+	if p.Protocol == ProtoWARP && isCloudflareWARPServer(p.Server) && !isLoopbackServer(p.Server) && !opts.DisableMASQUEEnroll {
+		probeCtx, cancelProbe := context.WithTimeout(ctx, 2200*time.Millisecond)
 		probeConn, probeErr := d.DialContext(probeCtx, N.NetworkTCP, M.ParseSocksaddr("1.1.1.1:443"))
 		cancelProbe()
 		if probeErr == nil {
 			_ = probeConn.Close()
 			return eng, nil
 		}
-		// WireGuard UDP is unreachable on this network -> enroll & start MASQUE HTTP/2 TCP/443.
-		fbCtx, cancelFb := context.WithTimeout(ctx, 12*time.Second)
-		mProf, regErr := RegisterMASQUE(fbCtx, nil, "", "")
-		if regErr == nil {
-			mEng, mErr := startMASQUEEngine(fbCtx, mProf, opts)
-			cancelFb()
+		if p.MASQUE != nil {
+			dialCtx, cancelDial := context.WithTimeout(ctx, 12*time.Second)
+			mEng, mErr := startMASQUEEngine(dialCtx, p, opts)
+			cancelDial()
 			if mErr == nil {
 				_ = eng.Close()
+				mEng.profile = p
 				return mEng, nil
 			}
-		} else {
-			cancelFb()
+			_ = eng.Close()
+			return nil, fmt.Errorf("profiles: WARP UDP blocked (%v) and MASQUE connect failed: %w", probeErr, mErr)
 		}
+		// WireGuard UDP is unreachable and legacy profile lacks MASQUE credentials ->
+		// enroll MASQUE with an independent 20s budget so registration never starves dialing.
+		regCtx, cancelReg := context.WithTimeout(ctx, 20*time.Second)
+		mProf, regErr := RegisterMASQUE(regCtx, nil, "", "")
+		cancelReg()
+		if regErr != nil {
+			_ = eng.Close()
+			return nil, fmt.Errorf("profiles: WARP UDP blocked (%v) and MASQUE enrollment failed: %w", probeErr, regErr)
+		}
+		upgraded := p
+		upgraded.MASQUE = mProf.MASQUE
+		dialCtx, cancelDial := context.WithTimeout(ctx, 12*time.Second)
+		mEng, mErr := startMASQUEEngine(dialCtx, upgraded, opts)
+		cancelDial()
+		if mErr != nil {
+			_ = eng.Close()
+			return nil, fmt.Errorf("profiles: WARP UDP blocked (%v) and MASQUE tunnel failed: %w", probeErr, mErr)
+		}
+		_ = eng.Close()
+		mEng.profile = upgraded
+		return mEng, nil
 	}
 
 	return eng, nil
@@ -244,7 +272,25 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 
 // Profile returns the active profile configuration.
 func (e *Engine) Profile() Profile {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
 	return e.profile
+}
+
+// Reconnect rebinds active transport sockets in place (e.g. after TUN egress activation)
+// when supported by the underlying engine without tearing down the netstack.
+func (e *Engine) Reconnect() error {
+	e.mu.RLock()
+	closed := e.closed
+	rf := e.reconnectFn
+	e.mu.RUnlock()
+	if closed {
+		return net.ErrClosed
+	}
+	if rf == nil {
+		return errors.New("profiles: in-place reconnect not supported")
+	}
+	return rf()
 }
 
 // Close shuts down the underlying sing-box instance cleanly.
@@ -748,6 +794,14 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 // protocols (WARP, WireGuard, Hysteria2, TUIC, UDP OpenVPN) or when probeURL is
 // provided, a real sing-box tunnel probe verifies handshake + data flow.
 func PingProfile(ctx context.Context, p Profile, probeURL string) int {
+	return pingProfileInternal(ctx, p, probeURL, false)
+}
+
+func pingProfileUDPOnly(ctx context.Context, p Profile) int {
+	return pingProfileInternal(ctx, p, "", true)
+}
+
+func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disableMASQUEEnroll bool) int {
 	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
@@ -775,7 +829,10 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 		return rtt
 	}
 
-	eng, err := StartEngine(pingCtx, p, EngineOptions{DialTimeout: 5 * time.Second})
+	eng, err := StartEngine(pingCtx, p, EngineOptions{
+		DialTimeout:         5 * time.Second,
+		DisableMASQUEEnroll: disableMASQUEEnroll,
+	})
 	if err != nil {
 		return -1
 	}
@@ -823,14 +880,35 @@ func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 	return rtt
 }
 
-// BatchPing measures latency concurrently across all provided profiles, probes
-// fallback WARP ports (2408/500/4500/1701) when the primary port is blocked, enriches
-// missing GeoIP country flags, and returns the updated slice.
+// BatchPing measures latency concurrently across all provided profiles, upgrades
+// legacy Cloudflare WARP profiles with MASQUE credentials once up front if needed,
+// probes fallback WARP ports (2408/500/4500/1701) when the primary port is blocked,
+// enriches missing GeoIP country flags, and returns the updated slice.
 func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency int) []Profile {
 	if concurrency <= 0 {
 		concurrency = 6
 	}
 	out := EnrichProfilesGeoIP(ctx, list, nil)
+
+	// Pre-enroll MASQUE once for any legacy Cloudflare WARP profile missing MASQUE
+	// so parallel pinging never triggers concurrent Cloudflare /reg requests.
+	var sharedMasque *MASQUEConfig
+	for i := range out {
+		if out[i].Protocol == ProtoWARP && out[i].MASQUE == nil && isCloudflareWARPServer(out[i].Server) && !isLoopbackServer(out[i].Server) {
+			if sharedMasque == nil {
+				regCtx, cancelReg := context.WithTimeout(ctx, 18*time.Second)
+				if mProf, err := RegisterMASQUE(regCtx, nil, "", ""); err == nil && mProf.MASQUE != nil {
+					sharedMasque = mProf.MASQUE
+				}
+				cancelReg()
+			}
+			if sharedMasque != nil {
+				cp := *sharedMasque
+				out[i].MASQUE = &cp
+			}
+		}
+	}
+
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	now := time.Now().Unix()
@@ -845,7 +923,7 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 				return
 			}
 			defer func() { <-sem }()
-			rtt := PingProfile(ctx, out[idx], probeURL)
+			rtt := pingProfileInternal(ctx, out[idx], probeURL, true)
 			if rtt <= 0 && out[idx].Protocol == ProtoWARP {
 				for _, altPort := range warpFallbackPorts {
 					if altPort == out[idx].Port {
@@ -853,7 +931,7 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 					}
 					candidate := out[idx]
 					candidate.Port = altPort
-					if altRTT := PingProfile(ctx, candidate, probeURL); altRTT > 0 {
+					if altRTT := pingProfileInternal(ctx, candidate, probeURL, true); altRTT > 0 {
 						out[idx].Port = altPort
 						rtt = altRTT
 						break
@@ -867,7 +945,7 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 					candidate := out[idx]
 					candidate.Server = ep
 					candidate.Port = defaultMASQUEPort
-					if altRTT := PingProfile(ctx, candidate, probeURL); altRTT > 0 {
+					if altRTT := pingProfileInternal(ctx, candidate, probeURL, true); altRTT > 0 {
 						out[idx].Server = ep
 						out[idx].Port = defaultMASQUEPort
 						rtt = altRTT

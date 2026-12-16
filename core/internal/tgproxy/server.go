@@ -23,6 +23,7 @@ type Config struct {
 	ListenAddr          string
 	SocksListenAddr     string
 	Secret              string
+	ExtraSecrets        []string
 	MediaRescue         bool
 	AllowPort80Fallback bool
 	UseTLSSplit         bool
@@ -65,6 +66,7 @@ type Server struct {
 	cfg        Config
 	secretMu   sync.RWMutex
 	secret     ParsedSecret
+	extraSecs  []ParsedSecret
 	pool       *WsPool
 	mtListener net.Listener
 	sxListener net.Listener
@@ -124,10 +126,20 @@ func Start(parent context.Context, cfg Config) (*Server, error) {
 		}
 	}
 
+	var parsedExtras []ParsedSecret
+	for _, rawEx := range cfg.ExtraSecrets {
+		if !IsPlaceholderSecret(rawEx) {
+			if pe, perr := ParseSecret(rawEx); perr == nil && !strings.EqualFold(pe.Hex, parsedSecret.Hex) {
+				parsedExtras = append(parsedExtras, pe)
+			}
+		}
+	}
+
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{
 		cfg:        cfg,
 		secret:     parsedSecret,
+		extraSecs:  parsedExtras,
 		mtListener: mtLn,
 		sxListener: sxLn,
 		ctx:        ctx,
@@ -185,7 +197,18 @@ func (s *Server) Stop() {
 	s.wg.Wait()
 }
 
-// CurrentSecret returns the active MTProto secret in a thread-safe manner.
+// ResetPool clears standby WebSocket connections after a network/TUN transition.
+func (s *Server) ResetPool() {
+	if s == nil || s.pool == nil {
+		return
+	}
+	s.pool.Reset()
+	if s.cfg.WarmupOnStart {
+		s.pool.Warmup(s.cfg.MediaRescue)
+	}
+}
+
+// CurrentSecret returns the active primary MTProto secret in a thread-safe manner.
 func (s *Server) CurrentSecret() ParsedSecret {
 	if s == nil {
 		return ParsedSecret{}
@@ -195,14 +218,57 @@ func (s *Server) CurrentSecret() ParsedSecret {
 	return s.secret
 }
 
-// SetSecret atomically updates the active MTProto secret for new client
-// handshakes and generated deep links without dropping the listening socket.
+// AllSecrets returns the primary secret followed by any extra generated proxy secrets
+// so multiple local Telegram proxies stay simultaneously usable on the same listener.
+func (s *Server) AllSecrets() []ParsedSecret {
+	if s == nil {
+		return nil
+	}
+	s.secretMu.RLock()
+	defer s.secretMu.RUnlock()
+	out := make([]ParsedSecret, 0, 1+len(s.extraSecs))
+	if len(s.secret.Raw) > 0 {
+		out = append(out, s.secret)
+	}
+	out = append(out, s.extraSecs...)
+	return out
+}
+
+// SetSecret atomically updates the primary MTProto secret while retaining the
+// previous secret in the keyring so existing proxies added in Telegram keep working.
 func (s *Server) SetSecret(parsed ParsedSecret) {
 	if s == nil {
 		return
 	}
 	s.secretMu.Lock()
+	prev := s.secret
 	s.secret = parsed
+	if len(prev.Raw) > 0 && !strings.EqualFold(prev.Hex, parsed.Hex) {
+		dup := false
+		for _, ex := range s.extraSecs {
+			if strings.EqualFold(ex.Hex, prev.Hex) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			s.extraSecs = append([]ParsedSecret{prev}, s.extraSecs...)
+			if len(s.extraSecs) > 12 {
+				s.extraSecs = s.extraSecs[:12]
+			}
+		}
+	}
+	s.secretMu.Unlock()
+}
+
+// SetKeyring updates both the primary secret and the extra secret list atomically.
+func (s *Server) SetKeyring(primary ParsedSecret, extras []ParsedSecret) {
+	if s == nil {
+		return
+	}
+	s.secretMu.Lock()
+	s.secret = primary
+	s.extraSecs = append([]ParsedSecret(nil), extras...)
 	s.secretMu.Unlock()
 }
 
@@ -326,73 +392,103 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 	targetIP := DefaultDCTargetIP(dc, isMedia)
 	var lastErr error
 
-	// Fast-path Happy Eyeballs (Mirrly architecture): when using the real network
-	// (no custom test BaseDial), dial Telegram's canonical Anycast WebSocket IP
-	// directly FIRST with TLS ClientHello splitting so poisoned/slow ISP DNS never
-	// stalls Telegram Desktop on "Checking...".
-	if s.cfg.BaseDial == nil && targetIP != "" {
+	// Fast-path Happy Eyeballs (Mirrly architecture): race Cloudflare-fronted Flowseal
+	// CDN WebSocket edges (which bypass AS62041/AS44907 Telegram IP blocks on mobile &
+	// strict ISPs) alongside Telegram's direct Anycast WebSocket IP simultaneously.
+	if s.cfg.BaseDial == nil {
 		type raceAttempt struct {
-			host     string
-			useSplit bool
+			host        string
+			connectAddr string
+			useSplit    bool
+			viaDoH      bool
 		}
-		primaryHost := domains[0]
-		attempts := []raceAttempt{
-			{host: primaryHost, useSplit: true},
-			{host: primaryHost, useSplit: false},
+		var attempts []raceAttempt
+		flowseal := DefaultFlowsealDomains(dc)
+		if len(flowseal) > 0 {
+			attempts = append(attempts, raceAttempt{host: flowseal[0], useSplit: true})
 		}
-		if len(domains) > 1 {
-			attempts = append(attempts, raceAttempt{host: domains[1], useSplit: true})
+		if len(flowseal) > 1 {
+			attempts = append(attempts, raceAttempt{host: flowseal[1], useSplit: true})
 		}
-		type raceRes struct {
-			ws   *WSConn
-			host string
-			err  error
+		if targetIP != "" && len(domains) > 0 {
+			attempts = append(attempts,
+				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: true},
+				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: false},
+			)
 		}
-		raceCtx, cancelRace := context.WithTimeout(ctx, 6*time.Second)
-		ch := make(chan raceRes, len(attempts))
-		for _, att := range attempts {
-			if s.pool != nil && s.pool.IsInCooldown(att.host) {
-				ch <- raceRes{err: errors.New("cooldown")}
-				continue
+		if len(flowseal) > 2 {
+			attempts = append(attempts, raceAttempt{host: flowseal[2], useSplit: true, viaDoH: true})
+		}
+
+		if len(attempts) > 0 {
+			type raceRes struct {
+				ws   *WSConn
+				host string
+				err  error
 			}
-			go func(a raceAttempt) {
-				ws, err := DialWS(raceCtx, WSDialOptions{
-					RawURL:       fmt.Sprintf("wss://%s/apiws", a.host),
-					ConnectAddr:  net.JoinHostPort(targetIP, "443"),
-					Subprotocols: []string{"binary"},
-					UseTLSSplit:  a.useSplit,
-					TLSSplitMode: s.cfg.TLSSplitMode,
-					Timeout:      5 * time.Second,
-					InsecureTLS:  s.cfg.InsecureTLS,
-				})
-				ch <- raceRes{ws: ws, host: a.host, err: err}
-			}(att)
-		}
-		var winner *WSConn
-		var winnerHost string
-		for range attempts {
-			res := <-ch
-			if res.err == nil && res.ws != nil {
-				if winner == nil {
-					winner = res.ws
-					winnerHost = res.host
-					cancelRace()
-				} else {
-					_ = res.ws.Close()
+			raceCtx, cancelRace := context.WithTimeout(ctx, 6*time.Second)
+			ch := make(chan raceRes, len(attempts))
+			for idx, att := range attempts {
+				if s.pool != nil && s.pool.IsInCooldown(att.host) {
+					ch <- raceRes{err: errors.New("cooldown")}
+					continue
 				}
-			} else if res.err != nil {
-				lastErr = res.err
-				if IsCooldownError(res.err) && s.pool != nil && res.host != "" {
-					s.pool.MarkCooldown(res.host, 45*time.Second)
+				go func(delay time.Duration, a raceAttempt) {
+					if delay > 0 {
+						t := time.NewTimer(delay)
+						select {
+						case <-raceCtx.Done():
+							t.Stop()
+							ch <- raceRes{err: raceCtx.Err()}
+							return
+						case <-t.C:
+						}
+					}
+					cAddr := a.connectAddr
+					if a.viaDoH && cAddr == "" {
+						if ips, derr := hellosplit.LookupA(raceCtx, a.host); derr == nil && len(ips) > 0 {
+							cAddr = net.JoinHostPort(ips[0], "443")
+						}
+					}
+					ws, err := DialWS(raceCtx, WSDialOptions{
+						RawURL:       fmt.Sprintf("wss://%s/apiws", a.host),
+						ConnectAddr:  cAddr,
+						Subprotocols: []string{"binary"},
+						UseTLSSplit:  a.useSplit,
+						TLSSplitMode: s.cfg.TLSSplitMode,
+						Timeout:      5 * time.Second,
+						InsecureTLS:  s.cfg.InsecureTLS,
+					})
+					ch <- raceRes{ws: ws, host: a.host, err: err}
+				}(time.Duration(idx)*60*time.Millisecond, att)
+			}
+			var winner *WSConn
+			var winnerHost string
+			for range attempts {
+				res := <-ch
+				if res.err == nil && res.ws != nil {
+					if winner == nil {
+						winner = res.ws
+						winnerHost = res.host
+						cancelRace()
+					} else {
+						_ = res.ws.Close()
+					}
+				} else if res.err != nil && !errors.Is(res.err, context.Canceled) {
+					lastErr = res.err
+					if IsCooldownError(res.err) && s.pool != nil && res.host != "" {
+						s.pool.MarkCooldown(res.host, 45*time.Second)
+					}
 				}
 			}
-		}
-		cancelRace()
-		if winner != nil {
-			if isMedia && s.cfg.MediaRescue {
-				s.mediaRescueHits.Add(1)
+			cancelRace()
+			if winner != nil {
+				PromoteFlowsealHost(winnerHost)
+				if isMedia && s.cfg.MediaRescue {
+					s.mediaRescueHits.Add(1)
+				}
+				return winner, winnerHost, nil
 			}
-			return winner, winnerHost, nil
 		}
 	}
 
@@ -488,6 +584,9 @@ func (s *Server) candidateHosts(dc int, isMedia bool) []string {
 	for _, d := range DefaultDCDomains(dc, false) {
 		add(d)
 	}
+	for _, fd := range DefaultFlowsealDomains(dc) {
+		add(fd)
+	}
 	return out
 }
 
@@ -502,15 +601,29 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 	var extraInitial []byte
 	isFakeTLS := false
 
-	sec := s.CurrentSecret()
+	keyring := s.AllSecrets()
+	if len(keyring) == 0 {
+		keyring = []ParsedSecret{s.CurrentSecret()}
+	}
 
 	if IsTLSHandshake(initial5[:]) {
 		isFakeTLS = true
-		var hmacSecret []byte
-		if sec.Type == SecretFakeTLS {
-			hmacSecret = sec.Raw
-		}
-		if err := HandleFakeTLSHandshake(conn, initial5[:], hmacSecret); err != nil {
+		err := HandleFakeTLSHandshakeSelect(conn, initial5[:], func(sni string) []byte {
+			if sni != "" {
+				for _, cand := range keyring {
+					if cand.Type == SecretFakeTLS && strings.EqualFold(cand.TLSDomain, sni) {
+						return cand.Raw
+					}
+				}
+			}
+			for _, cand := range keyring {
+				if cand.Type == SecretFakeTLS {
+					return cand.Raw
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			s.badConns.Add(1)
 			s.setLastError(err)
 			return
@@ -543,14 +656,35 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 		return
 	}
 
-	cltDec, cltEnc, proto, dc, isMedia, err := ParseClientHandshake(handshake, sec.Raw)
+	var (
+		cltDec  *TrackedStream
+		cltEnc  *TrackedStream
+		proto   uint32
+		dc      int
+		isMedia bool
+		err     error
+	)
+	for _, cand := range keyring {
+		cltDec, cltEnc, proto, dc, isMedia, err = ParseClientHandshake(handshake, cand.Raw)
+		if err == nil {
+			break
+		}
+	}
+	// Also accept unkeyed obfuscated2 frames when a client connects without a secret.
+	if err != nil && !isFakeTLS {
+		cltDec, cltEnc, proto, dc, isMedia, err = ParseClientHandshake(handshake, nil)
+	}
 	if err != nil {
 		s.badConns.Add(1)
 		s.setLastError(err)
 		return
 	}
 
-	relayInit, tgEnc, tgDec, err := BuildRelayHandshake(proto, dc)
+	signedDC := dc
+	if isMedia && signedDC > 0 && signedDC != 203 {
+		signedDC = -signedDC
+	}
+	relayInit, tgEnc, tgDec, err := BuildRelayHandshake(proto, signedDC)
 	if err != nil {
 		s.setLastError(err)
 		return
@@ -750,7 +884,58 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 		return
 	}
 
-	// Direct TCP fallback when no Cloudflare Worker URL is configured.
+	// Native WebSocket bridge for Telegram DC destinations when no custom Worker
+	// is configured (Mirrly optimistic SOCKS5 -> obfuscated2 -> WSS pool bridge):
+	// prevents blocked direct TCP connections to 149.154.x.x / 91.108.x.x on filtered ISPs.
+	if s.cfg.BaseDial == nil {
+		if dc, isMedia, ok := FindDCByTarget(host); ok {
+			if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+				return
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(12 * time.Second))
+			var handshake [64]byte
+			if _, err := io.ReadFull(conn, handshake[:]); err != nil {
+				return
+			}
+			_ = conn.SetReadDeadline(time.Time{})
+
+			cltDec, cltEnc, proto, parsedDC, parsedMedia, err := ParseClientHandshake(handshake, nil)
+			if err != nil {
+				s.badConns.Add(1)
+				s.setLastError(err)
+				return
+			}
+			if parsedDC > 0 {
+				dc = parsedDC
+				isMedia = parsedMedia
+			}
+			signedDC := dc
+			if isMedia && signedDC > 0 && signedDC != 203 {
+				signedDC = -signedDC
+			}
+			relayInit, tgEnc, tgDec, err := BuildRelayHandshake(proto, signedDC)
+			if err != nil {
+				s.setLastError(err)
+				return
+			}
+			dialCtx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+			ws, _, _, err := s.pool.Acquire(dialCtx, dc, isMedia)
+			cancel()
+			if err != nil {
+				s.setLastError(err)
+				return
+			}
+			defer ws.Close()
+			if err := ws.SendBinary(relayInit[:]); err != nil {
+				s.setLastError(err)
+				return
+			}
+			s.bridgeWS(conn, ws, NewMsgSplitter(proto), cltDec, cltEnc, tgEnc, tgDec, false, isMedia, nil)
+			return
+		}
+	}
+
+	// Direct TCP fallback when no Cloudflare Worker URL is configured (or custom BaseDial in tests).
 	dialTarget := net.JoinHostPort(host, strconv.Itoa(port))
 	var out net.Conn
 	var err error

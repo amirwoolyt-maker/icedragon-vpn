@@ -1553,74 +1553,74 @@ class _HomePalette {
 
   static const night = _HomePalette(
     dark: true,
-    top: Color(0xFF1A1714),
-    bottom: Color(0xFF161412),
-    text: Color(0xFFE6DEC8),
-    muted: Color(0xFFA39886),
-    card: Color(0xEB1F1C19),
-    cardBorder: Color(0xFF473D31),
-    idle: Color(0xFFC4A462),
-    connected: Color(0xFF4D9A7A),
-    busy: Color(0xFFC69447),
-    error: Color(0xFFB55852),
-    second: Color(0xFF4C73AD),
-    third: Color(0xFF9B7E52),
-    discOff: [Color(0xFF28231E), Color(0xFF1A1714)],
-    discOffEdge: Color(0x66C4A462),
+    top: Color(0xFF0E213B),
+    bottom: Color(0xFF0B1A2F),
+    text: Color(0xFFF3E9D2),
+    muted: Color(0xFFC4BAA1),
+    card: Color(0xE012294A),
+    cardBorder: Color(0xFF274875),
+    idle: Color(0xFFC9A227),
+    connected: Color(0xFF2AA6A0),
+    busy: Color(0xFFE0B84C),
+    error: Color(0xFFB3261E),
+    second: Color(0xFF2AA6A0),
+    third: Color(0xFFC9A227),
+    discOff: [Color(0xFF153056), Color(0xFF0E213B)],
+    discOffEdge: Color(0x80C9A227),
   );
 
   static const classicDark = _HomePalette(
     dark: true,
-    top: Color(0xFF141210),
-    bottom: Color(0xFF0E0D0B),
-    text: Color(0xFFE6DEC8),
-    muted: Color(0xFFA39886),
-    card: Color(0xEB1A1714),
-    cardBorder: Color(0xFF3E352A),
-    idle: Color(0xFFC4A462),
-    connected: Color(0xFF4D9A7A),
-    busy: Color(0xFFC69447),
-    error: Color(0xFFB55852),
-    second: Color(0xFF4C73AD),
-    third: Color(0xFF9B7E52),
-    discOff: [Color(0xFF231F1A), Color(0xFF13110F)],
-    discOffEdge: Color(0x55C4A462),
+    top: Color(0xFF0B1A2F),
+    bottom: Color(0xFF071120),
+    text: Color(0xFFF3E9D2),
+    muted: Color(0xFFC4BAA1),
+    card: Color(0xE3102442),
+    cardBorder: Color(0xFF23416B),
+    idle: Color(0xFFC9A227),
+    connected: Color(0xFF2AA6A0),
+    busy: Color(0xFFE0B84C),
+    error: Color(0xFFB3261E),
+    second: Color(0xFF2AA6A0),
+    third: Color(0xFFC9A227),
+    discOff: [Color(0xFF132C4F), Color(0xFF0B1A2F)],
+    discOffEdge: Color(0x75C9A227),
   );
 
   static const day = _HomePalette(
     dark: false,
-    top: Color(0xFFDDD3C0),
-    bottom: Color(0xFFD5C9B4),
-    text: Color(0xFF24201B),
-    muted: Color(0xFF5A5042),
-    card: Color(0xF8E6DEC9),
-    cardBorder: Color(0xFFAC9B81),
-    idle: Color(0xFF866424),
-    connected: Color(0xFF256F52),
-    busy: Color(0xFFA1691A),
-    error: Color(0xFF872B29),
-    second: Color(0xFF234782),
-    third: Color(0xFF6E5028),
-    discOff: [Color(0xFFE6DEC9), Color(0xFFD4C6AD)],
-    discOffEdge: Color(0x55866424),
+    top: Color(0xFFF5EFE2),
+    bottom: Color(0xFFEDE4D2),
+    text: Color(0xFF142238),
+    muted: Color(0xFF535E70),
+    card: Color(0xF6FCF9F2),
+    cardBorder: Color(0xFFCABAA0),
+    idle: Color(0xFF9E7714),
+    connected: Color(0xFF1B8680),
+    busy: Color(0xFFB88E22),
+    error: Color(0xFFA6261E),
+    second: Color(0xFF163B6E),
+    third: Color(0xFF9E7714),
+    discOff: [Color(0xFFFCF9F2), Color(0xFFEAE0CC)],
+    discOffEdge: Color(0x669E7714),
   );
 
   static const originalNight = _HomePalette(
     dark: true,
-    top: Color(0xFF070A10),
-    bottom: Color(0xFF05070C),
+    top: Color(0xFF0A1122),
+    bottom: Color(0xFF060A14),
     text: Color(0xFFF8FAFC),
     muted: Color(0xFF94A3B8),
-    card: Color(0xEB101726),
-    cardBorder: Color(0xFF1E293B),
-    idle: Color(0xFF3B82F6),
-    connected: Color(0xFF10B981),
+    card: Color(0xEB10192D),
+    cardBorder: Color(0xFF233554),
+    idle: Color(0xFF38BDF8),
+    connected: Color(0xFF14B8A6),
     busy: Color(0xFFF59E0B),
     error: Color(0xFFF43F5E),
     second: Color(0xFF2DD4BF),
-    third: Color(0xFF8C7AFF),
-    discOff: [Color(0xFF162238), Color(0xFF0B1120)],
-    discOffEdge: Color(0x5560A5FA),
+    third: Color(0xFF60A5FA),
+    discOff: [Color(0xFF16243F), Color(0xFF0B1324)],
+    discOffEdge: Color(0x6638BDF8),
   );
 
   static const originalClassicDark = _HomePalette(
@@ -2724,21 +2724,49 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: on
-                      ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
-                      : activeOrb
-                      ? [
-                          Color.lerp(accent, p.discOff.first, 0.50)!,
-                          Color.lerp(accent, p.discOff.last, 0.65)!,
-                        ]
-                      : p.discOff,
+                  colors: persian.isAchaemenid
+                      ? (on
+                            ? (p.dark
+                                  ? [
+                                      const Color(0xFF17455C),
+                                      const Color(0xFF12304E),
+                                    ]
+                                  : [
+                                      const Color(0xFFE5F4F2),
+                                      const Color(0xFFD6ECE9),
+                                    ])
+                            : activeOrb
+                            ? (p.dark
+                                  ? [
+                                      const Color(0xFF1D385C),
+                                      const Color(0xFF13294A),
+                                    ]
+                                  : [
+                                      const Color(0xFFF8EFE0),
+                                      const Color(0xFFEDE0C7),
+                                    ])
+                            : p.discOff)
+                      : (on
+                            ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
+                            : activeOrb
+                            ? [
+                                Color.lerp(accent, p.discOff.first, 0.50)!,
+                                Color.lerp(accent, p.discOff.last, 0.65)!,
+                              ]
+                            : p.discOff),
                 ),
                 border: Border.all(
-                  color: on
-                      ? Colors.white.withValues(alpha: 0.45)
-                      : activeOrb
-                      ? accent.withValues(alpha: 0.72)
-                      : p.discOffEdge,
+                  color: persian.isAchaemenid
+                      ? (on
+                            ? persian.emeraldActive
+                            : activeOrb
+                            ? persian.bronzeAccent
+                            : p.discOffEdge)
+                      : (on
+                            ? Colors.white.withValues(alpha: 0.45)
+                            : activeOrb
+                            ? accent.withValues(alpha: 0.72)
+                            : p.discOffEdge),
                   width: activeOrb ? 2.2 : 1.5,
                 ),
                 boxShadow: [
@@ -2775,30 +2803,38 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                       if (persian.isAchaemenid) ...[
                         AchaemenidSymbolIcon(
                           symbol: on
-                              ? AchaemenidSymbol.shirdal
+                              ? AchaemenidSymbol.immortalShield
                               : activeOrb
                               ? AchaemenidSymbol.simurgh
                               : AchaemenidSymbol.faravahar,
-                          size: 46 * scale,
+                          size: 48 * scale,
                           color: on
-                              ? const Color(0xFFF6EFE0)
-                              : (p.dark ? persian.goldAccent : p.idle),
+                              ? (p.dark
+                                    ? const Color(0xFFF3E9D2)
+                                    : persian.emeraldActive)
+                              : activeOrb
+                              ? persian.bronzeAccent
+                              : persian.goldAccent,
                           accentColor: on
-                              ? const Color(0xFFE6DEC8)
-                              : persian.lapisAccent,
-                          strokeWidth: 1.85 * scale,
+                              ? persian.emeraldActive
+                              : activeOrb
+                              ? persian.goldAccent
+                              : persian.crimsonAccent,
+                          strokeWidth: 1.75 * scale,
                         ),
-                        SizedBox(height: 4 * scale),
+                        SizedBox(height: 5 * scale),
                         Icon(
                           on
-                              ? Icons.power_settings_new_rounded
+                              ? Icons.verified_user_outlined
                               : activeOrb
                               ? Icons.sync_rounded
                               : Icons.power_settings_new_rounded,
-                          size: 18 * scale,
+                          size: 17 * scale,
                           color: on
-                              ? const Color(0xFFF6EFE0).withValues(alpha: 0.92)
-                              : (p.dark ? p.muted : p.idle),
+                              ? persian.emeraldActive
+                              : activeOrb
+                              ? persian.bronzeAccent
+                              : persian.crimsonAccent.withValues(alpha: 0.88),
                         ),
                       ] else
                         Icon(

@@ -396,13 +396,11 @@ void main() {
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
       expect(tester.takeException(), isNull);
 
-      // Verify Telegram Proxy card exposes direct Open in Telegram, t.me copy & key rotation buttons
+      // Verify Telegram Proxy card exposes clean 1-button direct Connect & New Proxy builder
       await tester.tap(find.byKey(const Key('scroll_tab_proxy')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tg_open_direct_btn')), findsOneWidget);
-      expect(find.byKey(const Key('tg_copy_tme_btn')), findsOneWidget);
-      expect(find.byKey(const Key('tg_regen_dd_btn')), findsOneWidget);
-      expect(find.byKey(const Key('tg_regen_ee_btn')), findsOneWidget);
+      expect(find.byKey(const Key('tg_add_proxy_btn')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Verify Settings index -> General renders cleanly with design switcher & Achaemenid emblems

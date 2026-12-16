@@ -286,10 +286,35 @@ class PortConflictInfo {
   final String detail;
 }
 
+class TgProxyEntry {
+  TgProxyEntry.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      label = _str(j['label']),
+      kind = _str(j['kind']),
+      secret = _str(j['secret']),
+      tlsDomain = _str(j['tls_domain']),
+      tgLink = _str(j['tg_link']),
+      tmeLink = _str(j['tme_link']),
+      primary = _bool(j['primary']);
+
+  final String id;
+  final String label;
+  final String kind;
+  final String secret;
+  final String tlsDomain;
+  final String tgLink;
+  final String tmeLink;
+  final bool primary;
+}
+
 class TgProxyStatusView {
   TgProxyStatusView.fromJson(Map<String, Object?> j)
     : config = _map(j['config']),
       stats = TgProxyStats.fromJson(_map(j['stats'])),
+      proxies = [
+        for (final p in (j['proxies'] as List<Object?>? ?? const []))
+          TgProxyEntry.fromJson(_map(p)),
+      ],
       portConflicts = [
         for (final c in (j['port_conflicts'] as List<Object?>? ?? const []))
           PortConflictInfo.fromJson(_map(c)),
@@ -297,6 +322,7 @@ class TgProxyStatusView {
 
   final Map<String, Object?> config;
   final TgProxyStats stats;
+  final List<TgProxyEntry> proxies;
   final List<PortConflictInfo> portConflicts;
 }
 

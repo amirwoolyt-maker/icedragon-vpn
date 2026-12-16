@@ -514,11 +514,16 @@ class CoreController extends ChangeNotifier {
 
   Future<String> generateTgSecret(
     String type, {
-    String tlsDomain = 'web.telegram.org',
+    String tlsDomain = '',
+    String deleteSecret = '',
   }) async {
     late String out;
     await _act(() async {
-      out = await _require().generateTgSecret(type, tlsDomain: tlsDomain);
+      out = await _require().generateTgSecret(
+        type,
+        tlsDomain: tlsDomain,
+        deleteSecret: deleteSecret,
+      );
     });
     return out;
   }

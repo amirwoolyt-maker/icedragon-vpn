@@ -2,62 +2,62 @@ import 'package:flutter/material.dart';
 import '../app_settings.dart';
 import '../ui/persian_theme_widgets.dart';
 
-/// Eye-comfort Achaemenid Obsidian Night Basalt palette (default 2,500-year Persepolis theme).
+/// Persian Heritage Midnight Lapis & Antique Gold palette (2,500-year Persepolis theme).
 abstract final class DarkGlassPalette {
-  static const bgTop = Color(0xFF1A1714);
-  static const bgMid = Color(0xFF171411);
-  static const bgBottom = Color(0xFF161412);
+  static const bgTop = Color(0xFF0E213B);
+  static const bgMid = Color(0xFF0B1A2F);
+  static const bgBottom = Color(0xFF091526);
 
-  static const purple = Color(0xFFC4A462); // Muted Antique Achaemenid Gold
-  static const cyan = Color(0xFF4C73AD); // Soft Badakhshan Lapis
-  static const mint = Color(0xFF4D9A7A); // Persian Malachite-Turquoise
-  static const amber = Color(0xFFC69447); // Warm Torch Ochre
-  static const coral = Color(0xFFB55852); // Ancient Susa Cinnabar
+  static const purple = Color(0xFFC9A227); // Antique Achaemenid Gold
+  static const cyan = Color(0xFF2AA6A0); // Persian Firoozeh Turquoise
+  static const mint = Color(0xFF2AA6A0); // Connected Firoozeh
+  static const amber = Color(0xFFE0B84C); // Gold Highlight
+  static const coral = Color(0xFFB3261E); // Muted Terracotta Red
 
-  static const text = Color(0xFFE6DEC8); // Soft Alabaster (zero pure-white glare)
-  static const muted = Color(0xFFA39886);
+  static const text = Color(0xFFF3E9D2); // Warm Royal Ivory
+  static const muted = Color(0xFFC4BAA1);
 
-  static const glassFill = Color(0x14E6DEC8);
-  static const glassFillElevated = Color(0x1EE6DEC8);
-  static const glassBorder = Color(0x329B7E52);
-  static const glassBorderBright = Color(0x60C4A462);
+  static const glassFill = Color(0x16F3E9D2);
+  static const glassFillElevated = Color(0x22F3E9D2);
+  static const glassBorder = Color(0x45C9A227);
+  static const glassBorderBright = Color(0x75E0B84C);
 
-  static const cardSurface = Color(0xFF1F1C19);
-  static const cardBorder = Color(0xFF473D31);
+  static const cardSurface = Color(0xFF12294A);
+  static const cardBorder = Color(0xFF274875);
 }
 
-/// Deeper Charcoal Basalt palette (Achaemenid Dark).
+/// Deeper Royal Midnight Lapis palette (Persian Heritage Dark).
 abstract final class ClassicDarkPalette {
-  static const bgTop = Color(0xFF141210);
-  static const bgMid = Color(0xFF12100E);
-  static const bgBottom = Color(0xFF0E0D0B);
-  static const primary = Color(0xFFC4A462);
-  static const secondary = Color(0xFF4D9A7A);
-  static const cardSurface = Color(0xFF1A1714);
-  static const cardBorder = Color(0xFF3E352A);
-  static const muted = Color(0xFFA39886);
+  static const bgTop = Color(0xFF0B1A2F);
+  static const bgMid = Color(0xFF091628);
+  static const bgBottom = Color(0xFF071120);
+  static const primary = Color(0xFFC9A227);
+  static const secondary = Color(0xFF2AA6A0);
+  static const cardSurface = Color(0xFF102442);
+  static const cardBorder = Color(0xFF23416B);
+  static const muted = Color(0xFFC4BAA1);
 }
 
-/// Original IceDragon VPN classic Cyber-Slate & Sapphire palette (restored option).
+/// Original IceDragon VPN classic Sapphire-Slate palette (default classic option).
 abstract final class OriginalIceDragonPalette {
-  static const bgTop = Color(0xFF070A10);
-  static const bgMid = Color(0xFF0C121E);
-  static const bgBottom = Color(0xFF05070C);
-  static const primary = Color(0xFF3B82F6);
+  static const bgTop = Color(0xFF0A1122);
+  static const bgMid = Color(0xFF080D1A);
+  static const bgBottom = Color(0xFF060A14);
+  static const primary = Color(0xFF38BDF8);
   static const secondary = Color(0xFF2DD4BF);
-  static const mint = Color(0xFF10B981);
-  static const cardSurface = Color(0xFF101726);
-  static const cardBorder = Color(0xFF1E293B);
+  static const mint = Color(0xFF14B8A6);
+  static const cardSurface = Color(0xFF10192D);
+  static const cardBorder = Color(0xFF233554);
   static const text = Color(0xFFF8FAFC);
   static const muted = Color(0xFF94A3B8);
 
-  static const classicBgTop = Color(0xFF090B0E);
-  static const classicBgMid = Color(0xFF0E1117);
-  static const classicBgBottom = Color(0xFF000000);
+  static const classicBgTop = Color(0xFF0B101B);
+  static const classicBgMid = Color(0xFF0D1320);
+  static const classicBgBottom = Color(0xFF05080F);
   static const classicPrimary = Color(0xFF60A5FA);
-  static const classicSecondary = Color(0xFF34D399);
-  static const classicCardSurface = Color(0xFF11141B);
-  static const classicCardBorder = Color(0xFF232733);
+  static const classicSecondary = Color(0xFF2DD4BF);
+  static const classicCardSurface = Color(0xFF111827);
+  static const classicCardBorder = Color(0xFF243247);
 }
 
 /// Builds Theme 1 (Aurora / Night Basalt), Theme 2 (Classic Dark), or Theme 3 (Light)
@@ -124,16 +124,16 @@ ThemeData buildAuroraTheme(
     surface: p.stoneCanvas,
     surfaceContainer: p.stoneSurface,
     surfaceContainerHigh: p.stoneElevated,
-    surfaceContainerHighest: const Color(0xFF302A24),
+    surfaceContainerHighest: const Color(0xFF1E3F6E),
     onSurface: p.textPrimary,
     onSurfaceVariant: p.textMuted,
     outline: p.stoneBorder,
     outlineVariant: p.stoneBorder,
-    secondaryContainer: p.lapisAccent.withValues(alpha: 0.24),
+    secondaryContainer: p.lapisAccent.withValues(alpha: 0.22),
     onSecondaryContainer: p.textPrimary,
     primaryContainer: p.goldAccent.withValues(alpha: 0.20),
     onPrimaryContainer: p.textPrimary,
-    onPrimary: const Color(0xFF1A150E),
+    onPrimary: const Color(0xFF0B1A2F),
   );
   return _decorateTheme(
     ThemeData(
@@ -210,17 +210,17 @@ ThemeData buildClassicDarkTheme(
     tertiary: DarkGlassPalette.mint,
     surface: ClassicDarkPalette.bgBottom,
     surfaceContainer: ClassicDarkPalette.cardSurface,
-    surfaceContainerHigh: const Color(0xFF231E19),
-    surfaceContainerHighest: const Color(0xFF2C2620),
+    surfaceContainerHigh: const Color(0xFF163055),
+    surfaceContainerHighest: const Color(0xFF1D3E6B),
     onSurface: p.textPrimary,
     onSurfaceVariant: ClassicDarkPalette.muted,
     outline: ClassicDarkPalette.cardBorder,
     outlineVariant: ClassicDarkPalette.cardBorder,
-    secondaryContainer: ClassicDarkPalette.primary.withValues(alpha: 0.20),
+    secondaryContainer: ClassicDarkPalette.secondary.withValues(alpha: 0.22),
     onSecondaryContainer: p.textPrimary,
-    primaryContainer: ClassicDarkPalette.primary.withValues(alpha: 0.22),
+    primaryContainer: ClassicDarkPalette.primary.withValues(alpha: 0.20),
     onPrimaryContainer: p.textPrimary,
-    onPrimary: const Color(0xFF1A150E),
+    onPrimary: const Color(0xFF0B1A2F),
   );
   return _decorateTheme(
     ThemeData(

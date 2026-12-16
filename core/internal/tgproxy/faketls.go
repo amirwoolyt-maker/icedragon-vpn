@@ -1,6 +1,7 @@
 package tgproxy
 
 import (
+	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -42,14 +43,79 @@ func ParseClientHello(body []byte) (clientRandom [32]byte, sessionID [32]byte, o
 	return clientRandom, sessionID, false
 }
 
+// ParseClientHelloSNI extracts the requested SNI server_name from a TLS ClientHello body, if present.
+func ParseClientHelloSNI(body []byte) string {
+	// Handshake header (4) + client_version (2) + random (32) = 38
+	if len(body) < 43 {
+		return ""
+	}
+	pos := 38
+	sessLen := int(body[pos])
+	pos += 1 + sessLen
+	if pos+2 > len(body) {
+		return ""
+	}
+	cipherLen := int(binary.BigEndian.Uint16(body[pos : pos+2]))
+	pos += 2 + cipherLen
+	if pos+1 > len(body) {
+		return ""
+	}
+	compLen := int(body[pos])
+	pos += 1 + compLen
+	if pos+2 > len(body) {
+		return ""
+	}
+	extTotal := int(binary.BigEndian.Uint16(body[pos : pos+2]))
+	pos += 2
+	end := pos + extTotal
+	if end > len(body) {
+		end = len(body)
+	}
+	for pos+4 <= end {
+		extType := binary.BigEndian.Uint16(body[pos : pos+2])
+		extLen := int(binary.BigEndian.Uint16(body[pos+2 : pos+4]))
+		pos += 4
+		if pos+extLen > end {
+			break
+		}
+		if extType == 0x0000 && extLen >= 5 { // server_name
+			listLen := int(binary.BigEndian.Uint16(body[pos : pos+2]))
+			p := pos + 2
+			listEnd := p + listLen
+			if listEnd > pos+extLen {
+				listEnd = pos + extLen
+			}
+			for p+3 <= listEnd {
+				nameType := body[p]
+				nameLen := int(binary.BigEndian.Uint16(body[p+1 : p+3]))
+				p += 3
+				if p+nameLen > listEnd {
+					break
+				}
+				if nameType == 0x00 {
+					return string(body[p : p+nameLen])
+				}
+				p += nameLen
+			}
+		}
+		pos += extLen
+	}
+	return ""
+}
+
 // BuildFakeTLSServerHello constructs a TLS 1.3 ServerHello + ChangeCipherSpec +
 // dummy ApplicationData flight echoing sessionID. When secret16 is 16 bytes, it
 // computes the MTProxy FakeTLS ServerRandom HMAC-SHA256 digest over clientRandom
 // and the flight with ServerRandom initially zeroed.
 func BuildFakeTLSServerHello(secret16 []byte, clientRandom, sessionID [32]byte) ([]byte, error) {
 	var keySharePub [32]byte
-	if _, err := rand.Read(keySharePub[:]); err != nil {
-		return nil, err
+	if xk, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
+		copy(keySharePub[:], xk.PublicKey().Bytes())
+	} else {
+		if _, err := rand.Read(keySharePub[:]); err != nil {
+			return nil, err
+		}
+		keySharePub[31] &= 0x7f
 	}
 	var dummyAppData [53]byte
 	if _, err := rand.Read(dummyAppData[:]); err != nil {
@@ -103,6 +169,15 @@ func BuildFakeTLSServerHello(secret16 []byte, clientRandom, sessionID [32]byte) 
 // HandleFakeTLSHandshake finishes reading the client's ClientHello record and
 // writes back a FakeTLS ServerHello flight.
 func HandleFakeTLSHandshake(rw io.ReadWriter, initial5 []byte, secret16 []byte) error {
+	return HandleFakeTLSHandshakeSelect(rw, initial5, func(_ string) []byte {
+		return secret16
+	})
+}
+
+// HandleFakeTLSHandshakeSelect reads the client's ClientHello record, extracts any
+// SNI hostname so selectSecret can choose the matching FakeTLS secret when multiple
+// proxies are active simultaneously, and writes back a FakeTLS ServerHello flight.
+func HandleFakeTLSHandshakeSelect(rw io.ReadWriter, initial5 []byte, selectSecret func(sni string) []byte) error {
 	if len(initial5) < TLSRecordHeaderLen {
 		return errors.New("tgproxy: short TLS record header")
 	}
@@ -115,6 +190,11 @@ func HandleFakeTLSHandshake(rw io.ReadWriter, initial5 []byte, secret16 []byte) 
 		return err
 	}
 	clientRandom, sessionID, _ := ParseClientHello(body)
+	sni := ParseClientHelloSNI(body)
+	var secret16 []byte
+	if selectSecret != nil {
+		secret16 = selectSecret(sni)
+	}
 	flight, err := BuildFakeTLSServerHello(secret16, clientRandom, sessionID)
 	if err != nil {
 		return err

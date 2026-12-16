@@ -169,11 +169,18 @@ func (d *Daemon) serveTun(ln net.Listener) {
 }
 
 // TunWanted reports whether the TUN should run: the TUN mode is chosen,
-// the proxy is on, and auto-connect does not wait for its first test.
+// the proxy is on in a VPN-capable engine mode (never standalone Telegram Proxy
+// or Browser Extension Proxy mode), and auto-connect does not wait for its first test.
 func (d *Daemon) TunWanted() bool {
 	cfg := d.config()
+	if config.EffectiveEngineMode(cfg.EngineMode) == config.EngineModeTGProxy {
+		return false
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.browserProxyArmed {
+		return false
+	}
 	return d.TunSupported && cfg.SystemProxy.Mode == config.SystemProxyTun && !d.off && d.autoConnect == nil
 }
 
@@ -260,9 +267,21 @@ func (d *Daemon) ReconnectUpstream() {
 	if engine == nil {
 		return
 	}
-	if engine.profileEng != nil || engine.tgSrv != nil {
+	if engine.profileEng != nil {
+		if err := engine.profileEng.Reconnect(); err == nil {
+			if engine.tgSrv != nil {
+				engine.tgSrv.ResetPool()
+			}
+			return
+		}
 		d.RequestRestart()
 		return
+	}
+	if engine.tgSrv != nil {
+		engine.tgSrv.ResetPool()
+		if engine.controller == nil {
+			return
+		}
 	}
 	controller := engine.currentController()
 	if controller == nil {
