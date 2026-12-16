@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../core/core_api.dart';
@@ -7,22 +11,25 @@ import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import 'achaemenid_symbols.dart';
 import 'persian_theme_widgets.dart';
+import 'pro_page.dart';
 import 'widgets.dart';
 
-/// Unlimited Windscribe multi-account management card allowing users to add
-/// any number of their own Free or Pro Windscribe accounts and switch active
-/// accounts in one click (no artificial app-side account cap).
+/// Windscribe multi-account management card allowing users to save Free (up to
+/// [AppSettings.maxFreeWindscribeAccounts] on Free tier, unlimited on Pro) or
+/// Pro Windscribe accounts and switch active accounts with 1 click.
 class WindscribeAccountsSection extends StatefulWidget {
   const WindscribeAccountsSection({
     super.key,
     required this.core,
     required this.settings,
     this.onChanged,
+    this.showProtocolSelector = false,
   });
 
   final CoreController core;
   final AppSettings settings;
   final Future<void> Function()? onChanged;
+  final bool showProtocolSelector;
 
   @override
   State<WindscribeAccountsSection> createState() =>
@@ -97,8 +104,8 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
             SnackBar(
               content: Text(
                 isFa
-                    ? 'اکانت «${acc.displayName}» فعال شد (${st.addedNodes} سرور آماده)'
-                    : 'Switched to Windscribe "${acc.displayName}" (${st.addedNodes} nodes)',
+                    ? 'اکانت «${acc.displayName}» فعال شد (${st.addedNodes} سرور باز آماده)'
+                    : 'Switched to Windscribe "${acc.displayName}" (${st.addedNodes} unlocked nodes)',
               ),
             ),
           );
@@ -157,6 +164,46 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     }
   }
 
+  Future<void> _selectProtocol(String protocol, int port) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _busyId = 'proto';
+    });
+    try {
+      final st = await widget.core.setWindscribeProtocol(
+        protocol: protocol,
+        port: port,
+      );
+      if (st.profiles.isNotEmpty) {
+        final wsProf = st.profiles.cast<VpnProfile?>().firstWhere(
+          (p) => p != null && p.source.toLowerCase() == 'windscribe',
+          orElse: () => null,
+        );
+        if (wsProf != null &&
+            widget.settings.stagedProfileId.startsWith('ws_')) {
+          widget.settings.update(
+            stagedProfileId: wsProf.id,
+            stagedProfileName: wsProf.name,
+            stagedProfileProtocol: wsProf.protocol,
+            stagedProfileCountryCode: wsProf.countryCode,
+            stagedProfileLatencyMs: wsProf.latencyMs,
+          );
+        }
+      }
+      await _notifyChanged(st);
+    } on Exception catch (e) {
+      if (mounted) showError(context, e.toString());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyId = null;
+        });
+      }
+    }
+  }
+
   String _formatQuota(WindscribeAccountInfo acc, bool isFa) {
     if (acc.isPremium || acc.trafficMax < 0) {
       return isFa ? 'نسخه Pro · ترافیک نامحدود' : 'Pro · Unlimited data';
@@ -179,6 +226,14 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     final scheme = theme.colorScheme;
     final p = PersianColors.of(context);
     final accounts = _state?.accounts ?? const <WindscribeAccountInfo>[];
+    final currentProto = _state?.protocol ?? 'ikev2';
+    final currentPort = _state?.port ?? 500;
+    final isPro = widget.settings.proActive;
+    final quotaPill = isPro
+        ? (isFa ? 'نامحدود · VIP' : 'Unlimited · VIP')
+        : (isFa
+              ? 'رایگان: ${accounts.length}/${AppSettings.maxFreeWindscribeAccounts}'
+              : 'Free: ${accounts.length}/${AppSettings.maxFreeWindscribeAccounts}');
 
     return Card(
       key: const Key('windscribe_accounts_section'),
@@ -209,18 +264,43 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        isFa
-                            ? 'حساب‌های ویندسکرایب (نامحدود · رایگان و Pro)'
-                            : 'Windscribe Accounts (Unlimited Free & Pro)',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            isFa ? 'حساب‌های ویندسکرایب' : 'Windscribe Accounts',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: (isPro ? p.emeraldActive : p.goldAccent)
+                                  .withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              quotaPill,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: isPro ? p.emeraldActive : p.goldAccent,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 2),
                       Text(
                         isFa
-                            ? 'بدون محدودیت هر تعداد اکانت شخصی اضافه کنید و با یک کلیک جابه‌جا شوید.'
-                            : 'Save as many Windscribe Free or Pro accounts as you want and switch with 1 click.',
+                            ? 'ورود مستقیم به اکانت ویندسکرایب و نمایش سرورهای مجاز همین اکانت (جابه‌جایی با ۱ کلیک).'
+                            : 'Sign into your Windscribe accounts and switch unlocked servers with 1 click.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -234,6 +314,15 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                   onPressed: _busy
                       ? null
                       : () async {
+                          if (!await ensureFreeWindscribeQuota(
+                            context,
+                            widget.settings,
+                            core: widget.core,
+                            existingCount: accounts.length,
+                          )) {
+                            return;
+                          }
+                          if (!context.mounted) return;
                           final next = await showWindscribeAddAccountDialog(
                             context,
                             widget.core,
@@ -247,6 +336,17 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                 ),
               ],
             ),
+            if (widget.showProtocolSelector) ...[
+              const SizedBox(height: 12),
+              // Protocol selector right in Windscribe Servers (defaults to IKEv2 500)
+              _WindscribeProtocolBar(
+                protocol: currentProto,
+                port: currentPort,
+                busy: _busy && _busyId == 'proto',
+                isFa: isFa,
+                onSelect: _selectProtocol,
+              ),
+            ],
             const SizedBox(height: 12),
             if (_loading)
               const Padding(
@@ -262,8 +362,8 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                 ),
                 child: Text(
                   isFa
-                      ? 'هنوز اکانت ویندسکرایب اضافه نکرده‌اید. دکمه «افزودن اکانت» را بزنید تا با نام کاربری و رمز یا فایل کانفیگ ویندسکرایب وارد شوید.'
-                      : 'No Windscribe accounts added yet. Tap Add Account to sign in or import a Windscribe WireGuard/OpenVPN config.',
+                      ? 'هنوز اکانت ویندسکرایب اضافه نکرده‌اید. دکمه «افزودن اکانت» را بزنید و با نام کاربری/رمز یا توکن سشن ویندسکرایب وارد شوید.'
+                      : 'No Windscribe accounts added yet. Tap Add Account to sign in with your Windscribe credentials or session hash.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -291,6 +391,124 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _WindscribeProtocolBar extends StatelessWidget {
+  const _WindscribeProtocolBar({
+    required this.protocol,
+    required this.port,
+    required this.busy,
+    required this.isFa,
+    required this.onSelect,
+  });
+
+  final String protocol;
+  final int port;
+  final bool busy;
+  final bool isFa;
+  final void Function(String protocol, int port) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final options = <(String id, String label, int defaultPort)>[
+      ('ikev2', 'IKEv2 (500)', 500),
+      ('wireguard', 'WireGuard (443)', 443),
+      ('openvpn_udp', 'OpenVPN UDP', 443),
+      ('openvpn_tcp', 'OpenVPN TCP', 443),
+    ];
+    final portChoices = switch (protocol) {
+      'ikev2' => const [500, 4500],
+      'wireguard' => const [443, 53, 1194, 80],
+      'openvpn_udp' => const [443, 1194, 53],
+      'openvpn_tcp' => const [443, 1194],
+      _ => const [500],
+    };
+
+    return Container(
+      key: const Key('windscribe_protocol_selector'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 16, color: scheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isFa
+                      ? 'پروتکل و پورت اتصال ویندسکرایب:'
+                      : 'Windscribe Tunnel Protocol & Port:',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (busy)
+                const SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final opt in options)
+                ChoiceChip(
+                  key: Key('ws_proto_${opt.$1}'),
+                  label: Text(opt.$2),
+                  selected: protocol == opt.$1,
+                  onSelected: busy ? null : (_) => onSelect(opt.$1, opt.$3),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                isFa ? 'پورت:' : 'Port:',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              for (final p in portChoices)
+                ChoiceChip(
+                  key: Key('ws_port_$p'),
+                  label: Text('$p'),
+                  selected: port == p,
+                  onSelected: busy ? null : (_) => onSelect(protocol, p),
+                ),
+            ],
+          ),
+          if (protocol == 'ikev2') ...[
+            const SizedBox(height: 6),
+            Text(
+              isFa
+                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500) است (در ویندوز مستقیم متصل می‌شود؛ اگر در گوشی یا اینترنت شما IKEv2 بسته بود، به WireGuard (443) یا OpenVPN تغییر دهید).'
+                  : 'Default IKEv2 (UDP 500) probes UDP/500 & dials via Windows IPsec; switch to WireGuard (443) or OpenVPN on mobile/filtered links.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -397,11 +615,23 @@ class _WindscribeAccountTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '$quotaLabel · ${account.nodeCount} ${isFa ? "سرور" : "servers"}',
+                          '$quotaLabel · ${account.nodeCount} ${isFa ? "سرور باز" : "unlocked servers"}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
+                        if (account.lastError.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            account.lastError,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.error,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -419,6 +649,28 @@ class _WindscribeAccountTile extends StatelessWidget {
                           visualDensity: VisualDensity.compact,
                         ),
                         child: Text(isFa ? 'فعال‌سازی' : 'Switch'),
+                      ),
+                    if (account.ikev2Username.isNotEmpty)
+                      IconButton(
+                        tooltip: isFa ? 'کپی نام کاربری/رمز IKEv2' : 'Copy IKEv2 Creds',
+                        icon: const Icon(Icons.key_rounded, size: 18),
+                        onPressed: () {
+                          Clipboard.setData(
+                            ClipboardData(
+                              text:
+                                  'User: ${account.ikev2Username}\nPass: ${account.ikev2Password}',
+                            ),
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isFa
+                                    ? 'مشخصات IKEv2 کپی شد'
+                                    : 'IKEv2 credentials copied',
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     if (onRefresh != null)
                       IconButton(
@@ -452,8 +704,8 @@ class _WindscribeAccountTile extends StatelessWidget {
   }
 }
 
-/// Opens a clean dialog letting the user sign into any existing Windscribe account
-/// (with optional 2FA) OR import official Windscribe WireGuard/OpenVPN credentials.
+/// Opens the Windscribe account sign-in dialog (username/password + optional
+/// 2FA + interactive Windscribe puzzle CAPTCHA, OR Session Auth Hash).
 Future<WindscribeState?> showWindscribeAddAccountDialog(
   BuildContext context,
   CoreController core,
@@ -462,6 +714,20 @@ Future<WindscribeState?> showWindscribeAddAccountDialog(
     context: context,
     builder: (ctx) => _WindscribeAddDialog(core: core),
   );
+}
+
+class _WindscribeCaptchaData {
+  _WindscribeCaptchaData({
+    required this.token,
+    required this.backgroundBytes,
+    required this.sliderBytes,
+    required this.top,
+  });
+
+  final String token;
+  final Uint8List backgroundBytes;
+  final Uint8List sliderBytes;
+  final int top;
 }
 
 class _WindscribeAddDialog extends StatefulWidget {
@@ -474,16 +740,22 @@ class _WindscribeAddDialog extends StatefulWidget {
 }
 
 class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
-  int _tab = 0; // 0 = Username + Password, 1 = Official WireGuard/OVPN config
+  int _tab = 0; // 0 = Username + Password, 1 = Windscribe Session Auth Hash
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _twoFaCtrl = TextEditingController();
   final _labelCtrl = TextEditingController();
-  final _cfgCtrl = TextEditingController();
-  bool _isPro = false;
+  final _sessionCtrl = TextEditingController();
   bool _need2Fa = false;
   bool _busy = false;
   String? _err;
+
+  // Interactive human CAPTCHA state when Windscribe asks for slider verification
+  _WindscribeCaptchaData? _captcha;
+  double _sliderNorm = 0.0;
+  final List<double> _trailX = [];
+  final List<double> _trailY = [];
+  double _displayWidth = 274;
 
   @override
   void dispose() {
@@ -491,43 +763,72 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
     _passCtrl.dispose();
     _twoFaCtrl.dispose();
     _labelCtrl.dispose();
-    _cfgCtrl.dispose();
+    _sessionCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool withCaptcha = false}) async {
     setState(() {
       _busy = true;
       _err = null;
     });
     try {
       final WindscribeState st;
-      if (_tab == 0) {
+      if (_tab == 1) {
+        st = await widget.core.windscribeLogin(
+          username: '',
+          password: '',
+          label: _labelCtrl.text.trim(),
+          sessionAuthHash: _sessionCtrl.text.trim(),
+        );
+      } else {
+        final solX = withCaptcha && _captcha != null
+            ? (_sliderNorm * (_displayWidth - 36)).round().toString()
+            : '';
         st = await widget.core.windscribeLogin(
           username: _userCtrl.text.trim(),
           password: _passCtrl.text,
           twoFa: _twoFaCtrl.text.trim(),
           label: _labelCtrl.text.trim(),
-        );
-      } else {
-        st = await widget.core.windscribeImportConfig(
-          label: _labelCtrl.text.trim().isNotEmpty
-              ? _labelCtrl.text.trim()
-              : _userCtrl.text.trim(),
-          username: _userCtrl.text.trim(),
-          configText: _cfgCtrl.text.trim(),
-          isPremium: _isPro,
+          captchaToken: withCaptcha ? (_captcha?.token ?? '') : '',
+          captchaSolution: solX,
+          captchaTrailX: withCaptcha ? List<double>.from(_trailX) : const [],
+          captchaTrailY: withCaptcha ? List<double>.from(_trailY) : const [],
         );
       }
       if (mounted) Navigator.of(context).pop(st);
     } on CoreApiException catch (e) {
       if (mounted) {
+        final code = e.body?['code'] as String? ?? '';
+        if (code == 'captcha_required' && e.body?['captcha'] is Map) {
+          final rawCap = (e.body!['captcha'] as Map).cast<String, Object?>();
+          final bgStr = rawCap['background'] as String? ?? '';
+          final slStr = rawCap['slider'] as String? ?? '';
+          final tok = rawCap['token'] as String? ?? '';
+          final top = (rawCap['top'] as num?)?.toInt() ?? 0;
+          if (bgStr.isNotEmpty && slStr.isNotEmpty && tok.isNotEmpty) {
+            setState(() {
+              _captcha = _WindscribeCaptchaData(
+                token: tok,
+                backgroundBytes: base64Decode(bgStr),
+                sliderBytes: base64Decode(slStr),
+                top: top,
+              );
+              _sliderNorm = 0;
+              _trailX.clear();
+              _trailY.clear();
+              _err = e.message;
+            });
+            return;
+          }
+        }
         setState(() {
           if (e.statusCode == 428 ||
               e.message.toLowerCase().contains('two-factor') ||
               e.message.toLowerCase().contains('2fa')) {
             _need2Fa = true;
           }
+          _captcha = null;
           _err = e.message;
         });
       }
@@ -542,13 +843,14 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
   Widget build(BuildContext context) {
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
     final l = AppLocalizations.of(context);
+    final cap = _captcha;
     return AlertDialog(
       key: const Key('windscribe_add_dialog'),
       title: Text(
         isFa ? 'افزودن اکانت ویندسکرایب' : 'Add Windscribe Account',
       ),
       content: SizedBox(
-        width: 440,
+        width: 420,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -562,7 +864,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                   ),
                   ButtonSegment(
                     value: 1,
-                    label: Text(isFa ? 'فایل / متن کانفیگ' : 'Config Import'),
+                    label: Text(isFa ? 'توکن سشن ویندسکرایب' : 'Session Hash'),
                   ),
                 ],
                 selected: {_tab},
@@ -570,6 +872,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                     ? null
                     : (s) => setState(() {
                         _tab = s.first;
+                        _captcha = null;
                         _err = null;
                       }),
               ),
@@ -578,24 +881,22 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                 controller: _labelCtrl,
                 decoration: InputDecoration(
                   labelText: isFa
-                      ? 'نام دلخواه (مثلاً: اکانت ۱ یا پرو کار)'
+                      ? 'نام دلخواه (مثلاً: اکانت رایگان ۱)'
                       : 'Nickname (optional)',
                   border: const OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _userCtrl,
-                decoration: InputDecoration(
-                  labelText: isFa
-                      ? (_tab == 0
-                            ? 'نام کاربری ویندسکرایب'
-                            : 'نام کاربری (اختیاری)')
-                      : 'Windscribe Username',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
               if (_tab == 0) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _userCtrl,
+                  decoration: InputDecoration(
+                    labelText: isFa
+                        ? 'نام کاربری ویندسکرایب'
+                        : 'Windscribe Username',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _passCtrl,
@@ -615,26 +916,69 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                     ),
                   ),
                 ],
+                if (cap != null) ...[
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, box) {
+                      final w = math.min(274.0, box.maxWidth);
+                      _displayWidth = w;
+                      final sliderX = _sliderNorm * (w - 44);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: SizedBox(
+                              width: w,
+                              child: Stack(
+                                children: [
+                                  Image.memory(
+                                    cap.backgroundBytes,
+                                    width: w,
+                                    fit: BoxFit.fitWidth,
+                                  ),
+                                  Positioned(
+                                    left: sliderX,
+                                    top: (cap.top * (w / 274.0)).clamp(0.0, 180.0),
+                                    child: Image.memory(
+                                      cap.sliderBytes,
+                                      width: 44 * (w / 274.0),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Slider(
+                            value: _sliderNorm,
+                            onChanged: _busy
+                                ? null
+                                : (v) {
+                                    setState(() => _sliderNorm = v);
+                                    if (_trailX.length < 50) {
+                                      _trailX.add(v * w);
+                                      _trailY.add(cap.top.toDouble());
+                                    }
+                                  },
+                            onChangeEnd: _busy
+                                ? null
+                                : (_) => _submit(withCaptcha: true),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
               ] else ...[
                 const SizedBox(height: 10),
                 TextField(
-                  controller: _cfgCtrl,
-                  minLines: 4,
-                  maxLines: 7,
+                  controller: _sessionCtrl,
                   decoration: InputDecoration(
                     labelText: isFa
-                        ? 'متن کانفیگ رسمی WireGuard یا OpenVPN ویندسکرایب'
-                        : 'Windscribe WireGuard (.conf) or .ovpn text',
+                        ? 'کد سشن ویندسکرایب (session_auth_hash)'
+                        : 'Windscribe session_auth_hash',
+                    hintText: 'e.g. a1b2c3d4:...',
                     border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: _isPro,
-                  onChanged: _busy ? null : (v) => setState(() => _isPro = v),
-                  title: Text(
-                    isFa ? 'این اکانت Pro است (نامحدود)' : 'Pro Account (Unlimited)',
                   ),
                 ),
               ],
@@ -656,7 +1000,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
         ),
         FilledButton(
           key: const Key('windscribe_submit_btn'),
-          onPressed: _busy ? null : _submit,
+          onPressed: _busy ? null : () => _submit(withCaptcha: cap != null),
           child: _busy
               ? const SizedBox.square(
                   dimension: 18,

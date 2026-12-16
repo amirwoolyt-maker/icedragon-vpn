@@ -635,3 +635,77 @@ func TestEgressDetourAndTunnelDNSAndSSTrailingSlash(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenVPNLegacyCipherTranslatesToDataCiphersAndIKEv2UDPPing(t *testing.T) {
+	// 1. Verify OpenVPN .ovpn with `cipher AES-256-CBC` builds valid sing-box options
+	// in `tls` mode (moving `cipher` into `data_ciphers_fallback` / `data_ciphers`,
+	// which sing-box 1.14+ requires instead of failing on `cipher`!).
+	ovpnRaw := strings.Join([]string{
+		"client",
+		"dev tun",
+		"proto udp",
+		"remote 198.51.100.88 1194",
+		"cipher AES-256-CBC",
+		"auth SHA256",
+		"comp-lzo no",
+		"<ca>",
+		"-----BEGIN CERTIFICATE-----",
+		"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+		"-----END CERTIFICATE-----",
+		"</ca>",
+	}, "\n")
+	parsed, err := ParseInput(ovpnRaw)
+	if err != nil || len(parsed) != 1 || parsed[0].Protocol != ProtoOpenVPN {
+		t.Fatalf("ParseInput(.ovpn) failed: err=%v parsed=%+v", err, parsed)
+	}
+	ep, err := buildOpenVPNEndpoint(parsed[0])
+	if err != nil {
+		t.Fatalf("buildOpenVPNEndpoint failed: %v", err)
+	}
+	ovOpts, ok := ep.Options.(*option.OpenVPNClientEndpointOptions)
+	if !ok {
+		t.Fatalf("unexpected OpenVPN endpoint options type: %T", ep.Options)
+	}
+	if ovOpts.Cipher != "" {
+		t.Fatalf("expected OpenVPN TLS mode Cipher field to be cleared for sing-box, got %q", ovOpts.Cipher)
+	}
+	if ovOpts.DataCiphersFallback != "AES-256-CBC" || len(ovOpts.DataCiphers) == 0 {
+		t.Fatalf("expected cipher translated into DataCiphersFallback/DataCiphers, got fallback=%q list=%v", ovOpts.DataCiphersFallback, ovOpts.DataCiphers)
+	}
+	if parsed[0].OpenVPN.CompressionLZO != "no" {
+		t.Fatalf("expected comp-lzo parsed cleanly, got %q", parsed[0].OpenVPN.CompressionLZO)
+	}
+
+	// 2. Verify RFC 7296 IKE_SA_INIT UDP probe measures real loopback UDP responder RTT.
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 512)
+		n, addr, rerr := pc.ReadFrom(buf)
+		if rerr != nil || n < 28 {
+			return
+		}
+		var reply [36]byte
+		copy(reply[:8], buf[:8])   // Echo Initiator SPI
+		reply[16] = 41             // Notify
+		reply[17] = 0x20           // IKEv2
+		reply[18] = 34             // IKE_SA_INIT
+		reply[19] = 0x20           // Response flag
+		binary.BigEndian.PutUint32(reply[24:28], uint32(len(reply)))
+		_, _ = pc.WriteTo(reply[:], addr)
+	}()
+	addr := pc.LocalAddr().(*net.UDPAddr)
+	ikeProf := Profile{
+		ID:       "ws_ike_test",
+		Name:     "Windscribe IKEv2",
+		Protocol: ProtoIKEv2,
+		Server:   "127.0.0.1",
+		Port:     addr.Port,
+	}
+	if rtt := PingProfile(context.Background(), ikeProf, ""); rtt <= 0 {
+		t.Fatalf("expected positive RTT from live IKEv2 UDP probe, got %d", rtt)
+	}
+}

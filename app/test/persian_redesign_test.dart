@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:icedragon_vpn/app_settings.dart';
 import 'package:icedragon_vpn/core/core_controller.dart';
 import 'package:icedragon_vpn/l10n/app_localizations.dart';
+import 'package:icedragon_vpn/mobile/connection_timer.dart';
 import 'package:icedragon_vpn/mobile/dns_catalog.dart';
 import 'package:icedragon_vpn/ui/achaemenid_symbols.dart';
 import 'package:icedragon_vpn/ui/app.dart';
+import 'package:icedragon_vpn/ui/browser_signin.dart';
 import 'package:icedragon_vpn/ui/multi_engine_sections.dart';
 import 'package:icedragon_vpn/ui/persian_theme_widgets.dart';
 import 'package:icedragon_vpn/ui/pro_page.dart';
@@ -751,26 +753,171 @@ void main() {
 
       await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(0), 'Free Account 1');
-      await tester.enterText(find.byType(TextField).at(1), 'free_user1');
-      await tester.enterText(find.byType(TextField).at(2), 'secret1');
+      // Windscribe dialog must NOT allow config / V2Ray import anymore.
+      expect(find.textContaining('فایل / متن کانفیگ'), findsNothing);
+      final wsFields = find.descendant(
+        of: find.byKey(const Key('windscribe_add_dialog')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(wsFields.at(0), 'Free Account 1');
+      await tester.enterText(wsFields.at(1), 'free_user1');
+      await tester.enterText(wsFields.at(2), 'secret1');
       await tester.tap(find.byKey(const Key('windscribe_submit_btn')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(0), 'Pro Account 2');
-      await tester.enterText(find.byType(TextField).at(1), 'pro_user2');
-      await tester.enterText(find.byType(TextField).at(2), 'secret2');
+      final wsFields2 = find.descendant(
+        of: find.byKey(const Key('windscribe_add_dialog')),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(wsFields2.at(0), 'Pro Account 2');
+      await tester.enterText(wsFields2.at(1), 'pro_user2');
+      await tester.enterText(wsFields2.at(2), 'secret2');
       await tester.tap(find.byKey(const Key('windscribe_submit_btn')));
       await tester.pumpAndSettle();
 
       expect(api.windscribeAccountsList.length, 2);
+      // 3rd Windscribe account must hit Free-tier 2-account limit dialog
+      await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('windscribe_limit_dialog')), findsOneWidget);
+      await tester.tap(find.text('بستن'));
+      await tester.pumpAndSettle();
+
+      // Switch active account & switch protocol from default IKEv2 to WireGuard
       expect(find.byKey(const Key('windscribe_switch_ws_1')), findsOneWidget);
       await tester.tap(find.byKey(const Key('windscribe_switch_ws_1')));
       await tester.pumpAndSettle();
       expect(api.activeWindscribeId, 'ws_1');
       expect(settings.stagedVpnEngine, 'profiles');
+
+      expect(find.byKey(const Key('ws_proto_ikev2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('ws_proto_wireguard')));
+      await tester.pumpAndSettle();
+      expect(api.windscribeProtocol, 'wireguard');
+
+      // Windscribe per-tab fastest-connect button is available (scroll down past accounts card if needed)
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('servers_windscribe_connect_fastest_btn')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.byKey(const Key('servers_windscribe_connect_fastest_btn')),
+        findsOneWidget,
+      );
+      // Tapping Windscribe fastest-connect must ping and connect Windscribe profile
+      await tester.tap(
+        find.byKey(const Key('servers_windscribe_connect_fastest_btn')),
+      );
+      await tester.pumpAndSettle();
+      expect(api.on, isTrue);
+      expect(api.engineMode, 'profiles');
+      expect(api.activeProfileId, 'ws_ws_1_de');
+
+      // Also verify "All" tab compares latencies fairly and connects a faster non-Mozilla profile
+      api.on = false;
+      api.engineMode = 'mozilla';
+      api.activeProfileId = '';
+      settings.update(stagedVpnEngine: 'mozilla', stagedProfileId: '');
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('server_tab_all')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const Key('server_tab_all')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('servers_all_connect_fastest_btn')),
+      );
+      await tester.tap(find.byKey(const Key('servers_all_connect_fastest_btn')));
+      await tester.pumpAndSettle();
+      expect(api.on, isTrue);
+      expect(api.engineMode, 'profiles');
+      expect(api.activeProfileId, 'ws_ws_1_de');
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'Custom timer minutes, Mozilla Free 2-account limit, and ProPage comparison/coin options work cleanly',
+    (tester) async {
+      final api = FakeApi();
+      final settings = AppSettings()
+        ..language = 'fa'
+        ..proActive = true
+        ..proLicenseCode = 'ICE-PRO-1111-2222'
+        ..proIsLifetime = true;
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      core.start();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  ElevatedButton(
+                    key: const Key('open_timer_btn'),
+                    onPressed: () => showConnectionTimerSheet(
+                      context: ctx,
+                      settings: settings,
+                      core: core,
+                    ),
+                    child: const Text('Timer'),
+                  ),
+                  ElevatedButton(
+                    key: const Key('try_add_moz_btn'),
+                    onPressed: () {
+                      settings.proActive = false;
+                      startAddAccount(ctx, core, settings);
+                    },
+                    child: const Text('Moz'),
+                  ),
+                  Expanded(child: ProPage(settings: settings, core: core)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // ProPage renders new comparison card
+      expect(find.byKey(const Key('pro_quota_comparison_card')), findsOneWidget);
+
+      // Custom minutes timer sets exact 45-minute countdown
+      await tester.tap(find.byKey(const Key('open_timer_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('timer_custom_minutes_field')),
+        '45',
+      );
+      await tester.tap(find.byKey(const Key('timer_start_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        settings.connectionTimerEndMillis,
+        greaterThan(DateTime.now().millisecondsSinceEpoch + 40 * 60 * 1000),
+      );
+      ConnectionTimerManager.cancel(settings);
+
+      // 3rd Mozilla account on Free triggers mozilla_limit_dialog
+      await tester.tap(find.byKey(const Key('try_add_moz_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mozilla_limit_dialog')), findsOneWidget);
+      await tester.tap(find.text('بستن'));
+      await tester.pumpAndSettle();
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

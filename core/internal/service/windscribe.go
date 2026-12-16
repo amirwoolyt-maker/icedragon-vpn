@@ -24,6 +24,8 @@ type windscribeAccountView struct {
 	Source        string  `json:"source"`
 	Active        bool    `json:"active"`
 	HasSession    bool    `json:"has_session"`
+	IKEv2Username string  `json:"ikev2_username,omitempty"`
+	IKEv2Password string  `json:"ikev2_password,omitempty"`
 	LastError     string  `json:"last_error,omitempty"`
 	AddedAt       string  `json:"added_at,omitempty"`
 	LastCheckedAt string  `json:"last_checked_at,omitempty"`
@@ -46,21 +48,23 @@ func makeWindscribeView(acc windscribe.Account, activeID string) windscribeAccou
 		src = "api"
 	}
 	v := windscribeAccountView{
-		ID:          acc.ID,
-		Username:    acc.Username,
-		Label:       acc.Label,
-		DisplayName: acc.DisplayName(),
-		IsPremium:   acc.IsPremium,
-		Status:      acc.Status,
-		TrafficUsed: acc.TrafficUsed,
-		TrafficMax:  acc.TrafficMax,
-		UsedPercent: pct,
-		ResetDate:   acc.ResetDate,
-		NodeCount:   nodeCount,
-		Source:      src,
-		Active:      acc.ID == activeID,
-		HasSession:  strings.TrimSpace(acc.SessionAuthHash) != "",
-		LastError:   acc.LastError,
+		ID:            acc.ID,
+		Username:      acc.Username,
+		Label:         acc.Label,
+		DisplayName:   acc.DisplayName(),
+		IsPremium:     acc.IsPremium,
+		Status:        acc.Status,
+		TrafficUsed:   acc.TrafficUsed,
+		TrafficMax:    acc.TrafficMax,
+		UsedPercent:   pct,
+		ResetDate:     acc.ResetDate,
+		NodeCount:     nodeCount,
+		Source:        src,
+		Active:        acc.ID == activeID,
+		HasSession:    strings.TrimSpace(acc.SessionAuthHash) != "",
+		IKEv2Username: acc.IKEv2Username,
+		IKEv2Password: acc.IKEv2Password,
+		LastError:     acc.LastError,
 	}
 	if !acc.AddedAt.IsZero() {
 		v.AddedAt = acc.AddedAt.Format("2006-01-02T15:04:05Z07:00")
@@ -96,6 +100,8 @@ func (s *dashboardServer) writeWindscribeState(w http.ResponseWriter, cfg config
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accounts":    views,
 		"active_id":   cfg.ActiveWindscribeID,
+		"protocol":    cfg.EffectiveWindscribeProtocol(),
+		"port":        cfg.EffectiveWindscribePort(),
 		"profiles":    cfg.Profiles,
 		"added_nodes": addedNodes,
 	})
@@ -111,7 +117,12 @@ func syncWindscribeProfiles(cfg *config.Config) int {
 		active = &cfg.WindscribeAccounts[0]
 	}
 	wasWindscribeProfile := strings.HasPrefix(cfg.ActiveProfileID, "ws_")
-	cfg.Profiles = windscribe.MergeActiveAccountProfiles(cfg.Profiles, active)
+	cfg.Profiles = windscribe.MergeActiveAccountProfilesWithProtocol(
+		cfg.Profiles,
+		active,
+		cfg.EffectiveWindscribeProtocol(),
+		cfg.EffectiveWindscribePort(),
+	)
 	wsProfiles := 0
 	var firstWS string
 	stillExists := false
@@ -143,18 +154,42 @@ func (s *dashboardServer) handleWindscribeList(w http.ResponseWriter, r *http.Re
 
 func (s *dashboardServer) handleWindscribeLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		TwoFA    string `json:"two_fa"`
-		Label    string `json:"label"`
-		Activate *bool  `json:"activate"`
+		Username        string    `json:"username"`
+		Password        string    `json:"password"`
+		TwoFA           string    `json:"two_fa"`
+		Label           string    `json:"label"`
+		SessionAuthHash string    `json:"session_auth_hash"`
+		CaptchaToken    string    `json:"captcha_token"`
+		CaptchaSolution string    `json:"captcha_solution"`
+		CaptchaTrailX   []float64 `json:"captcha_trail_x"`
+		CaptchaTrailY   []float64 `json:"captcha_trail_y"`
+		Activate        *bool     `json:"activate"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	cl := newWindscribeClient()
-	acc, err := cl.Login(r.Context(), in.Username, in.Password, in.TwoFA, in.Label)
+	acc, err := cl.LoginWithOptions(r.Context(), windscribe.LoginInput{
+		Username:        in.Username,
+		Password:        in.Password,
+		TwoFA:           in.TwoFA,
+		Label:           in.Label,
+		SessionAuthHash: in.SessionAuthHash,
+		CaptchaToken:    in.CaptchaToken,
+		CaptchaSolution: in.CaptchaSolution,
+		CaptchaTrailX:   in.CaptchaTrailX,
+		CaptchaTrailY:   in.CaptchaTrailY,
+	})
 	if err != nil {
+		var capErr *windscribe.CaptchaError
+		if errors.As(err, &capErr) {
+			writeJSON(w, http.StatusPreconditionRequired, map[string]any{
+				"error":   capErr.Error(),
+				"code":    "captcha_required",
+				"captcha": capErr.Challenge,
+			})
+			return
+		}
 		code := http.StatusBadRequest
 		if errors.Is(err, windscribe.ErrTwoFactorRequired) {
 			code = http.StatusPreconditionRequired
@@ -198,6 +233,30 @@ func (s *dashboardServer) handleWindscribeImport(w http.ResponseWriter, r *http.
 	if in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == "" {
 		cfg.ActiveWindscribeID = acc.ID
 	}
+	added := syncWindscribeProfiles(&cfg)
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}
+
+func (s *dashboardServer) handleWindscribeProtocol(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Protocol string `json:"protocol"`
+		Port     int    `json:"port"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	proto := windscribe.NormalizeProtocol(in.Protocol)
+	port := in.Port
+	if port <= 0 {
+		port = windscribe.DefaultPortForProtocol(proto)
+	}
+	cfg := s.d.config()
+	cfg.WindscribeProtocol = proto
+	cfg.WindscribePort = port
 	added := syncWindscribeProfiles(&cfg)
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

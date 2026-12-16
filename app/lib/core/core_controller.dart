@@ -565,12 +565,14 @@ class CoreController extends ChangeNotifier {
   Future<String> pingProfiles({
     String probeUrl = '',
     bool autoSelect = false,
+    List<String> ids = const [],
   }) async {
     var fastest = '';
     await _act(() async {
       fastest = await _require().pingProfiles(
         probeUrl: probeUrl,
         autoSelect: autoSelect,
+        ids: ids,
       );
     });
     return fastest;
@@ -595,6 +597,11 @@ class CoreController extends ChangeNotifier {
     required String password,
     String twoFa = '',
     String label = '',
+    String sessionAuthHash = '',
+    String captchaToken = '',
+    String captchaSolution = '',
+    List<double> captchaTrailX = const [],
+    List<double> captchaTrailY = const [],
     bool activate = true,
   }) async {
     late WindscribeState st;
@@ -604,7 +611,26 @@ class CoreController extends ChangeNotifier {
         password: password,
         twoFa: twoFa,
         label: label,
+        sessionAuthHash: sessionAuthHash,
+        captchaToken: captchaToken,
+        captchaSolution: captchaSolution,
+        captchaTrailX: captchaTrailX,
+        captchaTrailY: captchaTrailY,
         activate: activate,
+      );
+    });
+    return st;
+  }
+
+  Future<WindscribeState> setWindscribeProtocol({
+    required String protocol,
+    int port = 0,
+  }) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().setWindscribeProtocol(
+        protocol: protocol,
+        port: port,
       );
     });
     return st;

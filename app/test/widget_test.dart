@@ -541,9 +541,13 @@ class FakeApi implements CoreApi {
   Future<String> pingProfiles({
     String probeUrl = '',
     bool autoSelect = false,
+    List<String> ids = const [],
   }) async {
     for (var i = 0; i < storedProfiles.length; i++) {
-      storedProfiles[i]['latency_ms'] = 30 + i * 10;
+      final id = storedProfiles[i]['id'] as String? ?? '';
+      if (ids.isEmpty || ids.contains(id)) {
+        storedProfiles[i]['latency_ms'] = 30 + i * 10;
+      }
     }
     if (storedProfiles.isEmpty) return '';
     if (autoSelect) activeProfileId = storedProfiles.first['id'] as String;
@@ -613,14 +617,22 @@ class FakeApi implements CoreApi {
     required String password,
     String twoFa = '',
     String label = '',
+    String sessionAuthHash = '',
+    String captchaToken = '',
+    String captchaSolution = '',
+    List<double> captchaTrailX = const [],
+    List<double> captchaTrailY = const [],
     bool activate = true,
   }) async {
+    final effUser = username.isNotEmpty
+        ? username
+        : (sessionAuthHash.isNotEmpty ? 'sess_${windscribeAccountsList.length + 1}' : 'ws');
     final id = 'ws_${windscribeAccountsList.length + 1}';
-    final disp = label.isNotEmpty ? label : username;
-    final isPrem = username.contains('pro');
+    final disp = label.isNotEmpty ? label : effUser;
+    final isPrem = effUser.contains('pro');
     windscribeAccountsList.add({
       'id': id,
-      'username': username,
+      'username': effUser,
       'label': label,
       'display_name': disp,
       'is_premium': isPrem,
@@ -637,6 +649,29 @@ class FakeApi implements CoreApi {
       _syncWindscribeNodes(disp, isPrem);
     }
     return _windscribeSnapshot();
+  }
+
+  String windscribeProtocol = 'ikev2';
+  int windscribePort = 500;
+
+  @override
+  Future<WindscribeState> setWindscribeProtocol({
+    required String protocol,
+    int port = 0,
+  }) async {
+    windscribeProtocol = protocol;
+    if (port > 0) windscribePort = port;
+    return WindscribeState.fromJson({
+      'accounts': [
+        for (final acc in windscribeAccountsList)
+          {...acc, 'active': acc['id'] == activeWindscribeId},
+      ],
+      'active_id': activeWindscribeId,
+      'protocol': windscribeProtocol,
+      'port': windscribePort,
+      'added_nodes': storedProfiles.where((p) => p['source'] == 'windscribe').length,
+      'profiles': storedProfiles,
+    });
   }
 
   @override
@@ -803,6 +838,13 @@ class FakeApi implements CoreApi {
       udpServers: const ['1.1.1.1'],
       fallbackReason: '',
     );
+  }
+
+  int proxyRestarts = 0;
+
+  @override
+  Future<void> restartProxy() async {
+    proxyRestarts++;
   }
 
   @override

@@ -33,6 +33,7 @@ class ProPage extends StatefulWidget {
 class _ProPageState extends State<ProPage> {
   final _codeController = TextEditingController();
   int? _expandedPlan;
+  String _selectedPayCoin = 'TRX';
   bool _animatingPlan = false;
   bool _submitting = false;
 
@@ -164,6 +165,22 @@ class _ProPageState extends State<ProPage> {
 
     final isFa = widget.settings.language == 'fa';
     final features = [
+      (
+        Icons.air_rounded,
+        isFa ? 'حساب‌های نامحدود ویندسکرایب (Free & Pro)' : 'Unlimited Windscribe Accounts',
+        isFa
+            ? 'رایگان: حداکثر ${AppSettings.maxFreeWindscribeAccounts} اکانت | Pro: نامحدود + انتخاب IKEv2 / WireGuard / OVPN'
+            : 'Free tier limited to ${AppSettings.maxFreeWindscribeAccounts} accounts · Pro unlocks unlimited accounts',
+        null,
+      ),
+      (
+        Icons.vpn_key_rounded,
+        isFa ? 'حساب‌های نامحدود موزیلا VPN (چرخش خودکار حجم)' : 'Unlimited Mozilla VPN Accounts',
+        isFa
+            ? 'رایگان: حداکثر ${AppSettings.maxFreeMozillaAccounts} اکانت | Pro: نامحدود و جابه‌جایی خودکار هنگام پر شدن حجم'
+            : 'Free tier limited to ${AppSettings.maxFreeMozillaAccounts} accounts · Pro unlocks unlimited accounts',
+        null,
+      ),
       (
         Icons.send_rounded,
         isFa ? 'ساخت و استفاده نامحدود از پروکسی تلگرام' : 'Unlimited Telegram Proxies',
@@ -345,8 +362,11 @@ class _ProPageState extends State<ProPage> {
                   settings: widget.settings,
                   strings: strings,
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 14),
               ],
+
+              _FreeVsProQuotaSummary(isFa: isFa, isPro: isPro),
+              const SizedBox(height: 18),
 
               Text(strings.proAvailable, style: theme.textTheme.titleMedium),
               const SizedBox(height: 10),
@@ -425,11 +445,44 @@ class _ProPageState extends State<ProPage> {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: const Color(0x4475CFFF)),
                       ),
-                      child: Text(
-                        plans[i].$4,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: const Color(0xFFE2E8F0),
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            plans[i].$4,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                isFa ? 'ارز پرداخت در ربات:' : 'Pay via Telegram bot:',
+                                style: theme.textTheme.labelMedium?.copyWith(color: p.goldAccent),
+                              ),
+                              for (final coin in const ['TRX', 'BNB', 'TON'])
+                                ChoiceChip(
+                                  label: Text(coin),
+                                  selected: _selectedPayCoin == coin,
+                                  onSelected: (_) => setState(() => _selectedPayCoin = coin),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          FilledButton.tonalIcon(
+                            onPressed: () => openUrl(proPurchaseUrl),
+                            icon: const Icon(Icons.send_rounded, size: 18),
+                            label: Text(
+                              isFa
+                                  ? 'خرید ${plans[i].$1} (${plans[i].$3}) با $_selectedPayCoin از ربات تلگرام'
+                                  : 'Buy ${plans[i].$1} (${plans[i].$3}) with $_selectedPayCoin in Bot',
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   );
@@ -1015,4 +1068,144 @@ Future<bool> ensureFreeTgProxyUseAllowed(
         : 'Only the first 3 proxies are active in the Free plan. Activate Pro to unlock and use all proxies.',
   );
   return false;
+}
+
+/// Checks whether adding another Windscribe account fits within Free tier's 2-account limit.
+Future<bool> ensureFreeWindscribeQuota(
+  BuildContext context,
+  AppSettings? settings, {
+  CoreController? core,
+  required int existingCount,
+}) async {
+  if (settings == null || settings.proActive || existingCount < AppSettings.maxFreeWindscribeAccounts) {
+    return true;
+  }
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showProLimitDialog(
+    context,
+    settings,
+    core: core,
+    dialogKey: 'windscribe_limit_dialog',
+    title: isFa ? 'محدودیت ۲ اکانت ویندسکرایب (رایگان)' : 'Free 2-Windscribe Account Limit',
+    message: isFa
+        ? 'در نسخه رایگان حداکثر ${AppSettings.maxFreeWindscribeAccounts} اکانت ویندسکرایب قابل افزودن است. برای افزودن نامحدود اکانت‌ها و جابه‌جایی سریع بین ده‌ها اکانت، اشتراک Pro را فعال کنید.'
+        : 'Free tier allows up to ${AppSettings.maxFreeWindscribeAccounts} Windscribe accounts. Upgrade to Pro to save unlimited accounts.',
+  );
+  return false;
+}
+
+/// Checks whether adding another Mozilla VPN account fits within Free tier's 2-account limit.
+Future<bool> ensureFreeMozillaQuota(
+  BuildContext context,
+  AppSettings? settings, {
+  CoreController? core,
+  required int existingCount,
+}) async {
+  if (settings == null || settings.proActive || existingCount < AppSettings.maxFreeMozillaAccounts) {
+    return true;
+  }
+  final isFa = Localizations.localeOf(context).languageCode == 'fa';
+  await showProLimitDialog(
+    context,
+    settings,
+    core: core,
+    dialogKey: 'mozilla_limit_dialog',
+    title: isFa ? 'محدودیت ۲ اکانت موزیلا (رایگان)' : 'Free 2-Mozilla Account Limit',
+    message: isFa
+        ? 'در نسخه رایگان حداکثر ${AppSettings.maxFreeMozillaAccounts} اکانت موزیلا قابل ثبت است. با خرید اشتراک Pro می‌توانید اکانت‌های نامحدود اضافه کنید تا ترافیک هیچ‌وقت تمام نشود.'
+        : 'Free tier allows up to ${AppSettings.maxFreeMozillaAccounts} Mozilla accounts. Upgrade to Pro for unlimited multi-account rotation.',
+  );
+  return false;
+}
+
+class _FreeVsProQuotaSummary extends StatelessWidget {
+  const _FreeVsProQuotaSummary({required this.isFa, required this.isPro});
+
+  final bool isFa;
+  final bool isPro;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PersianColors.of(context);
+    final theme = Theme.of(context);
+    final rows = [
+      (
+        isFa ? 'ویندسکرایب' : 'Windscribe',
+        isFa ? 'حداکثر ۲ اکانت' : 'Max 2 accounts',
+        isFa ? 'نامحدود ∞' : 'Unlimited ∞',
+      ),
+      (
+        isFa ? 'موزیلا VPN' : 'Mozilla VPN',
+        isFa ? 'حداکثر ۲ اکانت' : 'Max 2 accounts',
+        isFa ? 'نامحدود ∞' : 'Unlimited ∞',
+      ),
+      (
+        isFa ? 'پروکسی تلگرام' : 'Telegram Proxy',
+        isFa ? 'حداکثر ۳ عدد' : 'Max 3 proxies',
+        isFa ? 'نامحدود ∞' : 'Unlimited ∞',
+      ),
+      (
+        isFa ? 'WARP / MASQUE' : 'Cloudflare WARP',
+        isFa ? 'روزی ۱ بار' : '1 per day',
+        isFa ? 'نامحدود ∞' : 'Unlimited ∞',
+      ),
+    ];
+    return Container(
+      key: const Key('pro_quota_comparison_card'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.stoneSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.goldAccent.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.compare_arrows_rounded, size: 18, color: p.goldAccent),
+              const SizedBox(width: 8),
+              Text(
+                isFa ? 'مقایسه نسخه رایگان و Pro' : 'Free vs Pro Quotas',
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 12, color: p.stoneBorder.withValues(alpha: 0.4)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(rows[i].$1, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                Text(
+                  rows[i].$2,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: p.textMuted,
+                    decoration: isPro ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: (isPro ? p.emeraldActive : p.goldAccent).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    rows[i].$3,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: isPro ? p.emeraldActive : p.goldAccent,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

@@ -13,6 +13,7 @@ import '../core/core_api.dart';
 import '../core/core_controller.dart';
 import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
+import 'pro_page.dart';
 import 'signin_dialog.dart';
 import 'widgets.dart';
 
@@ -29,13 +30,27 @@ bool _windowsEnvironmentReady = false;
 int _windowsProxyPort = 0;
 
 /// Adds an account the way the settings say: through the browser page
-/// where that works, else with the email and password form.
+/// where that works, else with the email and password form. Free tier allows
+/// up to [AppSettings.maxFreeMozillaAccounts] accounts; re-signing an existing
+/// expired account ([email] non-empty) bypasses the creation cap.
 Future<void> startAddAccount(
   BuildContext context,
   CoreController core,
   AppSettings settings, {
   String email = '',
 }) async {
+  if (email.trim().isEmpty) {
+    final existing = core.accounts?.accounts.length ?? 0;
+    if (!await ensureFreeMozillaQuota(
+      context,
+      settings,
+      core: core,
+      existingCount: existing,
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
+  }
   if (settings.signInMethod == SignInMethod.browser && browserSignInSupported) {
     await _openBrowserSignIn(
       Navigator.of(context, rootNavigator: true),

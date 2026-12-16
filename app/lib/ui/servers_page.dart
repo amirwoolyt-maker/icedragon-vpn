@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import '../core/android_core.dart';
 import '../core/core_api.dart';
 import '../core/core_controller.dart';
 import '../core/models.dart';
@@ -163,19 +165,114 @@ class _ServersPageState extends State<ServersPage> {
       );
   }
 
+  List<String>? _targetProfileIdsForTab(List<VpnProfile> all) {
+    return switch (_tab) {
+      _ServerSectionTab.mozilla => null,
+      _ServerSectionTab.all => const <String>[],
+      _ServerSectionTab.windscribe => [
+        for (final p in all)
+          if (_isWindscribe(p)) p.id,
+      ],
+      _ServerSectionTab.warp => [
+        for (final p in all)
+          if (_isWarpFamily(p) && !_isWindscribe(p)) p.id,
+      ],
+      _ServerSectionTab.v2ray => [
+        for (final p in all)
+          if (!_isWarpFamily(p) && !_isWindscribe(p)) p.id,
+      ],
+    };
+  }
+
+  bool _matchesTabProfile(VpnProfile p) {
+    return switch (_tab) {
+      _ServerSectionTab.all => true,
+      _ServerSectionTab.mozilla => false,
+      _ServerSectionTab.windscribe => _isWindscribe(p),
+      _ServerSectionTab.warp => _isWarpFamily(p) && !_isWindscribe(p),
+      _ServerSectionTab.v2ray => !_isWarpFamily(p) && !_isWindscribe(p),
+    };
+  }
+
+  Future<void> _connectFastestProfile(VpnProfile chosen) async {
+    widget.settings.update(
+      homeConnectionMode: 'vpn',
+      homeDnsEnabled: false,
+      stagedVpnEngine: 'profiles',
+      stagedProfileId: chosen.id,
+      stagedProfileName: chosen.name,
+      stagedProfileProtocol: chosen.protocol,
+      stagedProfileCountryCode: chosen.countryCode,
+      stagedProfileLatencyMs: chosen.latencyMs,
+    );
+    if (Platform.isAndroid) {
+      if (await AndroidCore.isDnsOnly()) {
+        await AndroidCore.setDnsOn(false);
+      }
+      await AndroidCore.setMode('vpn');
+    }
+    final wasOn = _core.status?.proxyOn ?? false;
+    await _core.activateProfile(chosen.id, engineMode: 'profiles');
+    if (wasOn) {
+      await _core.restartProxy();
+    } else {
+      await _core.setOn(true, browserProxy: false);
+    }
+    await _core.refresh();
+  }
+
+  Future<void> _connectFastestMozilla(Location chosen) async {
+    widget.settings.update(
+      homeConnectionMode: 'vpn',
+      homeDnsEnabled: false,
+      stagedVpnEngine: 'mozilla',
+      stagedMozillaCountry: chosen.code,
+    );
+    if (Platform.isAndroid) {
+      if (await AndroidCore.isDnsOnly()) {
+        await AndroidCore.setDnsOn(false);
+      }
+      await AndroidCore.setMode('vpn');
+    }
+    final wasOn = _core.status?.proxyOn ?? false;
+    final currentEngine = _core.status?.engineMode ?? 'mozilla';
+    if (currentEngine != 'mozilla') {
+      await _core.activateProfile('', engineMode: 'mozilla');
+    }
+    await _core.setLocation(chosen.code == 'REC' ? '' : chosen.code);
+    if (wasOn) {
+      await _core.restartProxy();
+    } else {
+      await _core.setOn(true, browserProxy: false);
+    }
+    await _core.refresh();
+  }
+
   Future<void> _test() async {
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
     ];
-    final hasProfiles = (_profileList?.profiles ?? const []).isNotEmpty;
+    final includeMozilla =
+        !_noAccounts &&
+        codes.isNotEmpty &&
+        (_tab == _ServerSectionTab.all || _tab == _ServerSectionTab.mozilla);
+    final targetIds = _targetProfileIdsForTab(
+      _profileList?.profiles ?? const <VpnProfile>[],
+    );
+    final hasTargetProfiles =
+        targetIds != null &&
+        (_tab != _ServerSectionTab.all
+            ? targetIds.isNotEmpty
+            : (_profileList?.profiles ?? const []).isNotEmpty);
+
     setState(() {
       _testing = true;
       _summary = null;
     });
     try {
       await Future.wait([
-        if (!_noAccounts && codes.isNotEmpty)
+        if (includeMozilla)
           _core.call((api) => api.pingLocations(codes)).then((result) {
             LocationPingCache.recordAll(result.locations);
             final tested = {for (final loc in result.locations) loc.code: loc};
@@ -190,8 +287,10 @@ class _ServersPageState extends State<ServersPage> {
               _summary = l.delaySummary(answered, result.locations.length);
             });
           }),
-        if (hasProfiles)
-          _core.pingProfiles(autoSelect: false).then((_) => _refreshProfilesOnly()),
+        if (hasTargetProfiles)
+          _core
+              .pingProfiles(autoSelect: false, ids: targetIds)
+              .then((_) => _refreshProfilesOnly()),
       ]);
     } on CoreApiException {
       if (mounted) showError(context, l.delayTestFailed);
@@ -206,6 +305,19 @@ class _ServersPageState extends State<ServersPage> {
     if (_testing || _findingFastest || _busy != null) return;
     final l = AppLocalizations.of(context);
     final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final includeMozilla =
+        !_noAccounts &&
+        (_tab == _ServerSectionTab.all || _tab == _ServerSectionTab.mozilla) &&
+        (_locations != null && _locations!.isNotEmpty);
+    final targetIds = _targetProfileIdsForTab(
+      _profileList?.profiles ?? const <VpnProfile>[],
+    );
+    final hasTargetProfiles =
+        targetIds != null &&
+        (_tab != _ServerSectionTab.all
+            ? targetIds.isNotEmpty
+            : (_profileList?.profiles ?? const []).isNotEmpty);
+
     setState(() {
       _findingFastest = true;
       _testing = true;
@@ -215,7 +327,7 @@ class _ServersPageState extends State<ServersPage> {
       Location? bestMoz;
       VpnProfile? bestProf;
       await Future.wait([
-        if (!_noAccounts && _locations != null && _locations!.isNotEmpty)
+        if (includeMozilla)
           () async {
             final codes = [
               for (final loc in _locations!)
@@ -241,21 +353,13 @@ class _ServersPageState extends State<ServersPage> {
               });
             }
           }(),
-        if ((_profileList?.profiles ?? const []).isNotEmpty)
+        if (hasTargetProfiles)
           () async {
-            await _core.pingProfiles(autoSelect: false);
+            await _core.pingProfiles(autoSelect: false, ids: targetIds);
             final profs = await _core.listProfiles();
             if (mounted) setState(() => _profileList = profs);
             final alive = profs.profiles
-                .where(
-                  (p) =>
-                      p.latencyMs > 0 &&
-                      (_tab != _ServerSectionTab.warp ||
-                          p.protocol == 'warp' ||
-                          p.protocol == 'masque') &&
-                      (_tab != _ServerSectionTab.v2ray ||
-                          (p.protocol != 'warp' && p.protocol != 'masque')),
-                )
+                .where((p) => p.latencyMs > 0 && _matchesTabProfile(p))
                 .toList()
               ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
             if (alive.isNotEmpty) bestProf = alive.first;
@@ -265,44 +369,55 @@ class _ServersPageState extends State<ServersPage> {
       if (!mounted) return;
       final chosenProf = bestProf;
       final chosenMoz = bestMoz;
-      // Compare best latency across ALL engines when on All tab, or prefer matching tab
       final pickProf = chosenProf != null &&
-          (_tab == _ServerSectionTab.warp ||
-              _tab == _ServerSectionTab.v2ray ||
+          (_tab != _ServerSectionTab.all ||
               chosenMoz == null ||
               chosenProf.latencyMs <= chosenMoz.pingMs);
 
       if (pickProf) {
-        await _activateProfile(chosenProf);
+        await _connectFastestProfile(chosenProf);
         if (mounted) {
+          setState(() {});
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 isFa
-                    ? 'سریع‌ترین سرور انتخاب شد (با دکمه پاور وصل شوید): ${chosenProf.name} (${chosenProf.latencyMs}ms)'
-                    : 'Staged fastest (press Power on Home): ${chosenProf.name} (${chosenProf.latencyMs}ms)',
+                    ? 'سریع‌ترین سرور متصل شد: ${chosenProf.name} (${chosenProf.latencyMs}ms)'
+                    : 'Connected to fastest server: ${chosenProf.name} (${chosenProf.latencyMs}ms)',
               ),
               behavior: SnackBarBehavior.floating,
             ),
           );
         }
       } else if (chosenMoz != null) {
-        await _chooseMozilla(chosenMoz.code);
+        await _connectFastestMozilla(chosenMoz);
         if (mounted) {
+          setState(() => _country = chosenMoz.code);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 isFa
-                    ? 'سریع‌ترین موقعیت انتخاب شد: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)'
-                    : 'Staged fastest location: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)',
+                    ? 'سریع‌ترین سرور متصل شد: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)'
+                    : 'Connected to fastest location: ${locationName(l, chosenMoz.code, chosenMoz.name)} (${chosenMoz.pingMs}ms)',
               ),
               behavior: SnackBarBehavior.floating,
             ),
           );
         }
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isFa
+                  ? 'هیچ سروری در این بخش به تست پینگ پاسخ نداد.'
+                  : 'No reachable servers answered in this section.',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
-    } on CoreApiException {
-      if (mounted) showError(context, l.delayTestFailed);
+    } on CoreApiException catch (e) {
+      if (mounted) showError(context, e.message);
     } on CoreUnavailable catch (e) {
       if (mounted) showError(context, describeProblem(l, e));
     } finally {
@@ -604,6 +719,7 @@ class _ServersPageState extends State<ServersPage> {
                 runSpacing: 8,
                 children: [
                   FilledButton.icon(
+                    key: const Key('servers_all_connect_fastest_btn'),
                     onPressed: _testing || _findingFastest ? null : _connectBestFastest,
                     icon: _findingFastest
                         ? const SizedBox.square(
@@ -948,12 +1064,28 @@ class _ServersPageState extends State<ServersPage> {
                         icon: const Icon(Icons.bolt_rounded, size: 18),
                         label: Text(ms.registerMasqueTap),
                       ),
-                      if (warpProfiles.isNotEmpty)
+                      if (warpProfiles.isNotEmpty) ...[
+                        FilledButton.tonalIcon(
+                          key: const Key('servers_warp_connect_fastest_btn'),
+                          onPressed: _testing || _findingFastest ? null : _connectBestFastest,
+                          icon: _findingFastest
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.flash_on_rounded, size: 18),
+                          label: Text(
+                            _findingFastest
+                                ? ms.connectingFastest
+                                : ms.connectFastestOneTap,
+                          ),
+                        ),
                         OutlinedButton.icon(
                           onPressed: _testing ? null : _test,
                           icon: const Icon(Icons.speed_rounded, size: 18),
                           label: Text(isFa ? 'تست پورت‌های WARP' : 'Probe WARP Ports'),
                         ),
+                      ],
                     ],
                   ),
                   if (!widget.settings.proActive) ...[
@@ -992,6 +1124,7 @@ class _ServersPageState extends State<ServersPage> {
               core: _core,
               settings: widget.settings,
               onChanged: _refreshProfilesOnly,
+              showProtocolSelector: true,
             ),
             const SizedBox(height: 12),
             Row(
@@ -1001,25 +1134,48 @@ class _ServersPageState extends State<ServersPage> {
                     title: isFa ? 'سرورهای ویندسکرایب' : 'Windscribe Servers',
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed:
-                      _testing || windscribeProfiles.isEmpty ? null : _test,
-                  icon: _testing
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.speed_rounded, size: 18),
-                  label: Text(isFa ? 'تست پینگ' : 'Ping'),
-                ),
               ],
             ),
+            if (windscribeProfiles.isNotEmpty) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const Key('servers_windscribe_connect_fastest_btn'),
+                    onPressed: _testing || _findingFastest ? null : _connectBestFastest,
+                    icon: _findingFastest
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.flash_on_rounded, size: 18),
+                    label: Text(
+                      _findingFastest
+                          ? ms.connectingFastest
+                          : ms.connectFastestOneTap,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _testing ? null : _test,
+                    icon: _testing
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.speed_rounded, size: 18),
+                    label: Text(isFa ? 'تست پینگ' : 'Ping'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
             if (windscribeProfiles.isEmpty)
               Panel(
                 child: Text(
                   isFa
-                      ? 'با دکمه «افزودن اکانت» بالا حساب رایگان یا Pro ویندسکرایب خود را اضافه کنید (بدون محدودیت تعداد، جابه‌جایی با ۱ کلیک).'
-                      : 'Add any number of your Free or Pro Windscribe accounts above and switch with 1 click.',
+                      ? 'با دکمه «افزودن اکانت» بالا حساب رایگان یا Pro ویندسکرایب خود را اضافه کنید (حداکثر ۲ اکانت رایگان، نامحدود در Pro).'
+                      : 'Add your Free or Pro Windscribe accounts above (up to 2 free, unlimited on Pro) and switch with 1 click.',
                   style: muted,
                 ),
               )
@@ -1049,6 +1205,22 @@ class _ServersPageState extends State<ServersPage> {
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: Text(ms.importConfigTap),
                 ),
+                if (v2rayProfiles.isNotEmpty)
+                  FilledButton.tonalIcon(
+                    key: const Key('servers_v2ray_connect_fastest_btn'),
+                    onPressed: _testing || _findingFastest ? null : _connectBestFastest,
+                    icon: _findingFastest
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.flash_on_rounded, size: 18),
+                    label: Text(
+                      _findingFastest
+                          ? ms.connectingFastest
+                          : ms.connectFastestOneTap,
+                    ),
+                  ),
                 OutlinedButton.icon(
                   onPressed: _testing || v2rayProfiles.isEmpty ? null : _test,
                   icon: _testing

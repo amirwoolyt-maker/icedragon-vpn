@@ -606,8 +606,9 @@ func (s *dashboardServer) handleWARPRegister(w http.ResponseWriter, r *http.Requ
 
 func (s *dashboardServer) handleProfilesPing(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ProbeURL   string `json:"probe_url"`
-		AutoSelect bool   `json:"auto_select"`
+		ProbeURL   string   `json:"probe_url"`
+		AutoSelect bool     `json:"auto_select"`
+		IDs        []string `json:"ids"`
 	}
 	if r.ContentLength > 0 {
 		if !readJSON(w, r, &in) {
@@ -619,10 +620,24 @@ func (s *dashboardServer) handleProfilesPing(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusOK, map[string]any{"profiles": []profiles.Profile{}})
 		return
 	}
-	tested := profiles.BatchPing(r.Context(), cfg.Profiles, in.ProbeURL, 6)
+	tested := profiles.BatchPingSubset(r.Context(), cfg.Profiles, in.IDs, in.ProbeURL, 6)
 	cfg.Profiles = tested
 	var fastestID string
-	if best, ok := profiles.SelectFastest(tested); ok {
+	var candidates []profiles.Profile
+	if len(in.IDs) > 0 {
+		want := make(map[string]struct{}, len(in.IDs))
+		for _, id := range in.IDs {
+			want[id] = struct{}{}
+		}
+		for _, p := range tested {
+			if _, ok := want[p.ID]; ok {
+				candidates = append(candidates, p)
+			}
+		}
+	} else {
+		candidates = tested
+	}
+	if best, ok := profiles.SelectFastest(candidates); ok {
 		fastestID = best.ID
 		if in.AutoSelect {
 			cfg.ActiveProfileID = fastestID

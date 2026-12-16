@@ -335,7 +335,7 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 	pCtx, cancel := context.WithCancel(ctx)
 	p := &WsPool{
 		dialFn:    dialFn,
-		maxAge:    12 * time.Second,
+		maxAge:    25 * time.Second,
 		slots:     make(map[dcSlot][]poolEntry),
 		refilling: make(map[dcSlot]bool),
 		cooldowns: make(map[string]time.Time),
@@ -551,7 +551,7 @@ func (p *WsPool) refill(slot dcSlot, gen uint64) {
 }
 
 func (p *WsPool) housekeeper() {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(7 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

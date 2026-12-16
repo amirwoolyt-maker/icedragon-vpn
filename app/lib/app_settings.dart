@@ -121,9 +121,11 @@ class AppSettings extends ChangeNotifier {
   String dnsTestDay = '';
   int dnsTestCount = 0;
 
-  /// Daily Cloudflare WARP profile creation tracking (not reset on deletion).
+  /// Free tier quotas (server-verified Pro unlocks unlimited).
   static const int maxFreeTgProxies = 3;
   static const int maxFreeWarpPerDay = 1;
+  static const int maxFreeWindscribeAccounts = 2;
+  static const int maxFreeMozillaAccounts = 2;
   String warpQuotaDay = '';
   int warpQuotaCount = 0;
 
@@ -656,67 +658,76 @@ class AppSettings extends ChangeNotifier {
     if (f == null) return;
     try {
       await f.parent.create(recursive: true);
-      await f.writeAsString(
-        const JsonEncoder.withIndent('  ').convert({
-          'language': language,
-          'theme': themeMode.name,
-          'theme_style': themeStyle.name,
-          'design_theme': designTheme.name,
-          'close': closeAction.name,
-          'signin_method': signInMethod.name,
-          'welcome_done': !firstRun,
-          'tutorial_v2_done': !showTutorialOnStart,
-          'show_public_ip': showPublicIp,
-          'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
-          'dismissed_update': dismissedUpdate,
-          'update_checked_at': updateCheckedAt?.toIso8601String(),
-          'update_version': updateVersion,
-          'update_url': updateUrl,
-          'update_details': updateDetails,
-          'announcement_cache': announcementCache,
-          'announcement_seen': announcementSeen,
-          'announcement_acknowledged': announcementAcknowledged,
-          'autostart': autostart,
-          'auto_connect': autoConnect,
-          'udp_notice': udpNotice,
-          'hidden_connection_columns': hiddenConnectionColumns.toList(),
-          'favorite_countries': favoriteCountries,
-          'custom_dns_providers': customDnsProviders,
-          'home_connection_mode': homeConnectionMode,
-          'staged_proxy_sub_mode': stagedProxySubMode,
-          'staged_vpn_engine': stagedVpnEngine,
-          'staged_mozilla_country': stagedMozillaCountry,
-          'staged_profile_id': stagedProfileId,
-          'staged_dns_preset_id': stagedDnsPresetId,
-          'dns_test_day': dnsTestDay,
-          'dns_test_count': dnsTestCount,
-          'warp_quota_day': warpQuotaDay,
-          'warp_quota_count': warpQuotaCount,
-          'home_dns_enabled': homeDnsEnabled,
-          'home_dns_name': homeDnsName,
-          'home_dns_servers': homeDnsServers,
-          'home_dns_fallback_ips': homeDnsFallbackIps,
-          'last_auto_dns_name': lastAutoDnsName,
-          'last_auto_dns_protocol': lastAutoDnsProtocol,
-          'last_auto_dns_latency_ms': lastAutoDnsLatencyMs,
-          'last_auto_dns_loss_percent': lastAutoDnsLossPercent,
-          'last_auto_dns_endpoint': lastAutoDnsEndpoint,
-          'show_speed_chart': showSpeedChart,
-          'pro_active': proActive,
-          'pro_license_code': proLicenseCode,
-          'pro_plan_name': proPlanName,
-          'pro_expires_at': proExpiresAt,
-          'pro_days_left': proDaysLeft,
-          'pro_is_lifetime': proIsLifetime,
-          'device_id': deviceId,
-          'auto_switch_dns': autoSwitchDns,
-          'conn_timer_end': connectionTimerEndMillis,
-          'last_known_server_time': lastKnownServerTime,
-          'speed_limit_enabled': speedLimitEnabled,
-          'speed_limit_kbps': speedLimitKbps,
-          'time_machine_history': networkTimeMachineHistory,
-        }),
-      );
+      final payload = const JsonEncoder.withIndent('  ').convert({
+        'language': language,
+        'theme': themeMode.name,
+        'theme_style': themeStyle.name,
+        'design_theme': designTheme.name,
+        'close': closeAction.name,
+        'signin_method': signInMethod.name,
+        'welcome_done': !firstRun,
+        'tutorial_v2_done': !showTutorialOnStart,
+        'show_public_ip': showPublicIp,
+        'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
+        'dismissed_update': dismissedUpdate,
+        'update_checked_at': updateCheckedAt?.toIso8601String(),
+        'update_version': updateVersion,
+        'update_url': updateUrl,
+        'update_details': updateDetails,
+        'announcement_cache': announcementCache,
+        'announcement_seen': announcementSeen,
+        'announcement_acknowledged': announcementAcknowledged,
+        'autostart': autostart,
+        'auto_connect': autoConnect,
+        'udp_notice': udpNotice,
+        'hidden_connection_columns': hiddenConnectionColumns.toList(),
+        'favorite_countries': favoriteCountries,
+        'custom_dns_providers': customDnsProviders,
+        'home_connection_mode': homeConnectionMode,
+        'staged_proxy_sub_mode': stagedProxySubMode,
+        'staged_vpn_engine': stagedVpnEngine,
+        'staged_mozilla_country': stagedMozillaCountry,
+        'staged_profile_id': stagedProfileId,
+        'staged_dns_preset_id': stagedDnsPresetId,
+        'dns_test_day': dnsTestDay,
+        'dns_test_count': dnsTestCount,
+        'warp_quota_day': warpQuotaDay,
+        'warp_quota_count': warpQuotaCount,
+        'home_dns_enabled': homeDnsEnabled,
+        'home_dns_name': homeDnsName,
+        'home_dns_servers': homeDnsServers,
+        'home_dns_fallback_ips': homeDnsFallbackIps,
+        'last_auto_dns_name': lastAutoDnsName,
+        'last_auto_dns_protocol': lastAutoDnsProtocol,
+        'last_auto_dns_latency_ms': lastAutoDnsLatencyMs,
+        'last_auto_dns_loss_percent': lastAutoDnsLossPercent,
+        'last_auto_dns_endpoint': lastAutoDnsEndpoint,
+        'show_speed_chart': showSpeedChart,
+        'pro_active': proActive,
+        'pro_license_code': proLicenseCode,
+        'pro_plan_name': proPlanName,
+        'pro_expires_at': proExpiresAt,
+        'pro_days_left': proDaysLeft,
+        'pro_is_lifetime': proIsLifetime,
+        'device_id': deviceId,
+        'auto_switch_dns': autoSwitchDns,
+        'conn_timer_end': connectionTimerEndMillis,
+        'last_known_server_time': lastKnownServerTime,
+        'speed_limit_enabled': speedLimitEnabled,
+        'speed_limit_kbps': speedLimitKbps,
+        'time_machine_history': networkTimeMachineHistory,
+      });
+      // Write via a sibling temp file then rename so concurrent readers never observe truncated JSON.
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(payload, flush: true);
+      try {
+        await tmp.rename(f.path);
+      } on FileSystemException {
+        await f.writeAsString(payload, flush: true);
+        if (await tmp.exists()) {
+          await tmp.delete();
+        }
+      }
     } on FileSystemException {
       // Not fatal: the choice holds until the app quits.
     }

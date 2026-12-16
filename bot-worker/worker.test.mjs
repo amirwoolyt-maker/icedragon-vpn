@@ -57,6 +57,11 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
       throw new Error(`Unexpected fetch: ${u}`);
     };
 
+    // 0. Admin configures BNB wallet before buyer pays (since wallets start unset by default)
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/admin" } }, env, mockFetch);
+    assert.ok(tgCalls.at(-1).body.text.includes("ولت‌های تنظیم‌نشده"));
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/setwallet BNB 0xAdminWalletBNB12345" } }, env, mockFetch);
+
     // 1. Buyer sends /start
     await runUpdate({ message: { chat: { id: 999 }, from: { id: 999, username: "buyer1" }, text: "/start" } }, env, mockFetch);
     assert.equal(tgCalls.at(-1).method, "sendMessage");
@@ -145,5 +150,16 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "12h" } }, env, mockFetch);
     const manualMsg = tgCalls.find((c) => c.body.text?.includes("کد دستی جدید") && c.body.text?.includes("ICE-PRO-"));
     assert.ok(manualMsg);
+    // Admin clears wallet & verifies fallback even without KV binding
+    await runUpdate({ callback_query: { id: "a3", from: { id: 6361415796 }, message: { chat: { id: 6361415796 }, message_id: 300 }, data: "adm_wclear:TRX" } }, env, mockFetch);
+    assert.ok(tgCalls.at(-1).body.text.includes("هنوز ست نشده"));
+
+    const noKvCalls = [];
+    const noKvEnv = { TG_BOT_TOKEN: "test-token", ADMIN_ID: "6361415796" };
+    await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/admin" } }, noKvEnv, async (u, o) => {
+      noKvCalls.push({ method: u.split("/").pop(), body: JSON.parse(o.body) });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 400 } }), { status: 200 });
+    });
+    assert.ok(noKvCalls.at(-1).body.text.includes("فضای KV متصل نیست"));
   });
 });

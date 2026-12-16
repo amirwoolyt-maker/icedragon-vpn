@@ -23,6 +23,7 @@ const (
 	ProtoWARP        Protocol = "warp"
 	ProtoMASQUE      Protocol = "masque"
 	ProtoOpenVPN     Protocol = "openvpn"
+	ProtoIKEv2       Protocol = "ikev2"
 	ProtoSingBoxJSON Protocol = "singbox"
 )
 
@@ -37,22 +38,33 @@ type MASQUEConfig struct {
 	MTU             uint32   `json:"mtu,omitempty"`
 }
 
+// IKEv2Config holds OS-native IKEv2 IPsec EAP-MSCHAPv2 connection details.
+type IKEv2Config struct {
+	RemoteHost string `json:"remote_host,omitempty"`
+	RemoteIP   string `json:"remote_ip,omitempty"`
+	Username   string `json:"username,omitempty"`
+	Password   string `json:"password,omitempty"`
+}
+
 // OpenVPNConfig stores parsed inline `.ovpn` options for sing-box's OpenVPN endpoint.
 type OpenVPNConfig struct {
-	Mode        string   `json:"mode,omitempty"`
-	Network     string   `json:"network,omitempty"`
-	Servers     []string `json:"servers,omitempty"`
-	CA          string   `json:"ca,omitempty"`
-	Cert        string   `json:"cert,omitempty"`
-	Key         string   `json:"key,omitempty"`
-	TLSAuth     string   `json:"tls_auth,omitempty"`
-	TLSAuthType string   `json:"tls_auth_type,omitempty"`
-	KeyDir      string   `json:"key_direction,omitempty"`
-	Cipher      string   `json:"cipher,omitempty"`
-	DataCiphers []string `json:"data_ciphers,omitempty"`
-	Auth        string   `json:"auth,omitempty"`
-	Username    string   `json:"username,omitempty"`
-	Password    string   `json:"password,omitempty"`
+	Mode                string   `json:"mode,omitempty"`
+	Network             string   `json:"network,omitempty"`
+	Servers             []string `json:"servers,omitempty"`
+	CA                  string   `json:"ca,omitempty"`
+	Cert                string   `json:"cert,omitempty"`
+	Key                 string   `json:"key,omitempty"`
+	TLSAuth             string   `json:"tls_auth,omitempty"`
+	TLSAuthType         string   `json:"tls_auth_type,omitempty"`
+	KeyDir              string   `json:"key_direction,omitempty"`
+	Cipher              string   `json:"cipher,omitempty"`
+	DataCiphers         []string `json:"data_ciphers,omitempty"`
+	DataCiphersFallback string   `json:"data_ciphers_fallback,omitempty"`
+	Compression         string   `json:"compression,omitempty"`
+	CompressionLZO      string   `json:"compression_lzo,omitempty"`
+	Auth                string   `json:"auth,omitempty"`
+	Username            string   `json:"username,omitempty"`
+	Password            string   `json:"password,omitempty"`
 }
 
 // AmneziaWGParams holds AmneziaWG junk-packet obfuscation parameters when imported
@@ -135,10 +147,12 @@ type Profile struct {
 	UDPRelay    string   `json:"udp_relay,omitempty"`
 	ZeroRTT     bool     `json:"zero_rtt,omitempty"`
 
-	WireGuard   *WireGuardConfig `json:"wireguard,omitempty"`
-	MASQUE      *MASQUEConfig    `json:"masque,omitempty"`
-	OpenVPN     *OpenVPNConfig   `json:"openvpn,omitempty"`
-	RawOutbound json.RawMessage  `json:"raw_outbound,omitempty"`
+	WireGuard    *WireGuardConfig `json:"wireguard,omitempty"`
+	MASQUE       *MASQUEConfig    `json:"masque,omitempty"`
+	OpenVPN      *OpenVPNConfig   `json:"openvpn,omitempty"`
+	IKEv2        *IKEv2Config     `json:"ikev2,omitempty"`
+	MetadataHost string           `json:"metadata_host,omitempty"`
+	RawOutbound  json.RawMessage  `json:"raw_outbound,omitempty"`
 }
 
 // ComputeID populates a stable deterministic ID if ID is empty, and ensures

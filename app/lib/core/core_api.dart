@@ -52,10 +52,11 @@ class CoreUnavailable implements Exception {
 
 /// An error answer of the API (`{"error": "..."}` with a 4xx/5xx status).
 class CoreApiException implements Exception {
-  const CoreApiException(this.statusCode, this.message);
+  const CoreApiException(this.statusCode, this.message, [this.body]);
 
   final int statusCode;
   final String message;
+  final Map<String, Object?>? body;
 
   @override
   String toString() => message;
@@ -652,10 +653,12 @@ class CoreApi {
   Future<String> pingProfiles({
     String probeUrl = '',
     bool autoSelect = false,
+    List<String> ids = const [],
   }) async {
     final res = await _json('POST', '/api/profiles/ping', {
       'probe_url': probeUrl,
       'auto_select': autoSelect,
+      if (ids.isNotEmpty) 'ids': ids,
     }, _slow);
     return res['fastest_id'] as String? ?? '';
   }
@@ -680,6 +683,11 @@ class CoreApi {
     required String password,
     String twoFa = '',
     String label = '',
+    String sessionAuthHash = '',
+    String captchaToken = '',
+    String captchaSolution = '',
+    List<double> captchaTrailX = const [],
+    List<double> captchaTrailY = const [],
     bool activate = true,
   }) async => WindscribeState.fromJson(
     await _json('POST', '/api/windscribe/accounts/login', {
@@ -687,8 +695,23 @@ class CoreApi {
       'password': password,
       if (twoFa.isNotEmpty) 'two_fa': twoFa,
       if (label.isNotEmpty) 'label': label,
+      if (sessionAuthHash.isNotEmpty) 'session_auth_hash': sessionAuthHash,
+      if (captchaToken.isNotEmpty) 'captcha_token': captchaToken,
+      if (captchaSolution.isNotEmpty) 'captcha_solution': captchaSolution,
+      if (captchaTrailX.isNotEmpty) 'captcha_trail_x': captchaTrailX,
+      if (captchaTrailY.isNotEmpty) 'captcha_trail_y': captchaTrailY,
       'activate': activate,
     }, _slow),
+  );
+
+  Future<WindscribeState> setWindscribeProtocol({
+    required String protocol,
+    int port = 0,
+  }) async => WindscribeState.fromJson(
+    await _json('POST', '/api/windscribe/protocol', {
+      'protocol': protocol,
+      if (port > 0) 'port': port,
+    }),
   );
 
   Future<WindscribeState> windscribeImportConfig({
@@ -842,7 +865,11 @@ class CoreApi {
           {'error': final String e} => e,
           _ => 'HTTP ${res.statusCode}',
         };
-        throw CoreApiException(res.statusCode, message);
+        throw CoreApiException(
+          res.statusCode,
+          message,
+          decoded is Map<String, Object?> ? decoded : null,
+        );
       }
       return decoded is Map<String, Object?> ? decoded : const {};
     } on SocketException catch (e) {

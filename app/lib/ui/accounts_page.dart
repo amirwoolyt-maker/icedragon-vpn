@@ -30,7 +30,27 @@ class AccountsPage extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: PageTitle(l.navAccounts)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  PageTitle(l.navAccounts),
+                  const SizedBox(height: 2),
+                  Text(
+                    settings.proActive
+                        ? (Localizations.localeOf(context).languageCode == 'fa'
+                            ? 'حساب‌های موزیلا VPN: نامحدود (VIP)'
+                            : 'Mozilla Accounts: Unlimited (VIP)')
+                        : (Localizations.localeOf(context).languageCode == 'fa'
+                            ? 'سهمیه رایگان موزیلا: ${list.length}/${AppSettings.maxFreeMozillaAccounts} اکانت'
+                            : 'Free Mozilla tier: ${list.length}/${AppSettings.maxFreeMozillaAccounts} accounts'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             FilledButton.icon(
               onPressed: () => startAddAccount(context, core, settings),
               icon: const Icon(Icons.add_rounded),
@@ -92,9 +112,9 @@ class AccountsPage extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        WindscribeAccountsSection(core: core, settings: settings),
-        const SizedBox(height: 16),
         const _CreateAccountGuide(),
+        const SizedBox(height: 16),
+        WindscribeAccountsSection(core: core, settings: settings),
         const SizedBox(height: 16),
         BackupPanel(core: core),
       ],

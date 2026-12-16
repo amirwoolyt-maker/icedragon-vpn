@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
@@ -13,6 +14,12 @@ import (
 func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	wsMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/AuthToken/login" && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"token": "auth-tok-123",
+				},
+			})
 		case r.URL.Path == "/Session" && r.Method == http.MethodPost:
 			_ = r.ParseForm()
 			u := r.FormValue("username")
@@ -34,13 +41,22 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 				},
 			})
 		case r.URL.Path == "/Session" && r.Method == http.MethodGet:
+			tok := r.Header.Get("Authorization") + "|" + r.URL.Query().Get("session_auth_hash")
+			isPrem := 0
+			uname := "free_acc"
+			maxB := int64(10 * 1024 * 1024 * 1024)
+			if strings.Contains(tok, "tok-vip_acc") {
+				isPrem = 1
+				uname = "vip_acc"
+				maxB = -1
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{
-					"username":   "vip_acc",
-					"is_premium": 1,
-					"status":     1,
-					"traffic_max": -1,
-					"loc_hash":   "h1",
+					"username":    uname,
+					"is_premium":  isPrem,
+					"status":      1,
+					"traffic_max": maxB,
+					"loc_hash":    "h1",
 				},
 			})
 		case r.URL.Path == "/WgConfigs/init":
@@ -52,18 +68,50 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 					},
 				},
 			})
+		case r.URL.Path == "/WgConfigs/connect":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"success": 1},
+			})
+		case r.URL.Path == "/ServerCredentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"username": "cred-user",
+					"password": "cred-pass",
+				},
+			})
+		case r.URL.Path == "/ServerConfigs":
+			_, _ = w.Write([]byte("client\ndev tun\nproto udp\nremote nl-ams.windscribe.com 443\ncipher AES-256-GCM\n"))
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []map[string]any{
 					{
 						"name":         "Netherlands",
 						"country_code": "NL",
+						"status":       1,
+						"premium_only": 0,
 						"groups": []map[string]any{
 							{
 								"city":      "Amsterdam",
+								"pro":       0,
 								"wg_pubkey": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
 								"nodes": []map[string]any{
-									{"hostname": "nl-ams.windscribe.com", "ip2": "198.51.100.80"},
+									{"hostname": "nl-ams.windscribe.com", "ip": "198.51.100.79", "ip2": "198.51.100.80", "ip3": "198.51.100.81"},
+								},
+							},
+						},
+					},
+					{
+						"name":         "Switzerland",
+						"country_code": "CH",
+						"status":       1,
+						"premium_only": 1,
+						"groups": []map[string]any{
+							{
+								"city":      "Zurich",
+								"pro":       1,
+								"wg_pubkey": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+								"nodes": []map[string]any{
+									{"hostname": "ch-zrh.windscribe.com", "ip": "198.51.100.90", "ip2": "198.51.100.91", "ip3": "198.51.100.92"},
 								},
 							},
 						},
@@ -109,20 +157,36 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	h := srv.handler()
 	tok := waitLocalToken(t, d)
 
-	// 1. Add Free account #1
+	// 1. Add Free account #1 (must exclude locked Pro-only Switzerland node, default IKEv2 500)
 	w1 := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/accounts/login", map[string]any{
 		"username": "free_acc", "password": "p", "label": "Free One",
 	})
 	if w1.Code != http.StatusOK {
 		t.Fatalf("login #1 failed: %d %s", w1.Code, w1.Body.String())
 	}
+	var resp1 struct {
+		Protocol   string `json:"protocol"`
+		Port       int    `json:"port"`
+		AddedNodes int    `json:"added_nodes"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &resp1)
+	if resp1.Protocol != "ikev2" || resp1.Port != 500 || resp1.AddedNodes != 1 {
+		t.Fatalf("expected free_acc default ikev2:500 with 1 unlocked node, got %+v", resp1)
+	}
 
-	// 2. Add Pro account #2
+	// 2. Add Pro account #2 (unlocks both Netherlands & Switzerland = 2 nodes)
 	w2 := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/accounts/login", map[string]any{
 		"username": "vip_acc", "password": "p", "label": "Pro Two",
 	})
 	if w2.Code != http.StatusOK {
 		t.Fatalf("login #2 failed: %d %s", w2.Code, w2.Body.String())
+	}
+	var resp2 struct {
+		AddedNodes int `json:"added_nodes"`
+	}
+	_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
+	if resp2.AddedNodes != 2 {
+		t.Fatalf("expected vip_acc to unlock 2 nodes, got %+v", resp2)
 	}
 
 	// 3. Import manual Windscribe account #3
@@ -151,5 +215,24 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	_ = json.Unmarshal(wSwitch.Body.Bytes(), &listResp)
 	if listResp.ActiveID != firstID {
 		t.Fatalf("expected active_id=%s after 1-click switch, got %s", firstID, listResp.ActiveID)
+	}
+
+	// 5. Switch Windscribe protocol from default IKEv2 (500) to WireGuard (443)
+	wProto := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/protocol", map[string]any{
+		"protocol": "wireguard", "port": 443,
+	})
+	if wProto.Code != http.StatusOK {
+		t.Fatalf("protocol switch failed: %d %s", wProto.Code, wProto.Body.String())
+	}
+	var protoResp struct {
+		Protocol string `json:"protocol"`
+		Port     int    `json:"port"`
+		Profiles []struct {
+			Protocol string `json:"protocol"`
+		} `json:"profiles"`
+	}
+	_ = json.Unmarshal(wProto.Body.Bytes(), &protoResp)
+	if protoResp.Protocol != "wireguard" || protoResp.Port != 443 || len(protoResp.Profiles) == 0 || protoResp.Profiles[0].Protocol != "wireguard" {
+		t.Fatalf("unexpected protocol state after switch: %+v", protoResp)
 	}
 }

@@ -81,9 +81,12 @@ type Server struct {
 	bytesDown       atomic.Int64
 	mediaRescueHits atomic.Int64
 	badConns        atomic.Int64
+	ipRotateIdx     atomic.Uint64
+	lastSuccessAt   atomic.Int64
 
 	lastErrMu sync.RWMutex
 	lastErr   string
+	lastErrAt time.Time
 }
 
 // Start launches the MTProto listener (and optional SOCKS5 listener) and returns
@@ -316,23 +319,43 @@ func (s *Server) setLastError(err error) {
 	}
 	s.lastErrMu.Lock()
 	s.lastErr = err.Error()
+	s.lastErrAt = time.Now()
 	s.lastErrMu.Unlock()
 }
 
 func (s *Server) clearLastError() {
 	s.lastErrMu.Lock()
 	s.lastErr = ""
+	s.lastErrAt = time.Time{}
 	s.lastErrMu.Unlock()
+}
+
+func (s *Server) markSuccess() {
+	s.lastSuccessAt.Store(time.Now().UnixNano())
+	s.clearLastError()
 }
 
 func (s *Server) lastError() string {
 	s.lastErrMu.RLock()
-	defer s.lastErrMu.RUnlock()
-	return s.lastErr
+	msg := s.lastErr
+	at := s.lastErrAt
+	s.lastErrMu.RUnlock()
+	if msg == "" {
+		return ""
+	}
+	// If another session succeeded after this error or data is actively flowing,
+	// suppress transient per-socket retry errors so UI stays calm & accurate.
+	if ls := s.lastSuccessAt.Load(); ls > 0 && time.Unix(0, ls).After(at) {
+		return ""
+	}
+	if !at.IsZero() && time.Since(at) > 8*time.Second && s.activeConns.Load() > 0 && s.bytesDown.Load() > 0 {
+		return ""
+	}
+	return msg
 }
 
 // resolveCleanIP resolves host over encrypted DoH, skipping recently aborted IPs
-// and de-prioritizing throttled 188.114.* Cloudflare subnets when healthier edges exist.
+// and rotating across healthy non-188.114.* Cloudflare CDN edges.
 func (s *Server) resolveCleanIP(ctx context.Context, host string) string {
 	ips, err := hellosplit.LookupA(ctx, host)
 	if err != nil || len(ips) == 0 {
@@ -351,11 +374,12 @@ func (s *Server) resolveCleanIP(ctx context.Context, host string) string {
 			preferred = append(preferred, ip)
 		}
 	}
+	idx := s.ipRotateIdx.Add(1) - 1
 	if len(preferred) > 0 {
-		return net.JoinHostPort(preferred[0], "443")
+		return net.JoinHostPort(preferred[int(idx)%len(preferred)], "443")
 	}
 	if len(secondary) > 0 {
-		return net.JoinHostPort(secondary[0], "443")
+		return net.JoinHostPort(secondary[int(idx)%len(secondary)], "443")
 	}
 	return ""
 }
@@ -371,6 +395,8 @@ func (s *Server) acceptLoop(ln net.Listener, handler func(net.Conn)) {
 			_ = tc.SetNoDelay(true)
 			_ = tc.SetKeepAlive(true)
 			_ = tc.SetKeepAlivePeriod(30 * time.Second)
+			_ = tc.SetReadBuffer(256 * 1024)
+			_ = tc.SetWriteBuffer(256 * 1024)
 		}
 		s.wg.Add(1)
 		go func(conn net.Conn) {
@@ -441,16 +467,18 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 			attempts = append(attempts, raceAttempt{host: flowseal[0], useSplit: true, viaDoH: true})
 		}
 		if len(flowseal) > 1 {
-			attempts = append(attempts, raceAttempt{host: flowseal[1], useSplit: true})
+			attempts = append(attempts, raceAttempt{host: flowseal[1], useSplit: true, viaDoH: true})
+		}
+		if len(flowseal) > 2 {
+			attempts = append(attempts, raceAttempt{host: flowseal[2], useSplit: false, viaDoH: true})
 		}
 		if targetIP != "" && len(domains) > 0 && (s.pool == nil || !s.pool.IsBadIP(targetIP)) {
 			attempts = append(attempts,
 				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: true},
-				raceAttempt{host: domains[0], connectAddr: net.JoinHostPort(targetIP, "443"), useSplit: false},
 			)
 		}
-		if len(flowseal) > 2 {
-			attempts = append(attempts, raceAttempt{host: flowseal[2], useSplit: true, viaDoH: true})
+		if len(flowseal) > 3 {
+			attempts = append(attempts, raceAttempt{host: flowseal[3], useSplit: true, viaDoH: true})
 		}
 
 		if len(attempts) > 0 {
@@ -662,7 +690,11 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 		})
 		if err != nil {
 			s.badConns.Add(1)
-			s.setLastError(err)
+			// Only record genuine handshake/cipher errors; client closing an idle pre-probe
+			// socket cleanly during TLS ClientHello is normal under Telegram multi-socket dialing.
+			if !IsDeadNetworkError(err) {
+				s.setLastError(err)
+			}
 			return
 		}
 		var appBuf []byte
@@ -670,7 +702,9 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 			rec, err := ReadTLSAppData(conn)
 			if err != nil {
 				s.badConns.Add(1)
-				s.setLastError(err)
+				if !IsDeadNetworkError(err) {
+					s.setLastError(err)
+				}
 				return
 			}
 			appBuf = append(appBuf, rec...)
@@ -867,22 +901,23 @@ func (s *Server) relayMTProtoSession(
 	splitter := NewMsgSplitter(proto)
 	var plainHistory []byte
 	const maxReplayBuf = 64 * 1024
+	const maxPreResponseRetries = 2
 	sentDownstream := false
-	retried := false
+	retries := 0
 	wsGen := 1
 	wsCh := startWSReader(wsGen, ws)
 
 	retryFresh := func(causeErr error) bool {
-		if sentDownstream || retried || len(plainHistory) > maxReplayBuf || (!fromPool && !IsDeadNetworkError(causeErr)) {
-			if !sentDownstream && causeErr != nil {
+		if sentDownstream || retries >= maxPreResponseRetries || len(plainHistory) > maxReplayBuf {
+			if !sentDownstream && causeErr != nil && retries >= maxPreResponseRetries {
 				s.setLastError(causeErr)
 			}
 			return false
 		}
-		retried = true
+		retries++
 		if s.pool != nil {
-			s.pool.MarkCooldown(dom, 30*time.Second)
-			s.pool.MarkBadIP(ws.RemoteIP(), 2*time.Minute)
+			s.pool.MarkCooldown(dom, 45*time.Second)
+			s.pool.MarkBadIP(ws.RemoteIP(), 5*time.Minute)
 		}
 		_ = ws.Close()
 
@@ -903,8 +938,8 @@ func (s *Server) relayMTProtoSession(
 		}
 		if err2 := ws2.SendBinary(relayInit2[:]); err2 != nil {
 			if s.pool != nil {
-				s.pool.MarkCooldown(dom2, 30*time.Second)
-				s.pool.MarkBadIP(ws2.RemoteIP(), 2*time.Minute)
+				s.pool.MarkCooldown(dom2, 45*time.Second)
+				s.pool.MarkBadIP(ws2.RemoteIP(), 5*time.Minute)
 			}
 			_ = ws2.Close()
 			s.setLastError(err2)
@@ -924,7 +959,6 @@ func (s *Server) relayMTProtoSession(
 		}
 		ws = ws2
 		dom = dom2
-		fromPool = false
 		tgEnc = tgEnc2
 		tgDec = tgDec2
 		splitter = splitter2
@@ -933,6 +967,7 @@ func (s *Server) relayMTProtoSession(
 		return true
 	}
 
+	_ = fromPool // keep parameter tracking clean for diagnostic readability
 	for {
 		select {
 		case <-ctx.Done():
@@ -944,11 +979,34 @@ func (s *Server) relayMTProtoSession(
 				}
 				return
 			}
-			s.bytesUp.Add(int64(len(plainChunk)))
-			if !sentDownstream && len(plainHistory)+len(plainChunk) <= maxReplayBuf {
-				plainHistory = append(plainHistory, plainChunk...)
+			var combined []byte
+			combined = plainChunk
+			for i := 0; i < 8; i++ {
+				select {
+				case extra, more := <-plainCh:
+					if !more {
+						s.bytesUp.Add(int64(len(combined)))
+						if !sentDownstream && len(plainHistory)+len(combined) <= maxReplayBuf {
+							plainHistory = append(plainHistory, combined...)
+						}
+						if frames := splitter.ProcessPlain(combined, tgEnc); len(frames) > 0 {
+							_ = ws.SendBatch(frames)
+						}
+						if tail := splitter.Flush(tgEnc); len(tail) > 0 {
+							_ = ws.SendBatch(tail)
+						}
+						return
+					}
+					combined = append(combined, extra...)
+				default:
+					i = 8
+				}
 			}
-			if frames := splitter.ProcessPlain(plainChunk, tgEnc); len(frames) > 0 {
+			s.bytesUp.Add(int64(len(combined)))
+			if !sentDownstream && len(plainHistory)+len(combined) <= maxReplayBuf {
+				plainHistory = append(plainHistory, combined...)
+			}
+			if frames := splitter.ProcessPlain(combined, tgEnc); len(frames) > 0 {
 				if err := ws.SendBatch(frames); err != nil {
 					if !retryFresh(err) {
 						return
@@ -978,7 +1036,7 @@ func (s *Server) relayMTProtoSession(
 			if !sentDownstream {
 				sentDownstream = true
 				plainHistory = nil
-				s.clearLastError()
+				s.markSuccess()
 			}
 			s.bytesDown.Add(int64(len(ev.data)))
 			tgDec.XORKeyStream(ev.data, ev.data)
@@ -1188,7 +1246,7 @@ func (s *Server) bridgeRawWS(conn net.Conn, ws *WSConn) {
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		buf := make([]byte, 32*1024)
+		buf := make([]byte, 64*1024)
 		for ctx.Err() == nil {
 			n, err := conn.Read(buf)
 			if n > 0 {
@@ -1211,6 +1269,7 @@ func (s *Server) bridgeRawWS(conn net.Conn, ws *WSConn) {
 				return
 			}
 			s.bytesDown.Add(int64(len(data)))
+			s.markSuccess()
 			if _, err := conn.Write(data); err != nil {
 				return
 			}

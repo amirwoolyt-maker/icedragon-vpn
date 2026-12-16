@@ -145,6 +145,8 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(15 * time.Second)
+		_ = tc.SetReadBuffer(256 * 1024)
+		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	conn := rawConn
@@ -223,7 +225,7 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 		return nil, err
 	}
 
-	br := bufio.NewReaderSize(conn, 64*1024)
+	br := bufio.NewReaderSize(conn, 128*1024)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
 		_ = conn.Close()
@@ -349,17 +351,17 @@ func (w *WSConn) writeFrameLocked(opcode byte, payload []byte) error {
 	off += 4
 
 	_ = w.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	if _, err := w.conn.Write(hdr[:off]); err != nil {
-		return err
-	}
+	// Single contiguous write avoids splitting tiny header + payload across two TLS records.
+	frame := make([]byte, off+n)
+	copy(frame[:off], hdr[:off])
 	if n > 0 {
-		masked := make([]byte, n)
+		dst := frame[off:]
 		for i, b := range payload {
-			masked[i] = b ^ mask[i&3]
+			dst[i] = b ^ mask[i&3]
 		}
-		if _, err := w.conn.Write(masked); err != nil {
-			return err
-		}
+	}
+	if _, err := w.conn.Write(frame); err != nil {
+		return err
 	}
 	return nil
 }

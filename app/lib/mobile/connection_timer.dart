@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
 import '../core/core_controller.dart';
@@ -96,6 +97,32 @@ class _ConnectionTimerSheet extends StatefulWidget {
 
 class _ConnectionTimerSheetState extends State<_ConnectionTimerSheet> {
   int _selectedMinutes = 30;
+  final _customCtrl = TextEditingController();
+  String? _customError;
+
+  @override
+  void dispose() {
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applySelected() {
+    final raw = _customCtrl.text.trim();
+    if (raw.isNotEmpty) {
+      final parsed = int.tryParse(raw);
+      if (parsed == null || parsed < 1 || parsed > 1440) {
+        setState(() {
+          _customError = widget.settings.language == 'fa'
+              ? 'یک عدد بین ۱ تا ۱۴۴۰ دقیقه وارد کنید.'
+              : 'Enter between 1 and 1440 minutes.';
+        });
+        return;
+      }
+      _apply(parsed);
+      return;
+    }
+    _apply(_selectedMinutes);
+  }
 
   void _apply(int minutes) {
     final endMillis = DateTime.now().millisecondsSinceEpoch + (minutes * 60 * 1000);
@@ -120,8 +147,9 @@ class _ConnectionTimerSheetState extends State<_ConnectionTimerSheet> {
     final isFa = widget.settings.language == 'fa';
     final hasActiveTimer = widget.settings.connectionTimerEndMillis > DateTime.now().millisecondsSinceEpoch;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 32 + viewInsetsBottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,16 +234,49 @@ class _ConnectionTimerSheetState extends State<_ConnectionTimerSheet> {
               for (final mins in [15, 30, 60, 120])
                 ChoiceChip(
                   label: Text(isFa ? '$mins دقیقه' : '$mins min'),
-                  selected: _selectedMinutes == mins,
+                  selected: _customCtrl.text.trim().isEmpty && _selectedMinutes == mins,
                   onSelected: (sel) {
-                    if (sel) setState(() => _selectedMinutes = mins);
+                    if (sel) {
+                      setState(() {
+                        _selectedMinutes = mins;
+                        _customCtrl.clear();
+                        _customError = null;
+                      });
+                    }
                   },
                 ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('timer_custom_minutes_field'),
+            controller: _customCtrl,
+            keyboardType: TextInputType.number,
+            textDirection: TextDirection.ltr,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText: isFa ? 'زمان دلخواه (دقیقه)' : 'Custom duration (minutes)',
+              hintText: isFa ? 'مثلاً 45 یا 90 یا 240' : 'e.g. 45, 90, 240',
+              suffixText: isFa ? 'دقیقه' : 'min',
+              errorText: _customError,
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (val) {
+              final parsed = int.tryParse(val.trim());
+              setState(() {
+                _customError = null;
+                if (parsed != null && parsed >= 1 && parsed <= 1440) {
+                  _selectedMinutes = parsed;
+                }
+              });
+            },
+            onSubmitted: (_) => _applySelected(),
+          ),
+          const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: () => _apply(_selectedMinutes),
+            key: const Key('timer_start_btn'),
+            onPressed: _applySelected,
             icon: const Icon(Icons.play_arrow_rounded),
             label: Text(isFa ? 'فعال‌سازی تایمر' : 'Start Timer'),
             style: FilledButton.styleFrom(

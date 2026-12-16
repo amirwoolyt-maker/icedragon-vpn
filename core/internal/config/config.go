@@ -110,11 +110,13 @@ type Config struct {
 	ActiveProfileID    string               `json:"active_profile_id,omitempty"`
 	Profiles           []profiles.Profile   `json:"profiles,omitempty"`
 	Subscriptions      []profiles.Subscription `json:"subscriptions,omitempty"`
-	WindscribeAccounts []windscribe.Account `json:"windscribe_accounts,omitempty"`
-	ActiveWindscribeID string               `json:"active_windscribe_id,omitempty"`
-	TelegramProxy      TelegramProxy        `json:"telegram_proxy,omitzero"`
-	AutoPilotEnabled bool                    `json:"autopilot_enabled,omitempty"`
-	SmartDNSPreset   string                  `json:"smart_dns_preset,omitempty"`
+	WindscribeAccounts []windscribe.Account  `json:"windscribe_accounts,omitempty"`
+	ActiveWindscribeID string                `json:"active_windscribe_id,omitempty"`
+	WindscribeProtocol string                `json:"windscribe_protocol,omitempty"`
+	WindscribePort     int                   `json:"windscribe_port,omitempty"`
+	TelegramProxy      TelegramProxy         `json:"telegram_proxy,omitzero"`
+	AutoPilotEnabled   bool                  `json:"autopilot_enabled,omitempty"`
+	SmartDNSPreset     string                `json:"smart_dns_preset,omitempty"`
 	Proxy            Proxy                   `json:"proxy"`
 	Accounts         Accounts                `json:"accounts"`
 	Dashboard        Dashboard               `json:"dashboard"`
@@ -142,6 +144,21 @@ func (c Config) ActiveProfile() (profiles.Profile, bool) {
 		}
 	}
 	return c.Profiles[0], true
+}
+
+// EffectiveWindscribeProtocol returns the selected Windscribe protocol mode,
+// defaulting to IKEv2 (`ikev2`).
+func (c Config) EffectiveWindscribeProtocol() string {
+	return windscribe.NormalizeProtocol(c.WindscribeProtocol)
+}
+
+// EffectiveWindscribePort returns the configured Windscribe port or the
+// canonical default port for the active protocol (500 for IKEv2, 443 otherwise).
+func (c Config) EffectiveWindscribePort() int {
+	if c.WindscribePort > 0 {
+		return c.WindscribePort
+	}
+	return windscribe.DefaultPortForProtocol(c.EffectiveWindscribeProtocol())
 }
 
 // Tun is the TUN mode's own settings (system_proxy.mode "tun").

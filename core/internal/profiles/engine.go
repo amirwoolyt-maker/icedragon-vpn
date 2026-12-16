@@ -169,8 +169,11 @@ func isLoopbackServer(host string) bool {
 	return false
 }
 
-// StartEngine launches a sing-box or MASQUE Core for p and resolves its dialer.
+// StartEngine launches a sing-box, MASQUE, or OS-native IKEv2 Core for p and resolves its dialer.
 func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, error) {
+	if p.Protocol == ProtoIKEv2 {
+		return startIKEv2Engine(ctx, p, opts)
+	}
 	if p.Protocol == ProtoMASQUE {
 		return startMASQUEEngine(ctx, p, opts)
 	}
@@ -772,19 +775,47 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 	if mode == "" {
 		mode = "tls"
 	}
+	dataCiphers := append([]string(nil), ov.DataCiphers...)
+	dataCiphersFallback := strings.TrimSpace(ov.DataCiphersFallback)
+	staticCipher := ""
+	if mode == "tls" {
+		// sing-box v1.14+ strictly forbids `cipher` in TLS mode; legacy .ovpn
+		// `cipher <alg>` directives belong in `data_ciphers` / `data_ciphers_fallback`.
+		if c := strings.TrimSpace(ov.Cipher); c != "" {
+			if dataCiphersFallback == "" {
+				dataCiphersFallback = c
+			}
+			hasCipher := false
+			for _, dc := range dataCiphers {
+				if strings.EqualFold(dc, c) {
+					hasCipher = true
+					break
+				}
+			}
+			if !hasCipher {
+				dataCiphers = append(dataCiphers, c)
+			}
+		}
+	} else {
+		staticCipher = ov.Cipher
+		tlsOpts = nil
+	}
 	return option.Endpoint{
 		Type: "openvpn",
 		Tag:  "proxy",
 		Options: &option.OpenVPNClientEndpointOptions{
-			Mode:        mode,
-			Network:     ov.Network,
-			Servers:     remotes,
-			Username:    ov.Username,
-			Password:    ov.Password,
-			Cipher:      ov.Cipher,
-			DataCiphers: badoption.Listable[string](ov.DataCiphers),
-			Auth:        ov.Auth,
-			TLS:         tlsOpts,
+			Mode:                mode,
+			Network:             ov.Network,
+			Servers:             remotes,
+			Username:            ov.Username,
+			Password:            ov.Password,
+			Cipher:              staticCipher,
+			DataCiphers:         badoption.Listable[string](dataCiphers),
+			DataCiphersFallback: dataCiphersFallback,
+			Compression:         ov.Compression,
+			CompressionLZO:      ov.CompressionLZO,
+			Auth:                ov.Auth,
+			TLS:                 tlsOpts,
 		},
 	}, nil
 }
@@ -792,7 +823,7 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 // PingProfile measures connection latency (ms) for a profile. For TCP-based
 // protocols without probeURL, a TCP handshake measures reachability. For UDP/tunnel
 // protocols (WARP, WireGuard, Hysteria2, TUIC, UDP OpenVPN) or when probeURL is
-// provided, a real sing-box tunnel probe verifies handshake + data flow.
+// provided, a real tunnel probe verifies handshake + data flow.
 func PingProfile(ctx context.Context, p Profile, probeURL string) int {
 	return pingProfileInternal(ctx, p, probeURL, false)
 }
@@ -802,7 +833,24 @@ func pingProfileUDPOnly(ctx context.Context, p Profile) int {
 }
 
 func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disableMASQUEEnroll bool) int {
-	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	if p.Protocol == ProtoIKEv2 {
+		host := p.Server
+		if p.IKEv2 != nil && strings.TrimSpace(p.IKEv2.RemoteIP) != "" {
+			host = strings.TrimSpace(p.IKEv2.RemoteIP)
+		}
+		port := p.Port
+		if port <= 0 {
+			port = 500
+		}
+		return pingIKEv2UDP(ctx, host, port)
+	}
+	totalBudget := 8 * time.Second
+	dialBudget := 5 * time.Second
+	if p.Protocol == ProtoOpenVPN {
+		totalBudget = 13 * time.Second
+		dialBudget = 10 * time.Second
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, totalBudget)
 	defer cancel()
 
 	isUDPOnly := p.Protocol == ProtoWARP ||
@@ -830,7 +878,7 @@ func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disabl
 	}
 
 	eng, err := StartEngine(pingCtx, p, EngineOptions{
-		DialTimeout:         5 * time.Second,
+		DialTimeout:         dialBudget,
 		DisableMASQUEEnroll: disableMASQUEEnroll,
 	})
 	if err != nil {
@@ -885,15 +933,36 @@ func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disabl
 // probes fallback WARP ports (2408/500/4500/1701) when the primary port is blocked,
 // enriches missing GeoIP country flags, and returns the updated slice.
 func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency int) []Profile {
+	return BatchPingSubset(ctx, list, nil, probeURL, concurrency)
+}
+
+// BatchPingSubset measures latency concurrently across targetIDs (or all profiles
+// when targetIDs is empty), preserving untouched profiles intact.
+func BatchPingSubset(ctx context.Context, list []Profile, targetIDs []string, probeURL string, concurrency int) []Profile {
 	if concurrency <= 0 {
 		concurrency = 6
 	}
+	var want map[string]struct{}
+	if len(targetIDs) > 0 {
+		want = make(map[string]struct{}, len(targetIDs))
+		for _, id := range targetIDs {
+			id = strings.TrimSpace(id)
+			if id != "" {
+				want[id] = struct{}{}
+			}
+		}
+	}
 	out := EnrichProfilesGeoIP(ctx, list, nil)
 
-	// Pre-enroll MASQUE once for any legacy Cloudflare WARP profile missing MASQUE
+	// Pre-enroll MASQUE once for any targeted legacy Cloudflare WARP profile missing MASQUE
 	// so parallel pinging never triggers concurrent Cloudflare /reg requests.
 	var sharedMasque *MASQUEConfig
 	for i := range out {
+		if len(want) > 0 {
+			if _, ok := want[out[i].ID]; !ok {
+				continue
+			}
+		}
 		if out[i].Protocol == ProtoWARP && out[i].MASQUE == nil && isCloudflareWARPServer(out[i].Server) && !isLoopbackServer(out[i].Server) {
 			if sharedMasque == nil {
 				regCtx, cancelReg := context.WithTimeout(ctx, 18*time.Second)
@@ -914,6 +983,11 @@ func BatchPing(ctx context.Context, list []Profile, probeURL string, concurrency
 	now := time.Now().Unix()
 
 	for i := range out {
+		if len(want) > 0 {
+			if _, ok := want[out[i].ID]; !ok {
+				continue
+			}
+		}
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

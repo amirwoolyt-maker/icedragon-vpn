@@ -596,8 +596,13 @@ void main() {
       expect(find.text('Cloudflare WARP MASQUE (HTTP/3)'), findsOneWidget);
       expect(find.byIcon(Icons.qr_code_2_rounded), findsWidgets);
 
-      // Tap QR button to render QrCodeView modal cleanly.
-      await tester.tap(find.byIcon(Icons.qr_code_2_rounded).first);
+      // Wait for the creation SnackBar to dismiss, then ensure QR button is visible and tap it.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      final qrBtn = find.byIcon(Icons.qr_code_2_rounded).first;
+      await tester.ensureVisible(qrBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(qrBtn);
       await tester.pumpAndSettle();
       expect(find.byType(QrCodeView), findsOneWidget);
 

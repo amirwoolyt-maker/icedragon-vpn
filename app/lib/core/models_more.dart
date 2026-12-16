@@ -494,6 +494,8 @@ class WindscribeAccountInfo {
       source = _str(j['source']),
       active = _bool(j['active']),
       hasSession = _bool(j['has_session']),
+      ikev2Username = _str(j['ikev2_username']),
+      ikev2Password = _str(j['ikev2_password']),
       lastError = _str(j['last_error']);
 
   final String id;
@@ -510,6 +512,8 @@ class WindscribeAccountInfo {
   final String source;
   final bool active;
   final bool hasSession;
+  final String ikev2Username;
+  final String ikev2Password;
   final String lastError;
 }
 
@@ -517,6 +521,8 @@ class WindscribeState {
   WindscribeState.fromJson(Map<String, Object?> j)
     : activeId = _str(j['active_id']),
       addedNodes = _int(j['added_nodes']),
+      protocol = _str(j['protocol']).isEmpty ? 'ikev2' : _str(j['protocol']),
+      port = _int(j['port']) > 0 ? _int(j['port']) : 500,
       accounts = [
         for (final a in (j['accounts'] as List<Object?>? ?? const []))
           WindscribeAccountInfo.fromJson(_map(a)),
@@ -528,6 +534,8 @@ class WindscribeState {
 
   final String activeId;
   final int addedNodes;
+  final String protocol;
+  final int port;
   final List<WindscribeAccountInfo> accounts;
   final List<VpnProfile> profiles;
 }

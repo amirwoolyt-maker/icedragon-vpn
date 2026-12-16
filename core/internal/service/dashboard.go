@@ -283,6 +283,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("GET /api/windscribe/accounts", s.handleWindscribeList)
 	mux.HandleFunc("POST /api/windscribe/accounts/login", s.handleWindscribeLogin)
 	mux.HandleFunc("POST /api/windscribe/accounts/import", s.handleWindscribeImport)
+	mux.HandleFunc("POST /api/windscribe/protocol", s.handleWindscribeProtocol)
 	mux.HandleFunc("POST /api/windscribe/accounts/{id}/activate", s.handleWindscribeActivate)
 	mux.HandleFunc("POST /api/windscribe/accounts/{id}/refresh", s.handleWindscribeRefresh)
 	mux.HandleFunc("DELETE /api/windscribe/accounts/{id}", s.handleWindscribeDelete)

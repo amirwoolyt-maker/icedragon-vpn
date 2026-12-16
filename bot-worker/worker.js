@@ -18,10 +18,37 @@ const COINS = {
 };
 
 const DEFAULT_WALLETS = {
-  TRX: "TSTMx8Z9sHfCK7cBhvkFZP4hdW3BNX6TYt",
-  BNB: "0xbe236d596fC787be9F42E8a4966c5c6337211F2f",
-  TON: "UQCB8CM4ihJWboHve1X7urlC4AhNs1SpyjM_v4J5aJSElgZt",
+  TRX: "",
+  BNB: "",
+  TON: "",
 };
+
+const FALLBACK_MEMORY_KV = new Map();
+
+function resolveKV(env) {
+  if (env?.BOT_KV && typeof env.BOT_KV.get === "function") {
+    return { kv: env.BOT_KV, persistent: true };
+  }
+  for (const val of Object.values(env || {})) {
+    if (val && typeof val.get === "function" && typeof val.put === "function") {
+      return { kv: val, persistent: true };
+    }
+  }
+  return {
+    persistent: false,
+    kv: {
+      async get(k) {
+        return FALLBACK_MEMORY_KV.has(k) ? FALLBACK_MEMORY_KV.get(k) : null;
+      },
+      async put(k, v) {
+        FALLBACK_MEMORY_KV.set(k, String(v));
+      },
+      async delete(k) {
+        FALLBACK_MEMORY_KV.delete(k);
+      },
+    },
+  };
+}
 
 const MAX_DEVICES = 3;
 
@@ -60,7 +87,21 @@ export default {
       }
       const update = await request.json().catch(() => null);
       if (update) {
-        ctx.waitUntil(handleTelegramUpdate(update, env));
+        ctx.waitUntil(
+          handleTelegramUpdate(update, env).catch(async (err) => {
+            const msgChat =
+              update?.message?.chat?.id ||
+              update?.callback_query?.message?.chat?.id ||
+              getAdminId(env);
+            if (msgChat && env?.TG_BOT_TOKEN) {
+              await sendMessage(
+                env,
+                String(msgChat),
+                `⚠️ خطای داخلی ربات: ${err?.message || String(err)}`
+              ).catch(() => {});
+            }
+          })
+        );
       }
       return jsonResponse({ ok: true });
     }
@@ -101,7 +142,8 @@ function getAdminId(env) {
 // ============================================================================
 
 async function kvGetJson(env, key, fallback = null) {
-  const raw = await env.BOT_KV.get(key);
+  const { kv } = resolveKV(env);
+  const raw = await kv.get(key);
   if (!raw) return fallback;
   try {
     return JSON.parse(raw);
@@ -111,7 +153,8 @@ async function kvGetJson(env, key, fallback = null) {
 }
 
 async function kvPutJson(env, key, val) {
-  await env.BOT_KV.put(key, JSON.stringify(val));
+  const { kv } = resolveKV(env);
+  await kv.put(key, JSON.stringify(val));
 }
 
 async function getWallets(env) {
@@ -128,8 +171,9 @@ async function getUserState(env, userId) {
 }
 
 async function setUserState(env, userId, state) {
+  const { kv } = resolveKV(env);
   if (!state || state.step === "idle") {
-    await env.BOT_KV.delete(`state:${userId}`);
+    await kv.delete(`state:${userId}`);
   } else {
     await kvPutJson(env, `state:${userId}`, state);
   }
@@ -375,7 +419,19 @@ async function handleSetupWebhook(url, env) {
   const sec = (env.WEBHOOK_SECRET || "").trim();
   if (sec) payload.secret_token = sec;
   const out = await tgCall(env, "setWebhook", payload);
-  return jsonResponse({ webhook_url: webhookUrl, telegram: out });
+  const { persistent } = resolveKV(env);
+  const wallets = await getWallets(env);
+  return jsonResponse({
+    webhook_url: webhookUrl,
+    kv_bound: persistent,
+    admin_id: getAdminId(env),
+    wallets_configured: {
+      TRX: Boolean(wallets.TRX),
+      BNB: Boolean(wallets.BNB),
+      TON: Boolean(wallets.TON),
+    },
+    telegram: out,
+  });
 }
 
 // ============================================================================
@@ -397,14 +453,40 @@ async function handleMessage(msg, env) {
   const text = (msg.text || "").trim();
   const isAdmin = userId === getAdminId(env);
 
-  if (text === "/start") {
+  const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
+
+  if (cmd === "/start") {
     await setUserState(env, userId, { step: "idle" });
     return sendPlansMenu(env, chatId);
   }
 
-  if (text === "/admin" && isAdmin) {
+  if (cmd === "/admin" && isAdmin) {
     await setUserState(env, userId, { step: "idle" });
     return sendAdminMenu(env, chatId);
+  }
+
+  if (cmd === "/wallets" && isAdmin) {
+    await setUserState(env, userId, { step: "idle" });
+    return sendWalletsMenu(env, chatId);
+  }
+
+  if (cmd === "/setwallet" && isAdmin) {
+    const parts = text.split(/\s+/);
+    const coinCode = (parts[1] || "").toUpperCase();
+    const addr = parts.slice(2).join(" ").trim();
+    if (!COINS[coinCode] || !addr) {
+      return sendMessage(
+        env,
+        chatId,
+        "⚠️ فرمت صحیح:\n`/setwallet TRX آدرس_ولت`\nیا `/setwallet BNB آدرس_ولت`\nیا `/setwallet TON آدرس_ولت`",
+        adminBackKeyboard()
+      );
+    }
+    const wallets = await getWallets(env);
+    wallets[coinCode] = addr;
+    await saveWallets(env, wallets);
+    await sendMessage(env, chatId, `✅ آدرس ولت ${coinCode} با موفقیت تنظیم شد:\n${addr}`);
+    return sendWalletsMenu(env, chatId);
   }
 
   const state = await getUserState(env, userId);
@@ -744,6 +826,15 @@ async function handleCallback(cq, env) {
       { inline_keyboard: [[{ text: "🔙 بازگشت به ولت‌ها", callback_data: "adm_wallets" }]] }
     );
   }
+  if (data.startsWith("adm_wclear:")) {
+    const coin = data.slice(11);
+    if (COINS[coin]) {
+      const wallets = await getWallets(env);
+      wallets[coin] = "";
+      await saveWallets(env, wallets);
+    }
+    return sendWalletsMenu(env, chatId, messageId);
+  }
   if (data.startsWith("lic_view:")) {
     const lic = await getLicense(env, data.slice(9));
     if (!lic) return sendMessage(env, chatId, "❌ لایسنس پیدا نشد.");
@@ -777,7 +868,21 @@ function adminBackKeyboard() {
 }
 
 async function sendAdminMenu(env, chatId, messageId = null) {
-  const text = "👑 پنل مدیریت مرکزی IceDragon VIP\n\nگزینه مورد نظر خود را انتخاب کنید:";
+  const { persistent } = resolveKV(env);
+  const wallets = await getWallets(env);
+  const missingCoins = Object.keys(COINS).filter((c) => !(wallets[c] || "").trim());
+  const walletNotice =
+    missingCoins.length > 0
+      ? `\n\n⚠️ ولت‌های تنظیم‌نشده: ${missingCoins.join("، ")} — از دکمه «مدیریت ولت‌ها» آدرس خود را ست کنید.`
+      : "\n\n✅ تمام ولت‌های پرداخت (TRX / BNB / TON) تنظیم شده‌اند.";
+  const kvNotice = !persistent
+    ? "\n⚠️ هشدار: فضای KV متصل نیست (تنظیمات پس از ریست ذخیره نمی‌ماند؛ در Cloudflare یک KV به نام BOT_KV متصل کنید)."
+    : "";
+  const text =
+    "👑 پنل مدیریت مرکزی IceDragon VIP" +
+    walletNotice +
+    kvNotice +
+    "\n\nگزینه مورد نظر خود را انتخاب کنید:";
   const markup = {
     inline_keyboard: [
       [
@@ -786,7 +891,7 @@ async function sendAdminMenu(env, chatId, messageId = null) {
       ],
       [
         { text: "🔍 جستجو و مدیریت لایسنس", callback_data: "adm_search" },
-        { text: "⚙️ مدیریت ولت‌ها", callback_data: "adm_wallets" },
+        { text: "⚙️ تنظیم / مدیریت ولت‌ها", callback_data: "adm_wallets" },
       ],
       [{ text: "❌ بستن پنل", callback_data: "adm_close" }],
     ],
@@ -797,17 +902,27 @@ async function sendAdminMenu(env, chatId, messageId = null) {
 
 async function sendWalletsMenu(env, chatId, messageId = null) {
   const wallets = await getWallets(env);
+  const fmt = (val) => (val && val.trim() ? val.trim() : "⚠️ هنوز ست نشده");
   const text =
-    "⚙️ مدیریت ولت‌های دریافت وجه:\n\n" +
-    `🔴 TRX:\n${wallets.TRX}\n\n` +
-    `🟡 BNB (BEP20):\n${wallets.BNB}\n\n` +
-    `💎 TON:\n${wallets.TON}\n\n` +
-    "برای تغییر هر آدرس روی دکمه مربوطه بزنید:";
+    "⚙️ تنظیم ولت‌های دریافت وجه (TRX / BNB / TON):\n\n" +
+    `🔴 TRX:\n${fmt(wallets.TRX)}\n\n` +
+    `🟡 BNB (BEP20):\n${fmt(wallets.BNB)}\n\n` +
+    `💎 TON:\n${fmt(wallets.TON)}\n\n` +
+    "برای ست کردن یا تغییر هر ولت روی دکمه مربوطه بزنید (یا با دستور `/setwallet TRX آدرس` تنظیم کنید):";
   const markup = {
     inline_keyboard: [
-      [{ text: "✏️ تغییر ولت ترون (TRX)", callback_data: "adm_wedit:TRX" }],
-      [{ text: "✏️ تغییر ولت بی ان بی (BNB)", callback_data: "adm_wedit:BNB" }],
-      [{ text: "✏️ تغییر ولت تون (TON)", callback_data: "adm_wedit:TON" }],
+      [
+        { text: "✏️ ست / تغییر ترون (TRX)", callback_data: "adm_wedit:TRX" },
+        { text: "🗑️ پاک", callback_data: "adm_wclear:TRX" },
+      ],
+      [
+        { text: "✏️ ست / تغییر بی ان بی (BNB)", callback_data: "adm_wedit:BNB" },
+        { text: "🗑️ پاک", callback_data: "adm_wclear:BNB" },
+      ],
+      [
+        { text: "✏️ ست / تغییر تون (TON)", callback_data: "adm_wedit:TON" },
+        { text: "🗑️ پاک", callback_data: "adm_wclear:TON" },
+      ],
       [{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }],
     ],
   };

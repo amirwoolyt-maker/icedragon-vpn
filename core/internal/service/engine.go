@@ -104,6 +104,13 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		if !ok {
 			return nil, errNoActiveProfile
 		}
+		if strings.EqualFold(prof.Source, "windscribe") && prof.Protocol == profiles.ProtoWireGuard && prof.MetadataHost != "" {
+			if wsAcc := findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID); wsAcc != nil {
+				wgCtx, wgCancel := context.WithTimeout(context.Background(), 6*time.Second)
+				_ = newWindscribeClient().ConnectWireGuardNode(wgCtx, *wsAcc, prof.MetadataHost, cfg.ActiveWindscribeID)
+				wgCancel()
+			}
+		}
 		ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
 		if err != nil {
 			return nil, err

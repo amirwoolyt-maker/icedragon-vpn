@@ -830,6 +830,22 @@ func parseOpenVPN(raw string) (Profile, error) {
 			if len(fields) >= 2 {
 				ov.DataCiphers = strings.Split(fields[1], ":")
 			}
+		case "data-ciphers-fallback":
+			if len(fields) >= 2 {
+				ov.DataCiphersFallback = fields[1]
+			}
+		case "compress":
+			if len(fields) >= 2 {
+				ov.Compression = fields[1]
+			} else {
+				ov.Compression = "stub"
+			}
+		case "comp-lzo":
+			if len(fields) >= 2 {
+				ov.CompressionLZO = fields[1]
+			} else {
+				ov.CompressionLZO = "yes"
+			}
 		case "auth":
 			if len(fields) >= 2 {
 				ov.Auth = fields[1]
