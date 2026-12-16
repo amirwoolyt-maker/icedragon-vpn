@@ -859,8 +859,15 @@ void main() {
     'cached metadata retains links and mandatory status after a restart',
     () async {
       final dir = await Directory.systemTemp.createTemp('update-metadata-');
-      addTearDown(() => dir.delete(recursive: true));
       final settings = AppSettings(file: File('${dir.path}/app-settings.json'));
+      addTearDown(() async {
+        await settings.flush();
+        try {
+          await dir.delete(recursive: true);
+        } on FileSystemException {
+          // Ignore transient temp-file cleanup race on Linux CI.
+        }
+      });
       final release = releaseFromJson(
         record('https://downloads.example', mandatory: true),
       )!;
