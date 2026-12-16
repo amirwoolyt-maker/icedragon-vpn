@@ -11,6 +11,7 @@ import 'browser_signin.dart';
 import 'format.dart';
 import 'signin_dialog.dart';
 import 'widgets.dart';
+import 'windscribe_panel.dart';
 
 class AccountsPage extends StatelessWidget {
   const AccountsPage({super.key, required this.core, required this.settings});
@@ -90,6 +91,8 @@ class AccountsPage extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        WindscribeAccountsSection(core: core, settings: settings),
         const SizedBox(height: 16),
         const _CreateAccountGuide(),
         const SizedBox(height: 16),

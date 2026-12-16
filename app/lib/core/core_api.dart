@@ -672,6 +672,65 @@ class CoreApi {
   Future<void> deleteSubscription(String id) =>
       _json('DELETE', '/api/profiles/subscription/${_seg(id)}');
 
+  Future<WindscribeState> windscribeAccounts() async =>
+      WindscribeState.fromJson(await _json('GET', '/api/windscribe/accounts'));
+
+  Future<WindscribeState> windscribeLogin({
+    required String username,
+    required String password,
+    String twoFa = '',
+    String label = '',
+    bool activate = true,
+  }) async => WindscribeState.fromJson(
+    await _json('POST', '/api/windscribe/accounts/login', {
+      'username': username,
+      'password': password,
+      if (twoFa.isNotEmpty) 'two_fa': twoFa,
+      if (label.isNotEmpty) 'label': label,
+      'activate': activate,
+    }, _slow),
+  );
+
+  Future<WindscribeState> windscribeImportConfig({
+    required String label,
+    String username = '',
+    required String configText,
+    bool isPremium = false,
+    bool activate = true,
+  }) async => WindscribeState.fromJson(
+    await _json('POST', '/api/windscribe/accounts/import', {
+      'label': label,
+      if (username.isNotEmpty) 'username': username,
+      'config_text': configText,
+      'is_premium': isPremium,
+      'activate': activate,
+    }, _slow),
+  );
+
+  Future<WindscribeState> windscribeActivate(String id) async =>
+      WindscribeState.fromJson(
+        await _json(
+          'POST',
+          '/api/windscribe/accounts/${_seg(id)}/activate',
+          const {},
+        ),
+      );
+
+  Future<WindscribeState> windscribeRefresh(String id) async =>
+      WindscribeState.fromJson(
+        await _json(
+          'POST',
+          '/api/windscribe/accounts/${_seg(id)}/refresh',
+          const {},
+          _slow,
+        ),
+      );
+
+  Future<WindscribeState> windscribeDelete(String id) async =>
+      WindscribeState.fromJson(
+        await _json('DELETE', '/api/windscribe/accounts/${_seg(id)}'),
+      );
+
   Future<String> decodeQrImage(Uint8List imageBytes) async {
     final res = await _json('POST', '/api/qr/decode', {
       'image_base64': base64Encode(imageBytes),

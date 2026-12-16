@@ -300,7 +300,7 @@ class _ProPageState extends State<ProPage> {
                   children: [
                     if (p.isAchaemenid)
                       AchaemenidSymbolBadge(
-                        symbol: isPro ? AchaemenidSymbol.shirdal : AchaemenidSymbol.derafsh,
+                        symbol: AchaemenidSymbol.royalCrown,
                         size: 48,
                         color: heroAccent,
                         backgroundColor: heroAccent.withValues(alpha: 0.14),
@@ -558,7 +558,7 @@ class _ActiveProGlassCard extends StatelessWidget {
             children: [
               if (p.isAchaemenid)
                 AchaemenidSymbolBadge(
-                  symbol: AchaemenidSymbol.derafsh,
+                  symbol: AchaemenidSymbol.royalCrown,
                   size: 44,
                   color: p.goldAccent,
                   backgroundColor: p.goldAccent.withValues(alpha: 0.14),

@@ -566,6 +566,127 @@ class FakeApi implements CoreApi {
     storedProfiles.removeWhere((p) => p['source'] == id);
   }
 
+  final List<Map<String, Object?>> windscribeAccountsList = [];
+  String activeWindscribeId = '';
+
+  WindscribeState _windscribeSnapshot() {
+    final views = [
+      for (final acc in windscribeAccountsList)
+        {
+          ...acc,
+          'active': acc['id'] == activeWindscribeId,
+        },
+    ];
+    return WindscribeState.fromJson({
+      'accounts': views,
+      'active_id': activeWindscribeId,
+      'added_nodes': storedProfiles
+          .where((p) => p['source'] == 'windscribe')
+          .length,
+      'profiles': storedProfiles,
+    });
+  }
+
+  void _syncWindscribeNodes(String label, bool isPrem) {
+    storedProfiles.removeWhere((p) => p['source'] == 'windscribe');
+    storedProfiles.add({
+      'id': 'ws_${activeWindscribeId}_de',
+      'name': 'Windscribe · Germany ($label)',
+      'protocol': 'wireguard',
+      'server': '198.51.100.10',
+      'port': 443,
+      'country_code': 'DE',
+      'country_name': 'Germany',
+      'latency_ms': 44,
+      'source': 'windscribe',
+      'capability_note': isPrem ? 'Windscribe Pro · $label' : 'Windscribe Free 10GB · $label',
+    });
+    activeProfileId = 'ws_${activeWindscribeId}_de';
+  }
+
+  @override
+  Future<WindscribeState> windscribeAccounts() async => _windscribeSnapshot();
+
+  @override
+  Future<WindscribeState> windscribeLogin({
+    required String username,
+    required String password,
+    String twoFa = '',
+    String label = '',
+    bool activate = true,
+  }) async {
+    final id = 'ws_${windscribeAccountsList.length + 1}';
+    final disp = label.isNotEmpty ? label : username;
+    final isPrem = username.contains('pro');
+    windscribeAccountsList.add({
+      'id': id,
+      'username': username,
+      'label': label,
+      'display_name': disp,
+      'is_premium': isPrem,
+      'status': 1,
+      'traffic_used': 1024 * 1024 * 1024,
+      'traffic_max': isPrem ? -1 : 10 * 1024 * 1024 * 1024,
+      'used_percent': isPrem ? 0.0 : 10.0,
+      'node_count': 1,
+      'source': 'api',
+      'has_session': true,
+    });
+    if (activate || activeWindscribeId.isEmpty) {
+      activeWindscribeId = id;
+      _syncWindscribeNodes(disp, isPrem);
+    }
+    return _windscribeSnapshot();
+  }
+
+  @override
+  Future<WindscribeState> windscribeImportConfig({
+    required String label,
+    String username = '',
+    required String configText,
+    bool isPremium = false,
+    bool activate = true,
+  }) async => windscribeLogin(
+    username: isPremium ? 'pro_${username.isEmpty ? "manual" : username}' : username,
+    password: 'x',
+    label: label,
+    activate: activate,
+  );
+
+  @override
+  Future<WindscribeState> windscribeActivate(String id) async {
+    activeWindscribeId = id;
+    final found = windscribeAccountsList.firstWhere(
+      (a) => a['id'] == id,
+      orElse: () => {'display_name': id, 'is_premium': false},
+    );
+    _syncWindscribeNodes(
+      found['display_name'] as String? ?? id,
+      found['is_premium'] == true,
+    );
+    return _windscribeSnapshot();
+  }
+
+  @override
+  Future<WindscribeState> windscribeRefresh(String id) async =>
+      _windscribeSnapshot();
+
+  @override
+  Future<WindscribeState> windscribeDelete(String id) async {
+    windscribeAccountsList.removeWhere((a) => a['id'] == id);
+    if (activeWindscribeId == id) {
+      activeWindscribeId = windscribeAccountsList.isNotEmpty
+          ? windscribeAccountsList.first['id'] as String
+          : '';
+      if (activeWindscribeId.isEmpty) {
+        storedProfiles.removeWhere((p) => p['source'] == 'windscribe');
+      } else {
+        await windscribeActivate(activeWindscribeId);
+      }
+    }
+    return _windscribeSnapshot();
+  }
+
   @override
   Future<AutoPilotReport> runAutoPilot({bool apply = false}) async =>
       AutoPilotReport.fromJson({

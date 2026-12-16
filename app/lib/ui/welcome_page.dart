@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -42,13 +43,13 @@ class _TutorialSlideSpec {
 
 List<_TutorialSlideSpec> _buildTutorialSlides(bool isFa) => [
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۱ از ۶ · دکمه اصلی و سه حالت' : '1 / 6 · Home & Main Control',
+    badge: isFa ? 'قدم ۱ از ۶ · دکمه اصلی' : '1 / 6 · Main Power Button',
     title: isFa
-        ? 'دکمه بزرگ اتصال و سه طومار VPN · DNS · Proxy'
-        : 'One Unified VPN Button & Three Mode Scrolls',
+        ? 'دکمه بزرگ برای آزاد کردن اینترنت'
+        : 'One Big Button to Connect Everything',
     subtitle: isFa
-        ? 'قانون ساده برنامه: اول سرویس یا حالت را انتخاب کنید، بعد فقط همین دکمه را بزنید.'
-        : 'Simple rule: select any mode or server first, then connect/disconnect exclusively here.',
+        ? 'فقط با زدن همین دکمه بزرگ بالا، فیلترشکن روشن و خاموش می‌شود.'
+        : 'Pick what you want below, then tap this big button to turn it on or off.',
     icon: Icons.power_settings_new_rounded,
     symbol: AchaemenidSymbol.faravahar,
     target: AppTourTarget.powerOrb,
@@ -56,122 +57,122 @@ List<_TutorialSlideSpec> _buildTutorialSlides(bool isFa) => [
     circleSpotlight: true,
     bullets: isFa
         ? const [
-            'روشن و خاموش کردن VPN، تغییر DNS یا شروع پروکسی همیشه از همین دکمه اصلی انجام می‌شود و از نوار پایین بین سه طومار VPN، DNS و Proxy جابه‌جا شوید.',
-            'در ویندوز و مک می‌توانید پایین همین بخش بین حالت TUN (کل سیستم و بازی‌ها)، پروکسی سیستم و فقط‌پروکسی جابه‌جا شوید.',
+            'از نوار پایین انتخاب کنید چه کاری می‌خواهید: ۱) آزاد کردن کل گوشی و سیستم، ۲) باز کردن سایت‌ها و بازی‌ها، یا ۳) فقط وصل کردن تلگرام.',
+            'بعد از انتخاب، کافیست همین دکمه بزرگ دایره‌ای را بزنید تا وصل شود و هر وقت کارتان تمام شد دوباره بزنید تا خاموش شود.',
           ]
         : const [
-            'All modes (VPN, DNS, and Proxy) connect and disconnect exclusively via this top Power Orb and switch cleanly using the bottom scroll bar.',
-            'Switch cleanly between full-device TUN mode, System Proxy, or local Proxy-only mode right below.',
+            'Choose what you need at the bottom: full VPN, fast game/site DNS, or Telegram-only access.',
+            'Then tap this big center button to connect, and tap it again anytime to turn off.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۲ از ۶ · سرورها و وارپ' : '2 / 6 · Servers, WARP & V2Ray',
+    badge: isFa ? 'قدم ۲ از ۶ · انتخاب کشور و سرور' : '2 / 6 · Choose Server or Country',
     title: isFa
-        ? 'بخش سرورها: همه، موزیلا، کلودفلر WARP و V2Ray'
-        : 'Multi-Section Servers: All, Mozilla, WARP & Subs',
+        ? 'انتخاب کشور و سرور پرسرعت'
+        : 'Pick Any Country or VPN Service Easily',
     subtitle: isFa
-        ? 'تست پینگ همزمان همه پروتکل‌ها، ساخت وارپ رایگان و ایمپورت اشتراک و QR.'
-        : 'Compare live latency across all servers, create WARP, or import V2Ray/OpenVPN configs.',
+        ? 'اینجا انتخاب می‌کنید اینترنت از کدام کشور یا سرویس وصل شود.'
+        : 'Choose Mozilla countries, Windscribe, Cloudflare WARP, or your personal servers.',
     icon: Icons.public_rounded,
     symbol: AchaemenidSymbol.column,
     target: AppTourTarget.serversArea,
     homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'پینگ همه سرورها (موزیلا، وارپ و V2Ray) همزمان گرفته می‌شود تا سریع‌ترین سرور با پرچم کشور را انتخاب کنید.',
-            'کاربران رایگان روزی ۱ بار می‌توانند اکانت کلودفلر WARP یا MASQUE بسازند و حذف آن سهمیه را برنمی‌گرداند (کاربران Pro محدودیتی ندارند).',
+            'می‌توانید از بین کشورهای مختلف، حساب‌های ویندسکرایب، کلودفلر یا لینک‌های شخصی خودتان، سریع‌ترین گزینه را انتخاب کنید.',
+            'دکمه تست سرعت کنار هر سرور عدد سبزی نشان می‌دهد تا راحت بفهمید کدام بهتر کار می‌کند.',
           ]
         : const [
-            'Compare pings across Mozilla, WARP, VLESS/VMess/Trojan/Hysteria2/WireGuard/OpenVPN in one place.',
-            'Free plan includes 1 Cloudflare WARP/MASQUE creation per day (not reset on delete); Pro unlocks unlimited creations.',
+            'Pick a country or service and run one tap to see which server responds fastest.',
+            'Clicking a server selects it safely; the top Power button starts the connection.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۳ از ۶ · پروکسی تلگرام و مرورگر' : '3 / 6 · Telegram & Browser Proxy',
+    badge: isFa ? 'قدم ۳ از ۶ · وصل کردن تلگرام' : '3 / 6 · Connect Telegram Only',
     title: isFa
-        ? 'پروکسی تلگرام (FakeTLS/dd) و افزونه مرورگر'
-        : '1-Click Telegram Proxy & Extension Sync',
+        ? 'باز کردن آسان تلگرام بدون فیلترشکن'
+        : 'Open Telegram Directly With One Tap',
     subtitle: isFa
-        ? 'اتصال فوری تلگرام بدون نیاز به فیلترشکن کل گوشی یا سیستم.'
-        : 'Connect Telegram directly or route only browser traffic via the extension.',
+        ? 'اگر فقط می‌خواهید تلگرامتان باز شود و بقیه برنامه‌ها مثل همیشه بمانند.'
+        : 'Keep other apps untouched while opening Telegram smoothly.',
     icon: Icons.send_rounded,
-    symbol: AchaemenidSymbol.simurgh,
+    symbol: AchaemenidSymbol.royalMessenger,
     target: AppTourTarget.scrollNav,
     homeMode: 'proxy',
     bullets: isFa
         ? const [
-            'با دکمه «ساخت و اتصال مستقیم در تلگرام» سرور محلی روشن شده و تلگرام با یک کلیک وصل می‌شود (تا ۳ پروکسی در نسخه رایگان، نامحدود در Pro).',
-            'در حالت مرورگر هم پروکسی کروم و فایرفاکس هماهنگ شده و با قطع اتصال فوراً پاک می‌شود.',
+            'وقتی وارد این بخش می‌شوید یک دکمه سبز بزرگ می‌بینید؛ با زدن آن خودش پروکسی را می‌سازد و تلگرام را مستقیم باز می‌کند.',
+            'تا ۳ پروکسی در نسخه رایگان آماده استفاده است و با ارتقا به اشتراک ویژه محدودیت برداشته می‌شود.',
           ]
         : const [
-            'Start the built-in MTProto/SOCKS5 relay in one tap (up to 3 proxies on Free plan, unlimited on Pro).',
-            'Browser proxy syncs directly with Chrome & Firefox extensions and clears cleanly on disconnect.',
+            'Tap the green button to start the proxy and jump straight into Telegram.',
+            'Up to 3 proxies work on the free plan; Pro unlocks unlimited proxies.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۴ از ۶ · دی‌ان‌اس هوشمند' : '4 / 6 · Smart & Automatic DNS',
+    badge: isFa ? 'قدم ۴ از ۶ · سایت‌ها و بازی‌ها' : '4 / 6 · Websites & Games',
     title: isFa
-        ? 'دی‌ان‌اس اتوماتیک هوشمند و گیمینگ'
-        : 'Deterministic Automatic & Anti-Sanction DNS',
+        ? 'باز کردن سایت‌ها و بازی‌های محدودشده'
+        : 'Smart Route for Games & Blocked Websites',
     subtitle: isFa
-        ? 'انتخاب سریع‌ترین DNS سالم به جای انتخاب تصادفی، به همراه شکن، الکترو و رادار.'
-        : 'Live parallel reachability probing across Shecan, Electro, Radar, Cloudflare & Comss AI.',
+        ? 'وقتی یک سایت یا بازی خطا می‌دهد، این بخش بدون افت سرعت بازش می‌کند.'
+        : 'Automatic mode finds the fastest working helper for websites and online games.',
     icon: Icons.dns_rounded,
-    symbol: AchaemenidSymbol.lotusRosette,
+    symbol: AchaemenidSymbol.jamshidCup,
     target: AppTourTarget.scrollNav,
     homeMode: 'dns',
     bullets: isFa
         ? const [
-            'حالت «اتوماتیک هوشمند» سریع‌ترین سرور بدون پکت‌لاس را روی اینترنت فعلی شما انتخاب و با دکمه پاور فعال می‌کند.',
-            'تمام DNSهای قدیمی و جدید (شکن، الکترو، بگذر، ۴۰۳، کلادفلر و DNS دلخواه شما) در این بخش آماده‌اند.',
+            'اگر نمی‌دانید کدام گزینه بهتر است، «حالت خودکار» خودش همه را امتحان می‌کند و سریع‌ترین را برایتان روشن می‌گذارد.',
+            'همه گزینه‌های معروف مثل شکن، الکترو، رادار و کلودفلر همین‌جا آماده انتخاب هستند.',
           ]
         : const [
-            'Automatic mode probes response time and packet loss to apply the fastest healthy DNS server.',
-            'Includes all legacy and modern presets alongside custom user DNS resolvers.',
+            'Automatic mode tests several providers and picks the fastest healthy one for you.',
+            'You can also choose trusted presets or add your own custom address.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۵ از ۶ · اتوپایلت شبکه' : '5 / 6 · Network Auto-Pilot & Tools',
+    badge: isFa ? 'قدم ۵ از ۶ · دکمه کمک‌یار خودکار' : '5 / 6 · Easy Auto Helper',
     title: isFa
-        ? 'اتوپایلت شبکه (VPN · تلگرام · DNS)'
-        : 'Network Auto-Pilot, Split Tunnel & Diagnostics',
+        ? 'تنظیم خودکار برای اینترنت ضعیف و سخت'
+        : 'One-Tap Helper When Connection Feels Stuck',
     subtitle: isFa
-        ? 'اتوپایلت همیشه در بالای صفحه اصلی برای کالیبره کردن کل شبکه شما آماده است.'
-        : 'Auto-Pilot sits right on Home to calibrate Fragment, Telegram fallback & DoH automatically.',
+        ? 'هر وقت اینترنت بد بود یا تلگرام و فیلترشکن سخت وصل شدند، این دکمه را بزنید.'
+        : 'This button sits on your home screen and automatically tunes the best bypass path.',
     icon: Icons.auto_mode_rounded,
-    symbol: AchaemenidSymbol.immortalShield,
+    symbol: AchaemenidSymbol.arash,
     target: AppTourTarget.autoPilot,
     homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'دکمه «اتوپایلت» برای کل ارتباط شبکه است: Fragment برای VPN، پورت ۸۰/۴۴۳ و TLS Split برای تلگرام و DoH برای دی‌ان‌اس را خودکار تنظیم می‌کند.',
-            'تفکیک برنامه‌ها (مسیر و برنامه‌ها) و تایمر قطع خودکار نیز از بخش ابزارها و تنظیمات در دسترس شماست.',
+            'این دکمه همیشه بالای صفحه اصلی است و خودش تنظیمات فنی را برای وی‌پی‌ان، تلگرام و سایت‌ها به‌صورت خودکار درست می‌کند.',
+            'هیچ نیازی نیست دانش فنی داشته باشید؛ فقط بزنید و اجازه دهید خودش بهترین مسیر را پیدا کند.',
           ]
         : const [
-            'Auto-Pilot calibrates Fragment for VPN, TLS Split & port 80/443 for Telegram Proxy, and DoH reachability.',
-            'Split Tunneling and auto-disconnect Connection Timer help keep banking apps direct and sessions controlled.',
+            'Always handy at the top of Home to adjust VPN, Telegram proxy, and DNS settings together.',
+            'No technical knowledge needed—just tap once and let it calibrate.',
           ],
   ),
   _TutorialSlideSpec(
-    badge: isFa ? 'بخش ۶ از ۶ · تنظیمات و ظاهر' : '6 / 6 · Themes, Settings & Guide',
+    badge: isFa ? 'قدم ۶ از ۶ · ظاهر و راهنمای همیشگی' : '6 / 6 · Appearance & Help',
     title: isFa
-        ? 'طرح کلاسیک و تم هخامنشی + تنظیمات و راهنما'
-        : 'Classic & Persepolis Themes, Settings & Guide',
+        ? 'تغییر شکل برنامه و دیدن دوباره آموزش'
+        : 'Pick Your Favorite Look & Revisit Help Anytime',
     subtitle: isFa
-        ? 'هر زمان خواستید تم را تغییر دهید، راهنمای قابلیت‌ها را بخوانید یا این آموزش را دوباره پخش کنید.'
-        : 'Switch Classic/Persepolis themes, open the Feature Guide, or replay this spotlight tour anytime.',
+        ? 'از تنظیمات می‌توانید شکل برنامه را عوض کنید یا هر وقت خواستید همین راهنما را ببینید.'
+        : 'Change themes, manage accounts, or replay this friendly guide anytime.',
     icon: Icons.palette_outlined,
-    symbol: AchaemenidSymbol.shirdal,
+    symbol: AchaemenidSymbol.mithraTorch,
     target: AppTourTarget.settingsBtn,
     homeMode: 'vpn',
     bullets: isFa
         ? const [
-            'در «تنظیمات ← عمومی» می‌توانید بین ظاهر دایره‌ای کلاسیک و طرح باستانی تخت جمشید هخامنشی جابه‌جا شوید.',
-            'بخش «راهنمای قابلیت‌ها» و گزینه پخش مجدد این آموزش همیشه در صفحه تنظیمات در دسترس هستند.',
+            'در «تنظیمات ← عمومی» هر وقت دوست داشتید ظاهر را بین حالت ساده و طرح باستانی تخت جمشید جابه‌جا کنید.',
+            'اگر هم جایی یادتان رفت، دکمه همین آموزش و «راهنمای قابلیت‌ها» همیشه داخل تنظیمات در دسترس شماست.',
           ]
         : const [
-            'Switch between the default Classic design and the Persepolis Heritage theme in Settings -> General.',
-            'Open Feature Guide or replay this step-by-step spotlight tutorial anytime from Settings.',
+            'Switch between Classic clean mode and Ancient Persepolis style in Settings -> General.',
+            'You can always reopen this tutorial or the Feature Guide from Settings.',
           ],
   ),
 ];
@@ -212,14 +213,37 @@ class AppTutorialDialog extends StatefulWidget {
   State<AppTutorialDialog> createState() => _AppTutorialDialogState();
 }
 
-class _AppTutorialDialogState extends State<AppTutorialDialog> {
+class _AppTutorialDialogState extends State<AppTutorialDialog>
+    with SingleTickerProviderStateMixin {
   int _index = 0;
   Rect? _focusRect;
+  late final AnimationController _pulseCtrl;
 
   @override
   void initState() {
     super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1650),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncStepTarget());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulseCtrl.stop();
+      _pulseCtrl.value = 0.35;
+    } else if (!_pulseCtrl.isAnimating) {
+      _pulseCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
   }
 
   void _syncStepTarget() {
@@ -399,23 +423,41 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
               ),
               const SizedBox(height: 10),
 
-              // Scrollable step explanation body
+              // Animated scrollable step explanation body
               Flexible(
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _TourSlideCard(
-                        badge: slide.badge,
-                        icon: slide.icon,
-                        symbol: slide.symbol,
-                        isAchaemenid: p.isAchaemenid,
-                        color: accent,
-                        title: slide.title,
-                        subtitle: slide.subtitle,
-                        bullets: slide.bullets,
-                        onDark: true,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 260),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.05),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: KeyedSubtree(
+                          key: ValueKey(_index),
+                          child: _TourSlideCard(
+                            badge: slide.badge,
+                            icon: slide.icon,
+                            symbol: slide.symbol,
+                            isAchaemenid: p.isAchaemenid,
+                            color: accent,
+                            title: slide.title,
+                            subtitle: slide.subtitle,
+                            bullets: slide.bullets,
+                            onDark: true,
+                          ),
+                        ),
                       ),
                       if (_index == slides.length - 1) ...[
                         const SizedBox(height: 8),
@@ -511,7 +553,7 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          // Mirrly-style dark blackout scrim with clean cutout hole over the focused button/panel
+          // Mirrly-style animated blackout spotlight scrim with pulsing waves
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -520,11 +562,16 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
                   _selectStep(_index + 1);
                 }
               },
-              child: CustomPaint(
-                painter: _SpotlightOverlayPainter(
-                  spotlight: spotlight,
-                  circle: slide.circleSpotlight,
-                  accent: accent,
+              child: AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (context, _) => CustomPaint(
+                  painter: _SpotlightOverlayPainter(
+                    spotlight: spotlight,
+                    circle: slide.circleSpotlight,
+                    accent: accent,
+                    pulse: _pulseCtrl.value,
+                    pointFromTop: !placeAbove,
+                  ),
                 ),
               ),
             ),
@@ -555,17 +602,22 @@ class _AppTutorialDialogState extends State<AppTutorialDialog> {
   }
 }
 
-/// Paints the pitch-dark spotlight scrim with a bright cutout window and luminous halo border.
+/// Paints the pitch-dark spotlight scrim with an animated pulsing beacon ring
+/// and gentle pointing arrow aiming directly toward the focused UI control.
 class _SpotlightOverlayPainter extends CustomPainter {
   const _SpotlightOverlayPainter({
     required this.spotlight,
     required this.circle,
     required this.accent,
+    this.pulse = 0.0,
+    this.pointFromTop = true,
   });
 
   final Rect? spotlight;
   final bool circle;
   final Color accent;
+  final double pulse;
+  final bool pointFromTop;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -573,7 +625,7 @@ class _SpotlightOverlayPainter extends CustomPainter {
     canvas.saveLayer(full, Paint());
     canvas.drawRect(
       full,
-      Paint()..color = const Color(0xD903060E),
+      Paint()..color = const Color(0xDE03060E),
     );
     final hole = spotlight;
     if (hole != null && hole.width > 0 && hole.height > 0) {
@@ -590,31 +642,65 @@ class _SpotlightOverlayPainter extends CustomPainter {
     canvas.restore();
 
     if (hole != null && hole.width > 0 && hole.height > 0) {
+      final waveGrow = 3.0 + pulse * 14.0;
+      final waveAlpha = ((1.0 - pulse) * 0.55).clamp(0.0, 0.55);
       final glowPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..color = accent.withValues(alpha: 0.92);
+        ..strokeWidth = 2.8
+        ..color = accent.withValues(alpha: 0.94);
       final haloPaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 8.0
         ..color = accent.withValues(alpha: 0.24);
+      final ripplePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = accent.withValues(alpha: waveAlpha);
       if (circle) {
         final r = hole.shortestSide / 2;
+        canvas.drawCircle(hole.center, r + waveGrow, ripplePaint);
         canvas.drawCircle(hole.center, r + 3, haloPaint);
         canvas.drawCircle(hole.center, r, glowPaint);
       } else {
         final rrect = RRect.fromRectAndRadius(hole, const Radius.circular(18));
+        canvas.drawRRect(rrect.inflate(waveGrow), ripplePaint);
         canvas.drawRRect(rrect.inflate(3), haloPaint);
         canvas.drawRRect(rrect, glowPaint);
       }
+
+      // Friendly animated bouncing arrow pointing toward the active spot
+      final bob = math.sin(pulse * math.pi * 2) * 5.0;
+      final tipX = hole.center.dx.clamp(28.0, size.width - 28.0);
+      if (pointFromTop && hole.bottom + 24 < size.height - 40) {
+        final tipY = hole.bottom + 4 + bob.abs();
+        _drawBeaconArrow(canvas, Offset(tipX, tipY), up: true);
+      } else if (hole.top > 36) {
+        final tipY = hole.top - 4 - bob.abs();
+        _drawBeaconArrow(canvas, Offset(tipX, tipY), up: false);
+      }
     }
+  }
+
+  void _drawBeaconArrow(Canvas canvas, Offset tip, {required bool up}) {
+    final dir = up ? 1.0 : -1.0;
+    final path = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(tip.dx - 8, tip.dy + 11 * dir)
+      ..lineTo(tip.dx + 8, tip.dy + 11 * dir)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()..color = accent.withValues(alpha: 0.95),
+    );
   }
 
   @override
   bool shouldRepaint(covariant _SpotlightOverlayPainter oldDelegate) =>
       oldDelegate.spotlight != spotlight ||
       oldDelegate.circle != circle ||
-      oldDelegate.accent != accent;
+      oldDelegate.accent != accent ||
+      oldDelegate.pulse != pulse ||
+      oldDelegate.pointFromTop != pointFromTop;
 }
 
 /// First-run onboarding & 6-step interactive walkthrough teaching every section
@@ -1095,15 +1181,22 @@ class _TourSlideCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Center(
-            child: isAchaemenid
-                ? AchaemenidSymbolBadge(
-                    symbol: symbol,
-                    size: 42,
-                    color: color,
-                    backgroundColor: color.withValues(alpha: 0.14),
-                    borderColor: color.withValues(alpha: 0.40),
-                  )
-                : Icon(icon, size: 36, color: color),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.82, end: 1.0),
+              duration: const Duration(milliseconds: 340),
+              curve: Curves.easeOutBack,
+              builder: (context, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: isAchaemenid
+                  ? AchaemenidSymbolBadge(
+                      symbol: symbol,
+                      size: 48,
+                      color: color,
+                      backgroundColor: color.withValues(alpha: 0.14),
+                      borderColor: color.withValues(alpha: 0.40),
+                    )
+                  : Icon(icon, size: 40, color: color),
+            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -1111,6 +1204,7 @@ class _TourSlideCard extends StatelessWidget {
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
+              fontSize: 17,
               color: titleColor,
             ),
           ),
@@ -1118,23 +1212,24 @@ class _TourSlideCard extends StatelessWidget {
           Text(
             subtitle,
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
+            style: theme.textTheme.bodyMedium?.copyWith(
               color: subColor,
-              height: 1.35,
+              fontSize: 13.5,
+              height: 1.45,
             ),
           ),
           const SizedBox(height: 10),
           for (final b in bullets) ...[
             Padding(
-              padding: const EdgeInsets.only(bottom: 7),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.only(top: 3),
                     child: Icon(
                       Icons.check_circle_rounded,
-                      size: 16,
+                      size: 18,
                       color: color,
                     ),
                   ),
@@ -1143,7 +1238,8 @@ class _TourSlideCard extends StatelessWidget {
                     child: Text(
                       b,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        height: 1.40,
+                        fontSize: 14.5,
+                        height: 1.48,
                         color: bodyColor,
                       ),
                     ),

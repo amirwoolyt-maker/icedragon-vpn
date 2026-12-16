@@ -179,6 +179,13 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "user-data,portable"; Flag
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
+[Registry]
+; Register OpenVPN (.ovpn) "Open with IceDragon VPN" in per-user Classes (no admin needed).
+Root: HKCU; Subkey: "Software\Classes\.ovpn\OpenWithProgids"; ValueType: string; ValueName: "IceDragonVPN.ovpn"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\IceDragonVPN.ovpn"; ValueType: string; ValueName: ""; ValueData: "OpenVPN Profile"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\IceDragonVPN.ovpn\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\IceDragonVPN.ovpn\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Flags: uninsdeletekey
+
 [Run]
 ; The TUN service, always (no task to choose), with its own administrator
 ; prompt; declined, the app installs it the first time TUN mode is chosen.

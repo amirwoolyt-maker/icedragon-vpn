@@ -26,6 +26,7 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/routing"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/securefile"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
 )
 
 // CurrentVersion is the config schema version written by this build.
@@ -105,11 +106,13 @@ type TelegramProxy struct {
 // Config is the complete daemon configuration.
 type Config struct {
 	Version          int                     `json:"version"`
-	EngineMode       string                  `json:"engine_mode,omitempty"`
-	ActiveProfileID  string                  `json:"active_profile_id,omitempty"`
-	Profiles         []profiles.Profile      `json:"profiles,omitempty"`
-	Subscriptions    []profiles.Subscription `json:"subscriptions,omitempty"`
-	TelegramProxy    TelegramProxy           `json:"telegram_proxy,omitzero"`
+	EngineMode         string               `json:"engine_mode,omitempty"`
+	ActiveProfileID    string               `json:"active_profile_id,omitempty"`
+	Profiles           []profiles.Profile   `json:"profiles,omitempty"`
+	Subscriptions      []profiles.Subscription `json:"subscriptions,omitempty"`
+	WindscribeAccounts []windscribe.Account `json:"windscribe_accounts,omitempty"`
+	ActiveWindscribeID string               `json:"active_windscribe_id,omitempty"`
+	TelegramProxy      TelegramProxy        `json:"telegram_proxy,omitzero"`
 	AutoPilotEnabled bool                    `json:"autopilot_enabled,omitempty"`
 	SmartDNSPreset   string                  `json:"smart_dns_preset,omitempty"`
 	Proxy            Proxy                   `json:"proxy"`

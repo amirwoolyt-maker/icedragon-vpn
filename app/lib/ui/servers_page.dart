@@ -16,8 +16,9 @@ import 'multi_engine_sections.dart';
 import 'pro_page.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
+import 'windscribe_panel.dart';
 
-enum _ServerSectionTab { all, mozilla, warp, v2ray }
+enum _ServerSectionTab { all, mozilla, windscribe, warp, v2ray }
 
 /// Unified Multi-Section Server Selector:
 /// - All: combines Mozilla + Cloudflare WARP + V2Ray/OpenVPN/WireGuard/SSH with unified ping comparison
@@ -343,14 +344,20 @@ class _ServersPageState extends State<ServersPage> {
     return proto == 'warp' || proto == 'masque';
   }
 
-  List<VpnProfile> _filteredProfiles({bool? warpOnly}) {
+  static bool _isWindscribe(VpnProfile p) =>
+      p.source.toLowerCase() == 'windscribe';
+
+  List<VpnProfile> _filteredProfiles({bool? warpOnly, bool? windscribeOnly}) {
     final q = _query.trim().toLowerCase();
     final all = _profileList?.profiles ?? const <VpnProfile>[];
     final out = <VpnProfile>[];
     for (final p in all) {
       final isWarp = _isWarpFamily(p);
+      final isWs = _isWindscribe(p);
       if (warpOnly == true && !isWarp) continue;
       if (warpOnly == false && isWarp) continue;
+      if (windscribeOnly == true && !isWs) continue;
+      if (windscribeOnly == false && isWs) continue;
       if (_tab == _ServerSectionTab.v2ray) {
         if (_subFilter == 'manual' && p.source.isNotEmpty) continue;
         if (_subFilter.isNotEmpty && _subFilter != 'manual' && p.source != _subFilter) {
@@ -411,8 +418,9 @@ class _ServersPageState extends State<ServersPage> {
         (_pingedAt == null ? null : l.testedAgo(formatAgo(l, _pingedAt!)));
 
     final allCustomProfiles = _filteredProfiles();
-    final warpProfiles = _filteredProfiles(warpOnly: true);
-    final v2rayProfiles = _filteredProfiles(warpOnly: false);
+    final windscribeProfiles = _filteredProfiles(windscribeOnly: true);
+    final warpProfiles = _filteredProfiles(warpOnly: true, windscribeOnly: false);
+    final v2rayProfiles = _filteredProfiles(warpOnly: false, windscribeOnly: false);
     final subs = _profileList?.subscriptions ?? const <ProfileSubscription>[];
 
     Widget buildProfileRow(VpnProfile p) {
@@ -521,6 +529,16 @@ class _ServersPageState extends State<ServersPage> {
                 onTap: () => setState(() => _tab = _ServerSectionTab.mozilla),
               ),
               _ServerTabPill(
+                id: 'windscribe',
+                icon: Icons.air_rounded,
+                label: isFa ? 'ویندسکرایب' : 'Windscribe',
+                count: (_profileList?.profiles ?? const [])
+                    .where(_isWindscribe)
+                    .length,
+                selected: _tab == _ServerSectionTab.windscribe,
+                onTap: () => setState(() => _tab = _ServerSectionTab.windscribe),
+              ),
+              _ServerTabPill(
                 id: 'warp',
                 icon: Icons.cloud_done_rounded,
                 label: ms.serversTabWarp,
@@ -535,7 +553,7 @@ class _ServersPageState extends State<ServersPage> {
                 icon: Icons.hub_rounded,
                 label: ms.serversTabV2Ray,
                 count: (_profileList?.profiles ?? const [])
-                    .where((p) => !_isWarpFamily(p))
+                    .where((p) => !_isWarpFamily(p) && !_isWindscribe(p))
                     .length,
                 selected: _tab == _ServerSectionTab.v2ray,
                 onTap: () => setState(() => _tab = _ServerSectionTab.v2ray),
@@ -965,6 +983,51 @@ class _ServersPageState extends State<ServersPage> {
             else
               _ChoiceCard(
                 children: [for (final p in warpProfiles) buildProfileRow(p)],
+              ),
+          ],
+
+          // ================= TAB: WINDSCRIBE =================
+          if (_tab == _ServerSectionTab.windscribe) ...[
+            WindscribeAccountsSection(
+              core: _core,
+              settings: widget.settings,
+              onChanged: _refreshProfilesOnly,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _SectionHeader(
+                    title: isFa ? 'سرورهای ویندسکرایب' : 'Windscribe Servers',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed:
+                      _testing || windscribeProfiles.isEmpty ? null : _test,
+                  icon: _testing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.speed_rounded, size: 18),
+                  label: Text(isFa ? 'تست پینگ' : 'Ping'),
+                ),
+              ],
+            ),
+            if (windscribeProfiles.isEmpty)
+              Panel(
+                child: Text(
+                  isFa
+                      ? 'با دکمه «افزودن اکانت» بالا حساب رایگان یا Pro ویندسکرایب خود را اضافه کنید (بدون محدودیت تعداد، جابه‌جایی با ۱ کلیک).'
+                      : 'Add any number of your Free or Pro Windscribe accounts above and switch with 1 click.',
+                  style: muted,
+                ),
+              )
+            else
+              _ChoiceCard(
+                children: [
+                  for (final p in windscribeProfiles) buildProfileRow(p),
+                ],
               ),
           ],
 

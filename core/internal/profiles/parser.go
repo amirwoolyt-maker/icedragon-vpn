@@ -19,7 +19,7 @@ var ErrNPVTUnsupported = errors.New("profiles: encrypted NPV Tunnel (.npvt) file
 // subscription blobs, WireGuard/AmneziaWG INI configs, OpenVPN `.ovpn` files,
 // Cloudflare WARP JSON, and sing-box JSON outbounds.
 func ParseInput(raw string) ([]Profile, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if trimmed == "" {
 		return nil, errors.New("profiles: empty input")
 	}
@@ -102,9 +102,43 @@ func looksLikeNPVT(s string) bool {
 }
 
 func looksLikeOpenVPN(s string) bool {
-	lower := strings.ToLower(s)
-	return (strings.Contains(lower, "remote ") && (strings.Contains(lower, "<ca>") || strings.Contains(lower, "dev tun") || strings.Contains(lower, "proto "))) ||
-		strings.Contains(lower, "-----begin certificate-----") && strings.Contains(lower, "remote ")
+	lower := strings.ToLower(strings.TrimPrefix(s, "\ufeff"))
+	hasRemote := false
+	hasOVPNMarker := strings.Contains(lower, "<ca>") ||
+		strings.Contains(lower, "<tls-crypt>") ||
+		strings.Contains(lower, "<tls-crypt-v2>") ||
+		strings.Contains(lower, "<tls-auth>") ||
+		strings.Contains(lower, "-----begin certificate-----")
+	for _, line := range splitNonEmptyLines(lower) {
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "remote":
+			if len(fields) >= 2 {
+				hasRemote = true
+			}
+		case "dev", "proto", "nobind", "persist-tun", "remote-cert-tls", "data-ciphers", "cipher", "auth-user-pass":
+			hasOVPNMarker = true
+		}
+	}
+	return hasRemote && hasOVPNMarker
+}
+
+func normalizeOVPNProto(raw string) string {
+	pr := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.HasPrefix(pr, "tcp"):
+		return "tcp"
+	case strings.HasPrefix(pr, "udp"):
+		return "udp"
+	default:
+		return "udp"
+	}
 }
 
 func looksLikeWireGuardINI(s string) bool {
@@ -737,6 +771,14 @@ func parseOpenVPN(raw string) (Profile, error) {
 				case "tls-crypt-v2":
 					ov.TLSAuth = content
 					ov.TLSAuthType = "tls_crypt_v2"
+				case "auth-user-pass":
+					creds := splitNonEmptyLines(content)
+					if len(creds) >= 1 && ov.Username == "" {
+						ov.Username = creds[0]
+					}
+					if len(creds) >= 2 && ov.Password == "" {
+						ov.Password = creds[1]
+					}
 				}
 				curBlock = ""
 				blockBuf.Reset()
@@ -756,6 +798,10 @@ func parseOpenVPN(raw string) (Profile, error) {
 			continue
 		}
 
+		// Strip inline trailing comments only outside XML blocks.
+		if idx := strings.IndexAny(line, "#;"); idx > 0 && (line[idx-1] == ' ' || line[idx-1] == '\t') {
+			line = strings.TrimSpace(line[:idx])
+		}
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
@@ -769,14 +815,12 @@ func parseOpenVPN(raw string) (Profile, error) {
 				}
 				ov.Servers = append(ov.Servers, net.JoinHostPort(fields[1], port))
 				if len(fields) >= 4 {
-					ov.Network = strings.ToLower(fields[3])
+					ov.Network = normalizeOVPNProto(fields[3])
 				}
 			}
 		case "proto":
 			if len(fields) >= 2 {
-				pr := strings.ToLower(fields[1])
-				pr = strings.TrimSuffix(pr, "-client")
-				ov.Network = pr
+				ov.Network = normalizeOVPNProto(fields[1])
 			}
 		case "cipher":
 			if len(fields) >= 2 {

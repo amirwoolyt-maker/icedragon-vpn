@@ -91,11 +91,13 @@ class VpnApp extends StatelessWidget {
     required this.core,
     required this.settings,
     this.navigatorKey,
+    this.initialImportText,
   });
 
   final CoreController core;
   final AppSettings settings;
   final GlobalKey<NavigatorState>? navigatorKey;
+  final String? initialImportText;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -151,16 +153,26 @@ class VpnApp extends StatelessWidget {
           ),
         );
       },
-      home: Shell(core: core, settings: settings),
+      home: Shell(
+        core: core,
+        settings: settings,
+        initialImportText: initialImportText,
+      ),
     ),
   );
 }
 
 class Shell extends StatefulWidget {
-  const Shell({super.key, required this.core, required this.settings});
+  const Shell({
+    super.key,
+    required this.core,
+    required this.settings,
+    this.initialImportText,
+  });
 
   final CoreController core;
   final AppSettings settings;
+  final String? initialImportText;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -175,14 +187,58 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// page is chosen.
   SettingsSection? _settingsOpening;
   bool _tutorialScheduled = false;
+  String? _queuedImportText;
+  bool _importingExternal = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AndroidCore.homeRequests.addListener(_openHome);
+    AndroidCore.importConfigRequests.addListener(_onAndroidImportIntent);
     AppTourController.attachHost();
     AppTourController.replayRequests.addListener(_replayTourFromHome);
+    _queuedImportText = widget.initialImportText;
+    widget.core.addListener(_tryProcessQueuedImport);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tryProcessQueuedImport());
+  }
+
+  void _onAndroidImportIntent() {
+    final txt = AndroidCore.importConfigRequests.value;
+    if (txt == null || txt.isEmpty) return;
+    AndroidCore.importConfigRequests.value = null;
+    _queuedImportText = txt;
+    _tryProcessQueuedImport();
+  }
+
+  Future<void> _tryProcessQueuedImport() async {
+    if (!mounted || _importingExternal) return;
+    final raw = _queuedImportText;
+    if (raw == null || raw.isEmpty || widget.core.status == null) return;
+    _queuedImportText = null;
+    _importingExternal = true;
+    try {
+      final added = await widget.core.importProfiles(raw);
+      if (!mounted) return;
+      final isFa = Localizations.localeOf(context).languageCode == 'fa';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isFa
+                ? '$added سرور / فایل کانفیگ با موفقیت اضافه شد'
+                : 'Imported $added profile(s)',
+          ),
+        ),
+      );
+      setState(() => _page = _Page.servers);
+    } on Exception catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    } finally {
+      _importingExternal = false;
+    }
   }
 
   void _replayTourFromHome() {
@@ -224,6 +280,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.core.removeListener(_tryProcessQueuedImport);
+    AndroidCore.importConfigRequests.removeListener(_onAndroidImportIntent);
     AppTourController.replayRequests.removeListener(_replayTourFromHome);
     AppTourController.detachHost();
     WidgetsBinding.instance.removeObserver(this);

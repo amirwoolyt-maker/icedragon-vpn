@@ -93,11 +93,33 @@ class AndroidCore {
   /// A Quick Settings tap when non-pro opens the Pro upgrade page.
   static final proRequests = ValueNotifier<int>(0);
 
+  /// Configuration text passed when tapping/sharing an `.ovpn`/`.conf` file.
+  static final importConfigRequests = ValueNotifier<String?>(null);
+
   static void listenForHomeRequests() {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openHome') homeRequests.value++;
       if (call.method == 'openPro') proRequests.value++;
+      if (call.method == 'importConfigText' && call.arguments is String) {
+        final raw = (call.arguments as String).trim();
+        if (raw.isNotEmpty) {
+          importConfigRequests.value = raw;
+        }
+      }
     });
+  }
+
+  /// Reads and clears any pending `.ovpn`/`.conf` text received on launch intent.
+  static Future<String?> pendingImportConfig() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('getPendingImportConfig');
+      final trimmed = raw?.trim() ?? '';
+      return trimmed.isEmpty ? null : trimmed;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   /// The core's data folder inside the app's private storage.

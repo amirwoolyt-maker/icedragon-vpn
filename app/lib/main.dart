@@ -64,7 +64,37 @@ Future<void> main(List<String> args) async {
       manageAutostart: !args.any((a) => a.startsWith('--data-dir=')),
     ).start();
   }
-  runApp(VpnApp(core: core, settings: settings, navigatorKey: navigatorKey));
+  final initialImport = _readInitialImportArg(args);
+  runApp(
+    VpnApp(
+      core: core,
+      settings: settings,
+      navigatorKey: navigatorKey,
+      initialImportText: initialImport,
+    ),
+  );
+}
+
+String? _readInitialImportArg(List<String> args) {
+  for (final raw in args) {
+    final arg = raw.trim();
+    if (arg.isEmpty || arg.startsWith('-')) continue;
+    final lower = arg.toLowerCase();
+    if (!lower.endsWith('.ovpn') &&
+        !lower.endsWith('.conf') &&
+        !lower.endsWith('.ini') &&
+        !lower.endsWith('.json') &&
+        !lower.endsWith('.txt')) {
+      continue;
+    }
+    try {
+      final f = File(arg);
+      if (!f.existsSync() || f.lengthSync() > 2 * 1024 * 1024) continue;
+      final content = f.readAsStringSync().replaceFirst('\uFEFF', '').trim();
+      if (content.isNotEmpty) return content;
+    } catch (_) {}
+  }
+  return null;
 }
 
 /// Android: the core runs in this app's process, in a foreground service
@@ -130,5 +160,12 @@ Future<void> runAndroid() async {
     onHide: () => core.onScreen = false,
   );
   Updates.start(core, settings);
-  runApp(VpnApp(core: core, settings: settings));
+  final initialImport = await AndroidCore.pendingImportConfig();
+  runApp(
+    VpnApp(
+      core: core,
+      settings: settings,
+      initialImportText: initialImport,
+    ),
+  );
 }

@@ -259,13 +259,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tour Guide'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Unified VPN Button'), findsOneWidget);
+      expect(find.textContaining('One Big Button to Connect Everything'), findsOneWidget);
 
       await tester.ensureVisible(find.text('Next'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Multi-Section Servers'), findsOneWidget);
+      expect(find.textContaining('Pick Any Country or VPN Service'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

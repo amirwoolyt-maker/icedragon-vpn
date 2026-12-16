@@ -139,6 +139,16 @@ abcd
 		t.Fatalf("BuildSingBoxOptions openvpn failed: %v", err)
 	}
 
+	// OpenVPN BOM, tab-separated remote, tcp4-client normalization, and inline <auth-user-pass>
+	ovpnEdge := "\ufeffclient\nproto\ttcp4-client\nremote\tvpn2.example.com\t443\t# primary\nnobind\n<auth-user-pass>\nwinduser\nwindpass123\n</auth-user-pass>"
+	ovEdgeList, err := ParseInput(ovpnEdge)
+	if err != nil || len(ovEdgeList) != 1 || ovEdgeList[0].OpenVPN == nil {
+		t.Fatalf("edge parseOpenVPN failed: err=%v list=%+v", err, ovEdgeList)
+	}
+	if ovEdgeList[0].OpenVPN.Network != "tcp" || ovEdgeList[0].OpenVPN.Username != "winduser" || ovEdgeList[0].OpenVPN.Password != "windpass123" || ovEdgeList[0].Port != 443 {
+		t.Fatalf("unexpected OpenVPN edge fields: %+v %+v", ovEdgeList[0], ovEdgeList[0].OpenVPN)
+	}
+
 	// Sing-box JSON config check
 	sbJSON := `{"outbounds":[{"type":"vless","tag":"SingVLESS","server":"1.2.3.4","server_port":443,"uuid":"11111111-1111-1111-1111-111111111111"}]}`
 	sbList, err := ParseInput(sbJSON)

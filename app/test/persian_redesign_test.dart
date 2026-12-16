@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:icedragon_vpn/app_settings.dart';
@@ -526,17 +528,17 @@ void main() {
       // Auto-opens 6-step tutorial dialog on first launch!
       expect(find.byKey(const Key('app_tutorial_dialog')), findsOneWidget);
       expect(find.byKey(const Key('tutorial_skip_btn')), findsOneWidget);
-      expect(find.textContaining('بخش ۱ از ۶'), findsOneWidget);
+      expect(find.textContaining('قدم ۱ از ۶'), findsOneWidget);
 
       // Step forward through sections
       await tester.tap(find.byKey(const Key('tutorial_next_or_done_btn')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('بخش ۲ از ۶'), findsOneWidget);
+      expect(find.textContaining('قدم ۲ از ۶'), findsOneWidget);
 
       // Jump to step 6 via progress dot
       await tester.tap(find.byKey(const Key('tutorial_step_dot_5')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('بخش ۶ از ۶'), findsOneWidget);
+      expect(find.textContaining('قدم ۶ از ۶'), findsOneWidget);
 
       // Skip closes tutorial and persists showTutorialOnStart = false
       await tester.tap(find.byKey(const Key('tutorial_skip_btn')));
@@ -692,6 +694,83 @@ void main() {
       await tester.tap(find.byKey(const Key('test_create_4th_proxy')));
       await tester.pumpAndSettle();
       expect(gatedFourth, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      core.dispose();
+    },
+  );
+
+  testWidgets(
+    'Dedicated Google Flow gold assets cover every symbol without Settings duplicates & Windscribe tab supports unlimited multi-account 1-click switch',
+    (tester) async {
+      stillMotion(tester);
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // 1. Every SettingsSection maps to a unique AchaemenidSymbol (zero copy-paste repeats)
+      final mapped = [
+        for (final s in SettingsSection.values) symbolForSettingsSection(s),
+      ];
+      expect(mapped.toSet().length, SettingsSection.values.length);
+
+      // 2. Every AchaemenidSymbol asset PNG exists on disk and is non-empty
+      for (final sym in AchaemenidSymbol.values) {
+        final rel = achaemenidSymbolAssetPath(sym);
+        final file = File(rel);
+        expect(file.existsSync(), isTrue, reason: 'Missing symbol PNG: $rel');
+        expect(file.lengthSync(), greaterThan(1024));
+      }
+
+      // 3. Windscribe tab allows unlimited Free/Pro accounts and 1-click switching
+      final api = FakeApi();
+      final settings = AppSettings()
+        ..language = 'fa'
+        ..showTutorialOnStart = false;
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      core.start();
+      await tester.pump();
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ServersPage(core: core, settings: settings),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('server_tab_windscribe')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('windscribe_accounts_section')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'Free Account 1');
+      await tester.enterText(find.byType(TextField).at(1), 'free_user1');
+      await tester.enterText(find.byType(TextField).at(2), 'secret1');
+      await tester.tap(find.byKey(const Key('windscribe_submit_btn')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'Pro Account 2');
+      await tester.enterText(find.byType(TextField).at(1), 'pro_user2');
+      await tester.enterText(find.byType(TextField).at(2), 'secret2');
+      await tester.tap(find.byKey(const Key('windscribe_submit_btn')));
+      await tester.pumpAndSettle();
+
+      expect(api.windscribeAccountsList.length, 2);
+      expect(find.byKey(const Key('windscribe_switch_ws_1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('windscribe_switch_ws_1')));
+      await tester.pumpAndSettle();
+      expect(api.activeWindscribeId, 'ws_1');
+      expect(settings.stagedVpnEngine, 'profiles');
 
       await tester.pumpWidget(const SizedBox());
       core.dispose();

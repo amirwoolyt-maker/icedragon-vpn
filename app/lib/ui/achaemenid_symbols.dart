@@ -32,6 +32,45 @@ enum AchaemenidSymbol {
 
   /// Immortal Guard scalloped shield & spear (سپر گارد جاویدان).
   immortalShield,
+
+  /// Jamshid's celestial divining goblet (جام جمشید — DNS و مسیر).
+  jamshidCup,
+
+  /// Achaemenid winged messenger falcon with sealed scroll (چاپار / پروکسی تلگرام).
+  royalMessenger,
+
+  /// Darius the Great's stepped crown inlaid with turquoise (تاج داریوش / اشتراک ویژه).
+  royalCrown,
+
+  /// Triple-arch ancient stone bridge emblem (پل و پروکسی بالادست).
+  khajuBridge,
+
+  /// Golden Persian directional astrolabe compass (اسطرلاب / مسیریابی).
+  compassAstrolabe,
+
+  /// Persepolis carved subterranean tunnel arch (تونل قنات / حالت سراسری TUN).
+  qanatTunnel,
+
+  /// Gate of All Nations guarded portal (دروازه ملل / افزونه مرورگر).
+  persepolisGate,
+
+  /// Bronze lotus cogwheel gear (چرخ‌دنده هخامنشی / ابزار پیشرفته).
+  goldenGearRosette,
+
+  /// Imperial unrolled scroll with hanging royal seal (طومار راهنمای قابلیت‌ها).
+  scrollParchment,
+
+  /// Sacred Persepolis fire altar chalice (آتش‌دان مهر / آموزش برنامه).
+  mithraTorch,
+
+  /// Cyrus Cylinder cuneiform decree cylinder (منشور کورش / مدیریت حساب‌ها).
+  cyrusCylinder,
+
+  /// Winged Homa bird cradling turquoise healing orb (مرغ هما / عیب‌یاب هوشمند).
+  homaWing,
+
+  /// Rostam's bull-headed golden mace with wind ribbons (گرز رستم / ویندسکرایب).
+  rostamMace,
 }
 
 /// Maps each [AchaemenidSymbol] to its sculpted embossed gold transparent PNG asset.
@@ -47,6 +86,24 @@ String achaemenidSymbolAssetPath(AchaemenidSymbol symbol) => switch (symbol) {
   AchaemenidSymbol.cuneiform => 'assets/persian/symbols/cuneiform.png',
   AchaemenidSymbol.immortalShield =>
     'assets/persian/symbols/immortalShield.png',
+  AchaemenidSymbol.jamshidCup => 'assets/persian/symbols/jamshidCup.png',
+  AchaemenidSymbol.royalMessenger =>
+    'assets/persian/symbols/royalMessenger.png',
+  AchaemenidSymbol.royalCrown => 'assets/persian/symbols/royalCrown.png',
+  AchaemenidSymbol.khajuBridge => 'assets/persian/symbols/khajuBridge.png',
+  AchaemenidSymbol.compassAstrolabe =>
+    'assets/persian/symbols/compassAstrolabe.png',
+  AchaemenidSymbol.qanatTunnel => 'assets/persian/symbols/qanatTunnel.png',
+  AchaemenidSymbol.persepolisGate =>
+    'assets/persian/symbols/persepolisGate.png',
+  AchaemenidSymbol.goldenGearRosette =>
+    'assets/persian/symbols/goldenGearRosette.png',
+  AchaemenidSymbol.scrollParchment =>
+    'assets/persian/symbols/scrollParchment.png',
+  AchaemenidSymbol.mithraTorch => 'assets/persian/symbols/mithraTorch.png',
+  AchaemenidSymbol.cyrusCylinder => 'assets/persian/symbols/cyrusCylinder.png',
+  AchaemenidSymbol.homaWing => 'assets/persian/symbols/homaWing.png',
+  AchaemenidSymbol.rostamMace => 'assets/persian/symbols/rostamMace.png',
 };
 
 /// Renders any [AchaemenidSymbol] using sculpted Persepolis antique-gold
@@ -192,7 +249,26 @@ class AchaemenidSymbolPainter extends CustomPainter {
       case AchaemenidSymbol.cuneiform:
         _paintCuneiform(canvas, size, stroke, color);
       case AchaemenidSymbol.immortalShield:
+      case AchaemenidSymbol.rostamMace:
         _paintImmortalShield(canvas, size, stroke, fillSoft, accentFill);
+      case AchaemenidSymbol.jamshidCup:
+      case AchaemenidSymbol.mithraTorch:
+      case AchaemenidSymbol.goldenGearRosette:
+        _paintLotusRosette(canvas, size, stroke, fillSoft, accentFill);
+      case AchaemenidSymbol.royalMessenger:
+      case AchaemenidSymbol.homaWing:
+        _paintSimurgh(canvas, size, stroke, fillSoft, accentFill);
+      case AchaemenidSymbol.royalCrown:
+      case AchaemenidSymbol.scrollParchment:
+        _paintDerafsh(canvas, size, stroke, fillSoft, accentFill);
+      case AchaemenidSymbol.khajuBridge:
+      case AchaemenidSymbol.qanatTunnel:
+      case AchaemenidSymbol.persepolisGate:
+        _paintColumn(canvas, size, stroke, fillSoft);
+      case AchaemenidSymbol.compassAstrolabe:
+        _paintArash(canvas, size, stroke, fillSoft, accentFill);
+      case AchaemenidSymbol.cyrusCylinder:
+        _paintCuneiform(canvas, size, stroke, color);
     }
   }
 

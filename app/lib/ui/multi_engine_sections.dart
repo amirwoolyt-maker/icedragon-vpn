@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -154,14 +155,47 @@ class _ProfileImportDialogState extends State<_ProfileImportDialog> {
                     onPressed: _busy
                         ? null
                         : () async {
-                            const typeGroup = XTypeGroup(
-                              label: 'VPN Configs',
-                              extensions: ['conf', 'ovpn', 'txt', 'json', 'ini'],
-                            );
-                            final file = await openFile(acceptedTypeGroups: [typeGroup]);
-                            if (file != null) {
-                              final bytes = await file.readAsBytes();
-                              _inputCtrl.text = utf8.decode(bytes, allowMalformed: true);
+                            try {
+                              // Android SAF hides custom extensions like .ovpn / .conf
+                              // when passed via XTypeGroup(extensions: ...).
+                              final XFile? file = (Platform.isAndroid || Platform.isIOS)
+                                  ? await openFile()
+                                  : await openFile(
+                                      acceptedTypeGroups: const [
+                                        XTypeGroup(
+                                          label: 'VPN Configs',
+                                          extensions: [
+                                            'ovpn',
+                                            'conf',
+                                            'txt',
+                                            'json',
+                                            'ini',
+                                            'OVPN',
+                                            'CONF',
+                                          ],
+                                          uniformTypeIdentifiers: [
+                                            'public.data',
+                                            'public.text',
+                                            'public.plain-text',
+                                          ],
+                                        ),
+                                        XTypeGroup(label: 'All Files'),
+                                      ],
+                                    );
+                              if (file != null && mounted) {
+                                final bytes = await file.readAsBytes();
+                                final text = utf8
+                                    .decode(bytes, allowMalformed: true)
+                                    .replaceFirst('\uFEFF', '');
+                                setState(() {
+                                  _errText = null;
+                                  _inputCtrl.text = text;
+                                });
+                              }
+                            } on Exception catch (e) {
+                              if (mounted) {
+                                setState(() => _errText = e.toString());
+                              }
                             }
                           },
                     icon: const Icon(Icons.upload_file_rounded, size: 16),

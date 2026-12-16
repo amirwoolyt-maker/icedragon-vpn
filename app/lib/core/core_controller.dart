@@ -587,6 +587,73 @@ class CoreController extends ChangeNotifier {
   Future<void> deleteSubscription(String id) =>
       _act(() => _require().deleteSubscription(id));
 
+  Future<WindscribeState> windscribeAccounts() =>
+      _require().windscribeAccounts();
+
+  Future<WindscribeState> windscribeLogin({
+    required String username,
+    required String password,
+    String twoFa = '',
+    String label = '',
+    bool activate = true,
+  }) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().windscribeLogin(
+        username: username,
+        password: password,
+        twoFa: twoFa,
+        label: label,
+        activate: activate,
+      );
+    });
+    return st;
+  }
+
+  Future<WindscribeState> windscribeImportConfig({
+    required String label,
+    String username = '',
+    required String configText,
+    bool isPremium = false,
+    bool activate = true,
+  }) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().windscribeImportConfig(
+        label: label,
+        username: username,
+        configText: configText,
+        isPremium: isPremium,
+        activate: activate,
+      );
+    });
+    return st;
+  }
+
+  Future<WindscribeState> windscribeActivate(String id) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().windscribeActivate(id);
+    });
+    return st;
+  }
+
+  Future<WindscribeState> windscribeRefresh(String id) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().windscribeRefresh(id);
+    });
+    return st;
+  }
+
+  Future<WindscribeState> windscribeDelete(String id) async {
+    late WindscribeState st;
+    await _act(() async {
+      st = await _require().windscribeDelete(id);
+    });
+    return st;
+  }
+
   Future<String> decodeQrImage(Uint8List imageBytes) =>
       _require().decodeQrImage(imageBytes);
 

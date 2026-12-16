@@ -363,13 +363,13 @@ class _SettingsList extends StatelessWidget {
               Icons.public_rounded,
               l.navServers,
               onOpenServers,
-              symbol: AchaemenidSymbol.derafsh,
+              symbol: AchaemenidSymbol.column,
             ),
             tile(
               Icons.people_outline_rounded,
               l.navAccounts,
               onOpenAccounts,
-              symbol: AchaemenidSymbol.shirdal,
+              symbol: AchaemenidSymbol.cyrusCylinder,
             ),
           ]),
           group(l.groupNetwork, [
@@ -377,7 +377,7 @@ class _SettingsList extends StatelessWidget {
               Icons.auto_fix_high_rounded,
               MobileStrings.of(context).smartDoctor,
               () => showConnectionDoctorSheet(context, core),
-              symbol: AchaemenidSymbol.simurgh,
+              symbol: AchaemenidSymbol.homaWing,
             ),
             section(
               SettingsSection.autoPilot,
@@ -429,7 +429,7 @@ class _SettingsList extends StatelessWidget {
                     );
                   }
                 },
-                symbol: AchaemenidSymbol.faravahar,
+                symbol: AchaemenidSymbol.mithraTorch,
               ),
             ),
             section(
@@ -461,9 +461,9 @@ class _SettingsList extends StatelessWidget {
               () => push(
                 l.navAbout,
                 () => AboutPage(core: core, settings: settings),
-                watermark: AchaemenidSymbol.faravahar,
+                watermark: AchaemenidSymbol.shirdal,
               ),
-              symbol: AchaemenidSymbol.faravahar,
+              symbol: AchaemenidSymbol.shirdal,
             ),
           ]),
         ],

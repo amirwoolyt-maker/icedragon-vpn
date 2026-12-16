@@ -477,3 +477,57 @@ class SmartDnsState {
   final List<String> dnsServers;
   final List<SmartDnsPreset> presets;
 }
+
+class WindscribeAccountInfo {
+  WindscribeAccountInfo.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      username = _str(j['username']),
+      label = _str(j['label']),
+      displayName = _str(j['display_name']),
+      isPremium = _bool(j['is_premium']),
+      status = _int(j['status']),
+      trafficUsed = _int(j['traffic_used']),
+      trafficMax = _int(j['traffic_max']),
+      usedPercent = _double(j['used_percent']),
+      resetDate = _str(j['reset_date']),
+      nodeCount = _int(j['node_count']),
+      source = _str(j['source']),
+      active = _bool(j['active']),
+      hasSession = _bool(j['has_session']),
+      lastError = _str(j['last_error']);
+
+  final String id;
+  final String username;
+  final String label;
+  final String displayName;
+  final bool isPremium;
+  final int status;
+  final int trafficUsed;
+  final int trafficMax;
+  final double usedPercent;
+  final String resetDate;
+  final int nodeCount;
+  final String source;
+  final bool active;
+  final bool hasSession;
+  final String lastError;
+}
+
+class WindscribeState {
+  WindscribeState.fromJson(Map<String, Object?> j)
+    : activeId = _str(j['active_id']),
+      addedNodes = _int(j['added_nodes']),
+      accounts = [
+        for (final a in (j['accounts'] as List<Object?>? ?? const []))
+          WindscribeAccountInfo.fromJson(_map(a)),
+      ],
+      profiles = [
+        for (final p in (j['profiles'] as List<Object?>? ?? const []))
+          VpnProfile.fromJson(_map(p)),
+      ];
+
+  final String activeId;
+  final int addedNodes;
+  final List<WindscribeAccountInfo> accounts;
+  final List<VpnProfile> profiles;
+}

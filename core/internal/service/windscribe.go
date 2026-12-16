@@ -1,0 +1,280 @@
+package service
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
+)
+
+type windscribeAccountView struct {
+	ID            string  `json:"id"`
+	Username      string  `json:"username"`
+	Label         string  `json:"label,omitempty"`
+	DisplayName   string  `json:"display_name"`
+	IsPremium     bool    `json:"is_premium"`
+	Status        int     `json:"status"`
+	TrafficUsed   int64   `json:"traffic_used"`
+	TrafficMax    int64   `json:"traffic_max"`
+	UsedPercent   float64 `json:"used_percent"`
+	ResetDate     string  `json:"reset_date,omitempty"`
+	NodeCount     int     `json:"node_count"`
+	Source        string  `json:"source"`
+	Active        bool    `json:"active"`
+	HasSession    bool    `json:"has_session"`
+	LastError     string  `json:"last_error,omitempty"`
+	AddedAt       string  `json:"added_at,omitempty"`
+	LastCheckedAt string  `json:"last_checked_at,omitempty"`
+}
+
+func makeWindscribeView(acc windscribe.Account, activeID string) windscribeAccountView {
+	pct := 0.0
+	if !acc.IsPremium && acc.TrafficMax > 0 && acc.TrafficUsed > 0 {
+		pct = float64(acc.TrafficUsed) * 100 / float64(acc.TrafficMax)
+		if pct > 100 {
+			pct = 100
+		}
+	}
+	nodeCount := len(acc.Nodes)
+	if nodeCount == 0 && acc.ManualProfile != nil {
+		nodeCount = 1
+	}
+	src := acc.Source
+	if src == "" {
+		src = "api"
+	}
+	v := windscribeAccountView{
+		ID:          acc.ID,
+		Username:    acc.Username,
+		Label:       acc.Label,
+		DisplayName: acc.DisplayName(),
+		IsPremium:   acc.IsPremium,
+		Status:      acc.Status,
+		TrafficUsed: acc.TrafficUsed,
+		TrafficMax:  acc.TrafficMax,
+		UsedPercent: pct,
+		ResetDate:   acc.ResetDate,
+		NodeCount:   nodeCount,
+		Source:      src,
+		Active:      acc.ID == activeID,
+		HasSession:  strings.TrimSpace(acc.SessionAuthHash) != "",
+		LastError:   acc.LastError,
+	}
+	if !acc.AddedAt.IsZero() {
+		v.AddedAt = acc.AddedAt.Format("2006-01-02T15:04:05Z07:00")
+	}
+	if !acc.LastCheckedAt.IsZero() {
+		v.LastCheckedAt = acc.LastCheckedAt.Format("2006-01-02T15:04:05Z07:00")
+	}
+	return v
+}
+
+func findWindscribeAccount(list []windscribe.Account, id string) *windscribe.Account {
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+func (s *dashboardServer) windscribeClient() *windscribe.Client {
+	return windscribe.NewClient()
+}
+
+var newWindscribeClient = func() *windscribe.Client {
+	return windscribe.NewClient()
+}
+
+func (s *dashboardServer) writeWindscribeState(w http.ResponseWriter, cfg config.Config, addedNodes int) {
+	views := make([]windscribeAccountView, 0, len(cfg.WindscribeAccounts))
+	for _, acc := range cfg.WindscribeAccounts {
+		views = append(views, makeWindscribeView(acc, cfg.ActiveWindscribeID))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"accounts":    views,
+		"active_id":   cfg.ActiveWindscribeID,
+		"profiles":    cfg.Profiles,
+		"added_nodes": addedNodes,
+	})
+}
+
+func syncWindscribeProfiles(cfg *config.Config) int {
+	var active *windscribe.Account
+	if cfg.ActiveWindscribeID != "" {
+		active = findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID)
+	}
+	if active == nil && len(cfg.WindscribeAccounts) > 0 {
+		cfg.ActiveWindscribeID = cfg.WindscribeAccounts[0].ID
+		active = &cfg.WindscribeAccounts[0]
+	}
+	wasWindscribeProfile := strings.HasPrefix(cfg.ActiveProfileID, "ws_")
+	cfg.Profiles = windscribe.MergeActiveAccountProfiles(cfg.Profiles, active)
+	wsProfiles := 0
+	var firstWS string
+	stillExists := false
+	for _, p := range cfg.Profiles {
+		if p.ID == cfg.ActiveProfileID {
+			stillExists = true
+		}
+		if strings.EqualFold(p.Source, windscribe.ProfileSourceTag) {
+			wsProfiles++
+			if firstWS == "" {
+				firstWS = p.ID
+			}
+		}
+	}
+	if !stillExists && (wasWindscribeProfile || cfg.ActiveProfileID == "") && firstWS != "" {
+		cfg.ActiveProfileID = firstWS
+	} else if !stillExists && cfg.ActiveProfileID != "" {
+		cfg.ActiveProfileID = ""
+		if len(cfg.Profiles) > 0 {
+			cfg.ActiveProfileID = cfg.Profiles[0].ID
+		}
+	}
+	return wsProfiles
+}
+
+func (s *dashboardServer) handleWindscribeList(w http.ResponseWriter, r *http.Request) {
+	s.writeWindscribeState(w, s.d.config(), 0)
+}
+
+func (s *dashboardServer) handleWindscribeLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		TwoFA    string `json:"two_fa"`
+		Label    string `json:"label"`
+		Activate *bool  `json:"activate"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	cl := newWindscribeClient()
+	acc, err := cl.Login(r.Context(), in.Username, in.Password, in.TwoFA, in.Label)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, windscribe.ErrTwoFactorRequired) {
+			code = http.StatusPreconditionRequired
+		} else if errors.Is(err, windscribe.ErrInvalidLogin) {
+			code = http.StatusUnauthorized
+		}
+		writeError(w, code, err.Error())
+		return
+	}
+	cfg := s.d.config()
+	cfg.WindscribeAccounts = append(cfg.WindscribeAccounts, acc)
+	if in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == "" {
+		cfg.ActiveWindscribeID = acc.ID
+	}
+	added := syncWindscribeProfiles(&cfg)
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}
+
+func (s *dashboardServer) handleWindscribeImport(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Label      string `json:"label"`
+		Username   string `json:"username"`
+		ConfigText string `json:"config_text"`
+		IsPremium  bool   `json:"is_premium"`
+		Activate   *bool  `json:"activate"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	acc, err := windscribe.ImportManualAccount(in.Label, in.Username, in.ConfigText, in.IsPremium)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg := s.d.config()
+	cfg.WindscribeAccounts = append(cfg.WindscribeAccounts, acc)
+	if in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == "" {
+		cfg.ActiveWindscribeID = acc.ID
+	}
+	added := syncWindscribeProfiles(&cfg)
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}
+
+func (s *dashboardServer) handleWindscribeActivate(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg := s.d.config()
+	acc := findWindscribeAccount(cfg.WindscribeAccounts, id)
+	if acc == nil {
+		writeError(w, http.StatusNotFound, "unknown windscribe account id")
+		return
+	}
+	cfg.ActiveWindscribeID = id
+	added := syncWindscribeProfiles(&cfg)
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}
+
+func (s *dashboardServer) handleWindscribeRefresh(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg := s.d.config()
+	acc := findWindscribeAccount(cfg.WindscribeAccounts, id)
+	if acc == nil {
+		writeError(w, http.StatusNotFound, "unknown windscribe account id")
+		return
+	}
+	cl := newWindscribeClient()
+	if err := cl.RefreshAccount(r.Context(), acc); err != nil {
+		_, _ = s.d.updateSettings(cfg, nil)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	added := 0
+	if cfg.ActiveWindscribeID == id {
+		added = syncWindscribeProfiles(&cfg)
+	}
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}
+
+func (s *dashboardServer) handleWindscribeDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg := s.d.config()
+	next := make([]windscribe.Account, 0, len(cfg.WindscribeAccounts))
+	found := false
+	for _, acc := range cfg.WindscribeAccounts {
+		if acc.ID == id {
+			found = true
+			continue
+		}
+		next = append(next, acc)
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "unknown windscribe account id")
+		return
+	}
+	cfg.WindscribeAccounts = next
+	if cfg.ActiveWindscribeID == id {
+		cfg.ActiveWindscribeID = ""
+		if len(next) > 0 {
+			cfg.ActiveWindscribeID = next[0].ID
+		}
+	}
+	added := syncWindscribeProfiles(&cfg)
+	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeWindscribeState(w, cfg, added)
+}

@@ -232,20 +232,20 @@ List<(String, List<SettingsEntry>)> settingsGroups(
 /// Maps each Settings section to its curated 2,500-year Achaemenid / Shahnameh emblem.
 AchaemenidSymbol symbolForSettingsSection(SettingsSection section) =>
     switch (section) {
-      SettingsSection.general => AchaemenidSymbol.faravahar,
+      SettingsSection.general => AchaemenidSymbol.lotusRosette,
       SettingsSection.protocols => AchaemenidSymbol.derafsh,
-      SettingsSection.telegramProxy => AchaemenidSymbol.simurgh,
-      SettingsSection.connection => AchaemenidSymbol.column,
-      SettingsSection.relay => AchaemenidSymbol.shirdal,
-      SettingsSection.upstreamProxy => AchaemenidSymbol.immortalShield,
+      SettingsSection.telegramProxy => AchaemenidSymbol.royalMessenger,
+      SettingsSection.connection => AchaemenidSymbol.immortalShield,
+      SettingsSection.relay => AchaemenidSymbol.simurgh,
+      SettingsSection.upstreamProxy => AchaemenidSymbol.khajuBridge,
       SettingsSection.fragment => AchaemenidSymbol.zahhak,
-      SettingsSection.autoPilot => AchaemenidSymbol.simurgh,
-      SettingsSection.dns => AchaemenidSymbol.arash,
-      SettingsSection.routing => AchaemenidSymbol.arash,
-      SettingsSection.tun => AchaemenidSymbol.immortalShield,
-      SettingsSection.extension => AchaemenidSymbol.lotusRosette,
-      SettingsSection.advanced => AchaemenidSymbol.cuneiform,
-      SettingsSection.guide => AchaemenidSymbol.cuneiform,
+      SettingsSection.autoPilot => AchaemenidSymbol.arash,
+      SettingsSection.dns => AchaemenidSymbol.jamshidCup,
+      SettingsSection.routing => AchaemenidSymbol.compassAstrolabe,
+      SettingsSection.tun => AchaemenidSymbol.qanatTunnel,
+      SettingsSection.extension => AchaemenidSymbol.persepolisGate,
+      SettingsSection.advanced => AchaemenidSymbol.goldenGearRosette,
+      SettingsSection.guide => AchaemenidSymbol.scrollParchment,
     };
 
 /// A group in a list of settings: its title over a carved Persepolis stone tablet
@@ -607,7 +607,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         Icons.people_outline_rounded,
                         l.navAccounts,
                         onOpenAccounts,
-                        symbol: AchaemenidSymbol.shirdal,
+                        symbol: AchaemenidSymbol.cyrusCylinder,
                       ),
                     if (onOpenLogs != null &&
                         entries.last.$1 == SettingsSection.advanced)
@@ -623,7 +623,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         Icons.info_outline_rounded,
                         l.navAbout,
                         onOpenAbout,
-                        symbol: AchaemenidSymbol.faravahar,
+                        symbol: AchaemenidSymbol.shirdal,
                       ),
                   ],
                 ),
@@ -716,7 +716,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           }
                         },
                         isNew: true,
-                        symbol: AchaemenidSymbol.faravahar,
+                        symbol: AchaemenidSymbol.mithraTorch,
                       ),
                     ),
                   ],
@@ -2092,7 +2092,7 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               if (p.isAchaemenid)
                 AchaemenidSymbolIcon(
-                  symbol: AchaemenidSymbol.derafsh,
+                  symbol: AchaemenidSymbol.royalCrown,
                   size: 22,
                   color: p.goldAccent,
                   accentColor: p.bronzeAccent,
@@ -2122,7 +2122,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       appBar: AppBar(title: const Text('IceDragon Pro')),
                       body: AchaemenidBackdrop(
                         enabled: p.isAchaemenid,
-                        watermark: AchaemenidSymbol.derafsh,
+                        watermark: AchaemenidSymbol.royalCrown,
                         secondaryWatermark: AchaemenidSymbol.shirdal,
                         child: SafeArea(child: ProPage(settings: widget.settings)),
                       ),

@@ -66,12 +66,14 @@ class MainActivity : FlutterActivity() {
     // Package removal dialog waiting for system completion.
     private var pendingUninstall: Pair<String, Result>? = null
     private var pendingRoute: String? = null
+    private var pendingImportConfig: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         holdPhoneUpright(resources.configuration)
         super.onCreate(savedInstanceState)
         removeOtherCards()
         pendingRoute = intent.getStringExtra("route")
+        pendingImportConfig = extractConfigFromIntent(intent)
     }
 
     /** A tile long-press returns an already open UI to its home page. */
@@ -84,7 +86,47 @@ class MainActivity : FlutterActivity() {
         if (intent.getStringExtra("route") == "pro") {
             androidChannel?.invokeMethod("openPro", null)
         }
+        val imported = extractConfigFromIntent(intent)
+        if (!imported.isNullOrBlank()) {
+            val ch = androidChannel
+            if (ch != null) {
+                ch.invokeMethod("importConfigText", imported)
+            } else {
+                pendingImportConfig = imported
+            }
+        }
     }
+
+    private fun extractConfigFromIntent(intent: Intent?): String? {
+        if (intent == null) return null
+        val action = intent.action ?: return null
+        if (action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return null
+            return readConfigUri(uri)
+        }
+        if (action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (uri != null) return readConfigUri(uri)
+            val txt = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!txt.isNullOrEmpty() && txt.length <= 2 * 1024 * 1024) return txt
+        }
+        return null
+    }
+
+    private fun readConfigUri(uri: Uri): String? = runCatching {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > 2 * 1024 * 1024) return@use null
+            }
+            out.toString("UTF-8").removePrefix("\uFEFF").trim().takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull()
 
     /**
      * One card in the recent apps. A card stays there after Back, and with no
@@ -212,6 +254,11 @@ class MainActivity : FlutterActivity() {
                     val r = pendingRoute
                     pendingRoute = null
                     result.success(r)
+                }
+                "getPendingImportConfig" -> {
+                    val c = pendingImportConfig
+                    pendingImportConfig = null
+                    result.success(c)
                 }
                 "isProActive" -> result.success(CoreService.isProActive(this))
                 "setConnectionMode" -> {
