@@ -876,13 +876,8 @@ void main() {
         updateUrl: release.url,
         updateDetails: release.toJson(),
       );
-      final deadline = DateTime.now().add(const Duration(seconds: 3));
-      AppSettings saved;
-      do {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        saved = await AppSettings.load(dir.path);
-      } while (saved.updateDetails.isEmpty &&
-          DateTime.now().isBefore(deadline));
+      await settings.flush();
+      final saved = await AppSettings.load(dir.path);
       final cached = releaseFromJson(saved.updateDetails)!;
       expect(cached.mandatory, isTrue);
       expect(
