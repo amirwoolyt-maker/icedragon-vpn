@@ -548,10 +548,15 @@ Future<WindscribeState?> startWindscribeBrowserSignIn(
   BuildContext context,
   CoreController core, {
   String label = '',
+  String initialUrl = 'https://windscribe.com/login',
 }) {
   return Navigator.of(context, rootNavigator: true).push<WindscribeState>(
     MaterialPageRoute(
-      builder: (_) => WindscribeBrowserSignInPage(core: core, label: label),
+      builder: (_) => WindscribeBrowserSignInPage(
+        core: core,
+        label: label,
+        initialUrl: initialUrl,
+      ),
     ),
   );
 }
@@ -561,10 +566,12 @@ class WindscribeBrowserSignInPage extends StatefulWidget {
     super.key,
     required this.core,
     this.label = '',
+    this.initialUrl = 'https://windscribe.com/login',
   });
 
   final CoreController core;
   final String label;
+  final String initialUrl;
 
   @override
   State<WindscribeBrowserSignInPage> createState() =>
@@ -573,7 +580,7 @@ class WindscribeBrowserSignInPage extends StatefulWidget {
 
 class _WindscribeBrowserSignInPageState
     extends State<WindscribeBrowserSignInPage> {
-  static const _loginUrl = 'https://windscribe.com/login';
+  String get _loginUrl => widget.initialUrl;
 
   ww.WebviewController? _windows;
   wf.WebViewController? _view;

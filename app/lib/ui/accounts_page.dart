@@ -115,6 +115,8 @@ class AccountsPage extends StatelessWidget {
         const _CreateAccountGuide(),
         const SizedBox(height: 16),
         WindscribeAccountsSection(core: core, settings: settings),
+        const SizedBox(height: 12),
+        _CreateWindscribeAccountGuide(core: core),
         const SizedBox(height: 16),
         BackupPanel(core: core),
       ],
@@ -370,6 +372,72 @@ class _CreateAccountGuide extends StatelessWidget {
                   // The address reads left to right in every language.
                   label: Text(
                     'accounts.firefox.com',
+                    textDirection: TextDirection.ltr,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where to make a Windscribe Account: Windscribe's site, then Add account here.
+class _CreateWindscribeAccountGuide extends StatelessWidget {
+  const _CreateWindscribeAccountGuide({required this.core});
+
+  final CoreController core;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    return Panel(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.help_outline_rounded, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isFa
+                      ? 'حساب Windscribe ندارید؟'
+                      : 'No Windscribe account?',
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isFa
+                      ? 'در windscribe.com/signup یک حساب رایگان بسازید، سپس برگردید و «افزودن اکانت» را بزنید.'
+                      : 'Create a free account at windscribe.com/signup, then return and tap Add Account.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  onPressed: () {
+                    if (browserSignInSupported) {
+                      startWindscribeBrowserSignIn(
+                        context,
+                        core,
+                        initialUrl: 'https://windscribe.com/signup',
+                      );
+                    } else {
+                      openLink(context, 'https://windscribe.com/signup');
+                    }
+                  },
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text(
+                    'windscribe.com/signup',
                     textDirection: TextDirection.ltr,
                   ),
                 ),

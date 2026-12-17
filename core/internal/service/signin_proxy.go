@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/controlplane"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/signinproxy"
 )
@@ -24,7 +28,19 @@ func (p *signInProxy) open(preferredPort int) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.server == nil {
-		server, err := signinproxy.Listen(preferredPort, controlplane.DialContext)
+		dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := controlplane.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			host, _, _ := net.SplitHostPort(addr)
+			lower := strings.ToLower(host)
+			if strings.Contains(lower, "windscribe.com") || strings.Contains(lower, "totallyacdn.com") {
+				return hellosplit.WrapWithMode(c, hellosplit.Record), nil
+			}
+			return c, nil
+		}
+		server, err := signinproxy.Listen(preferredPort, dialFn)
 		if err != nil {
 			return "", err
 		}

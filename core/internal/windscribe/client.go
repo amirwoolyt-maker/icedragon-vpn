@@ -202,12 +202,22 @@ func NewClient() *Client {
 }
 
 // NewClientWithProxy constructs a Windscribe API client that uses an active local
-// SOCKS5/HTTP tunnel proxy (if provided) and falls back to DoH + HelloSplit SNI fragmentation.
+// SOCKS5 tunnel proxy (if provided) and falls back to DoH + HelloSplit Record fragmentation.
 func NewClientWithProxy(socksProxyAddr string) *Client {
+	return NewClientWithProxyAuth(socksProxyAddr, "", "")
+}
+
+// NewClientWithProxyAuth constructs a Windscribe API client that uses an authenticated
+// local SOCKS5 tunnel proxy (if provided) and falls back to DoH + HelloSplit Record fragmentation.
+func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 	d := egress.ClientDialer(12 * time.Second)
 	var tunnelDialer xproxy.ContextDialer
 	if addr := strings.TrimSpace(socksProxyAddr); addr != "" {
-		if pd, err := xproxy.SOCKS5("tcp", addr, nil, xproxy.Direct); err == nil {
+		var auth *xproxy.Auth
+		if user != "" || password != "" {
+			auth = &xproxy.Auth{User: user, Password: password}
+		}
+		if pd, err := xproxy.SOCKS5("tcp", addr, auth, xproxy.Direct); err == nil {
 			if cd, ok := pd.(xproxy.ContextDialer); ok {
 				tunnelDialer = cd
 			}
@@ -229,13 +239,13 @@ func NewClientWithProxy(socksProxyAddr string) *Client {
 						}
 					}
 					if conn, err := resolver.DialWithin(ctx, 12*time.Second, network, addr); err == nil {
-						return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
+						return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 					}
 					conn, err := d.DialContext(ctx, network, addr)
 					if err != nil {
 						return nil, err
 					}
-					return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
+					return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 				},
 			},
 		},
