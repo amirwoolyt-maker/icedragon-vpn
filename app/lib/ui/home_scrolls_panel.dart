@@ -84,7 +84,8 @@ class StagingOrchestrator {
         if (stagedLoc != activeLoc) return true;
       }
     } else if (active == PersianScrollTab.proxy && status != null) {
-      final sub = settings.stagedProxySubMode;
+      final isMobile = Platform.isAndroid || Platform.isIOS;
+    final sub = isMobile ? 'telegram' : settings.stagedProxySubMode;
       final isTg = status.engineMode == 'tg_proxy';
       if ((sub == 'telegram') != isTg) return true;
     } else if (active == PersianScrollTab.dns) {
@@ -282,7 +283,8 @@ class StagingOrchestrator {
     AppSettings settings,
   ) async {
     settings.update(homeDnsEnabled: false);
-    final sub = settings.stagedProxySubMode;
+    final isMobile = Platform.isAndroid || Platform.isIOS;
+    final sub = isMobile ? 'telegram' : settings.stagedProxySubMode;
     if (sub == 'telegram') {
       if (Platform.isAndroid) {
         await AndroidCore.setMode('proxy');
@@ -1505,7 +1507,10 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
         isProxyConnected && status?.engineMode != 'tg_proxy';
     final isTgConnected =
         isProxyConnected && status?.engineMode == 'tg_proxy';
-    final stagedSub = widget.settings.stagedProxySubMode;
+    final isMobile = Platform.isAndroid || Platform.isIOS;
+    final stagedSub = isMobile
+        ? 'telegram'
+        : widget.settings.stagedProxySubMode;
 
     final tgStats = status?.telegramProxy ?? _tgStatus?.stats;
     final tgRunning = (tgStats?.running ?? false) || isTgConnected;
@@ -1539,6 +1544,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!isMobile) ...[
         // 3A. Standard Browser / Extension Proxy
         PersepolisColumnCard(
           key: const Key('proxy_submode_browser'),
@@ -1662,6 +1668,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
           ),
         ),
         const SizedBox(height: 12),
+        ],
 
         // 3B. Telegram Proxy (MTProto FakeTLS + SOCKS5)
         PersepolisColumnCard(

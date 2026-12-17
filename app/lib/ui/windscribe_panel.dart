@@ -10,6 +10,7 @@ import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
 import 'achaemenid_symbols.dart';
+import 'browser_signin.dart';
 import 'persian_theme_widgets.dart';
 import 'pro_page.dart';
 import 'widgets.dart';
@@ -876,6 +877,31 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                         _err = null;
                       }),
               ),
+              if (browserSignInSupported) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  key: const Key('windscribe_web_login_btn'),
+                  icon: const Icon(Icons.public_rounded, size: 18),
+                  label: Text(
+                    isFa
+                        ? 'ورود با وب (سایت ویندسکرایب)'
+                        : 'Sign in with Web (Browser)',
+                  ),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final nav = Navigator.of(context);
+                          final st = await startWindscribeBrowserSignIn(
+                            context,
+                            widget.core,
+                            label: _labelCtrl.text.trim(),
+                          );
+                          if (st != null && mounted) {
+                            nav.pop(st);
+                          }
+                        },
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _labelCtrl,

@@ -24,8 +24,10 @@ import (
 	"time"
 
 	"golang.org/x/crypto/curve25519"
+	xproxy "golang.org/x/net/proxy"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/resolver"
 )
@@ -193,9 +195,24 @@ type Client struct {
 	Now        func() time.Time
 }
 
-// NewClient constructs a Windscribe API client backed by the IceDragon DoH resolver & dialer.
+// NewClient constructs a Windscribe API client backed by the IceDragon DoH resolver,
+// TLS HelloSplit SNI fragmentation, and dialer.
 func NewClient() *Client {
-	d := egress.ClientDialer(15 * time.Second)
+	return NewClientWithProxy("")
+}
+
+// NewClientWithProxy constructs a Windscribe API client that uses an active local
+// SOCKS5/HTTP tunnel proxy (if provided) and falls back to DoH + HelloSplit SNI fragmentation.
+func NewClientWithProxy(socksProxyAddr string) *Client {
+	d := egress.ClientDialer(12 * time.Second)
+	var tunnelDialer xproxy.ContextDialer
+	if addr := strings.TrimSpace(socksProxyAddr); addr != "" {
+		if pd, err := xproxy.SOCKS5("tcp", addr, nil, xproxy.Direct); err == nil {
+			if cd, ok := pd.(xproxy.ContextDialer); ok {
+				tunnelDialer = cd
+			}
+		}
+	}
 	return &Client{
 		APIBase:    DefaultAPIBase,
 		AssetsBase: DefaultAssetsBase,
@@ -203,10 +220,22 @@ func NewClient() *Client {
 			Timeout: 20 * time.Second,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-					if conn, err := resolver.DialWithin(ctx, 15*time.Second, network, addr); err == nil {
-						return conn, nil
+					if tunnelDialer != nil {
+						tctx, tcancel := context.WithTimeout(ctx, 8*time.Second)
+						conn, err := tunnelDialer.DialContext(tctx, network, addr)
+						tcancel()
+						if err == nil {
+							return conn, nil
+						}
 					}
-					return d.DialContext(ctx, network, addr)
+					if conn, err := resolver.DialWithin(ctx, 12*time.Second, network, addr); err == nil {
+						return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
+					}
+					conn, err := d.DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
 				},
 			},
 		},
