@@ -87,6 +87,14 @@ type Server struct {
 	lastErrMu sync.RWMutex
 	lastErr   string
 	lastErrAt time.Time
+
+	cleanIPMu    sync.RWMutex
+	cleanIPCache map[string]cachedCleanIPs
+}
+
+type cachedCleanIPs struct {
+	ips       []string
+	expiresAt time.Time
 }
 
 // Start launches the MTProto listener (and optional SOCKS5 listener) and returns
@@ -357,9 +365,29 @@ func (s *Server) lastError() string {
 // resolveCleanIP resolves host over encrypted DoH, skipping recently aborted IPs
 // and rotating across healthy non-188.114.* Cloudflare CDN edges.
 func (s *Server) resolveCleanIP(ctx context.Context, host string) string {
-	ips, err := hellosplit.LookupA(ctx, host)
-	if err != nil || len(ips) == 0 {
-		return ""
+	now := time.Now()
+	s.cleanIPMu.RLock()
+	var ips []string
+	if entry, ok := s.cleanIPCache[host]; ok && now.Before(entry.expiresAt) && len(entry.ips) > 0 {
+		ips = append([]string(nil), entry.ips...)
+	}
+	s.cleanIPMu.RUnlock()
+
+	if len(ips) == 0 {
+		var err error
+		ips, err = hellosplit.LookupA(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return ""
+		}
+		s.cleanIPMu.Lock()
+		if s.cleanIPCache == nil {
+			s.cleanIPCache = make(map[string]cachedCleanIPs)
+		}
+		s.cleanIPCache[host] = cachedCleanIPs{
+			ips:       append([]string(nil), ips...),
+			expiresAt: now.Add(3 * time.Minute),
+		}
+		s.cleanIPMu.Unlock()
 	}
 	var preferred []string
 	var secondary []string
@@ -519,7 +547,7 @@ func (s *Server) dialGatewayWS(ctx context.Context, dc int, isMedia bool) (*WSCo
 						InsecureTLS:  s.cfg.InsecureTLS,
 					})
 					ch <- raceRes{ws: ws, host: a.host, err: err}
-				}(time.Duration(idx)*60*time.Millisecond, att)
+				}(time.Duration(idx)*30*time.Millisecond, att)
 			}
 			var winner *WSConn
 			var winnerHost string
@@ -747,7 +775,11 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 	}
 	if err != nil {
 		s.badConns.Add(1)
-		s.setLastError(err)
+		// Only surface proto-tag mismatches when no proxy session has ever succeeded yet;
+		// stray probes or clients reconnecting with an older secret should not mask a live proxy.
+		if s.activeConns.Load() <= 1 && s.lastSuccessAt.Load() == 0 {
+			s.setLastError(err)
+		}
 		return
 	}
 
@@ -1151,16 +1183,38 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 			_ = conn.SetReadDeadline(time.Time{})
 
 			cltDec, cltEnc, proto, parsedDC, parsedMedia, err := ParseClientHandshake(handshake, nil)
-			if err != nil {
-				s.badConns.Add(1)
-				s.setLastError(err)
+			if err == nil {
+				if parsedDC > 0 {
+					dc = parsedDC
+					isMedia = parsedMedia
+				}
+				s.relayMTProtoSession(conn, proto, dc, isMedia, false, nil, cltDec, cltEnc)
 				return
 			}
-			if parsedDC > 0 {
-				dc = parsedDC
-				isMedia = parsedMedia
+			// Client sent a non-obfuscated2 frame (e.g. HTTPS/TLS or plain MTProto) over SOCKS5:
+			// forward the already-read 64-byte prefix over direct TCP instead of failing with invalid proto tag.
+			dialTarget := net.JoinHostPort(host, strconv.Itoa(port))
+			out, derr := (&net.Dialer{Timeout: 8 * time.Second}).DialContext(s.ctx, "tcp", dialTarget)
+			if derr != nil {
+				return
 			}
-			s.relayMTProtoSession(conn, proto, dc, isMedia, false, nil, cltDec, cltEnc)
+			defer out.Close()
+			if _, werr := out.Write(handshake[:]); werr != nil {
+				return
+			}
+			s.bytesUp.Add(int64(len(handshake)))
+			done := make(chan struct{}, 2)
+			go func() {
+				n, _ := io.Copy(out, conn)
+				s.bytesUp.Add(n)
+				done <- struct{}{}
+			}()
+			go func() {
+				n, _ := io.Copy(conn, out)
+				s.bytesDown.Add(n)
+				done <- struct{}{}
+			}()
+			<-done
 			return
 		}
 	}

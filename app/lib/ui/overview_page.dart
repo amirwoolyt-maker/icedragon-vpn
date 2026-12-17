@@ -20,6 +20,7 @@ import '../core/models.dart';
 import '../core/ports.dart';
 import '../l10n/app_localizations.dart';
 import '../mobile/connection_doctor.dart';
+import '../mobile/connection_timer.dart';
 import '../mobile/mobile_strings.dart';
 import '../mobile/speed_sparkline.dart';
 import '../platform.dart';
@@ -683,6 +684,22 @@ class _DesktopHome extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
+        IconButton(
+          key: const Key('home_timer_btn'),
+          tooltip: isFa ? 'تایمر اتصال (دقیقه دلخواه)' : 'Connection Timer',
+          onPressed: () => showConnectionTimerSheet(
+            context: context,
+            settings: settings,
+            core: core,
+          ),
+          icon: Icon(
+            Icons.timer_outlined,
+            size: 19,
+            color: settings.connectionTimerEndMillis > 0
+                ? p.connected
+                : p.muted,
+          ),
+        ),
         if (onOpenSettings != null)
           AppTourAnchor(
             target: AppTourTarget.settingsBtn,
@@ -964,7 +981,9 @@ class _DesktopHome extends StatelessWidget {
             selectedScrollTab == PersianScrollTab.dns
                 ? ms.modeDnsHint
                 : selectedScrollTab == PersianScrollTab.proxy
-                ? (settings.stagedProxySubMode == 'telegram'
+                ? ((Platform.isAndroid ||
+                          Platform.isIOS ||
+                          settings.stagedProxySubMode == 'telegram')
                       ? ms.sectionTelegramProxy
                       : (isFa
                             ? 'پروکسی استاندارد مرورگر و افزونه'
@@ -2046,16 +2065,71 @@ class _PhoneHome extends StatelessWidget {
                       ),
                     ),
                   ),
-                  AppTourAnchor(
-                    target: AppTourTarget.autoPilot,
-                    child: _AutoPilotPill(
-                      key: const Key('home_autopilot_btn'),
-                      palette: p,
-                      compact: true,
-                      onTap: () => showAutoPilotSheet(context, core, settings),
+                  IconButton(
+                    key: const Key('home_doctor_btn'),
+                    tooltip: isFa
+                        ? 'دکتر اتصال هوشمند'
+                        : 'Smart Connection Doctor',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => showConnectionDoctorSheet(
+                      context,
+                      core,
+                      autoStart: true,
+                    ),
+                    icon: Icon(
+                      Icons.health_and_safety_outlined,
+                      size: 20,
+                      color: p.connected,
                     ),
                   ),
-                  const SizedBox(width: 4),
+                  AppTourAnchor(
+                    target: AppTourTarget.autoPilot,
+                    child: IconButton(
+                      key: const Key('home_autopilot_btn'),
+                      tooltip: isFa
+                          ? 'اتوپایلت شبکه (VPN · تلگرام · DNS)'
+                          : 'Network Auto-Pilot',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          showAutoPilotSheet(context, core, settings),
+                      icon: Icon(
+                        Icons.auto_mode_rounded,
+                        size: 20,
+                        color: p.connected,
+                      ),
+                    ),
+                  ),
+                  if (onOpenPro != null)
+                    IconButton(
+                      key: const Key('home_pro_btn'),
+                      tooltip: isFa ? 'خرید VIP / فروشگاه' : 'VIP Store',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onOpenPro,
+                      icon: Icon(
+                        Icons.workspace_premium_rounded,
+                        size: 20,
+                        color: PersianColors.of(context).goldAccent,
+                      ),
+                    ),
+                  IconButton(
+                    key: const Key('home_timer_btn'),
+                    tooltip: isFa
+                        ? 'تایمر اتصال (دقیقه دلخواه)'
+                        : 'Connection Timer',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => showConnectionTimerSheet(
+                      context: context,
+                      settings: settings,
+                      core: core,
+                    ),
+                    icon: Icon(
+                      Icons.timer_outlined,
+                      size: 20,
+                      color: settings.connectionTimerEndMillis > 0
+                          ? p.connected
+                          : p.muted,
+                    ),
+                  ),
                   if (onOpenSettings != null)
                     AppTourAnchor(
                       target: AppTourTarget.settingsBtn,

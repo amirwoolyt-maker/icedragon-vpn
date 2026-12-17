@@ -85,7 +85,12 @@ func findWindscribeAccount(list []windscribe.Account, id string) *windscribe.Acc
 }
 
 func (s *dashboardServer) windscribeClient() *windscribe.Client {
-	return windscribe.NewClient()
+	if s.d != nil {
+		if addr, _, _ := s.d.ProxyEndpoint(); addr != "" {
+			return windscribe.NewClientWithProxy(loopbackAddr(addr))
+		}
+	}
+	return newWindscribeClient()
 }
 
 var newWindscribeClient = func() *windscribe.Client {

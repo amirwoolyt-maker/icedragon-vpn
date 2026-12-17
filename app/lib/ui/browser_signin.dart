@@ -11,6 +11,7 @@ import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_api.dart';
 import '../core/core_controller.dart';
+import '../core/models.dart';
 import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import 'pro_page.dart';
@@ -536,6 +537,309 @@ class _Problem extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Opens Windscribe web login (`https://windscribe.com/login`) inside the
+/// app's anti-filtering sign-in proxy WebView and returns the signed-in state
+/// once `ws_session_auth_hash` / `session_auth_hash` is captured.
+Future<WindscribeState?> startWindscribeBrowserSignIn(
+  BuildContext context,
+  CoreController core, {
+  String label = '',
+}) {
+  return Navigator.of(context, rootNavigator: true).push<WindscribeState>(
+    MaterialPageRoute(
+      builder: (_) => WindscribeBrowserSignInPage(core: core, label: label),
+    ),
+  );
+}
+
+class WindscribeBrowserSignInPage extends StatefulWidget {
+  const WindscribeBrowserSignInPage({
+    super.key,
+    required this.core,
+    this.label = '',
+  });
+
+  final CoreController core;
+  final String label;
+
+  @override
+  State<WindscribeBrowserSignInPage> createState() =>
+      _WindscribeBrowserSignInPageState();
+}
+
+class _WindscribeBrowserSignInPageState
+    extends State<WindscribeBrowserSignInPage> {
+  static const _loginUrl = 'https://windscribe.com/login';
+
+  ww.WebviewController? _windows;
+  wf.WebViewController? _view;
+  StreamSubscription<dynamic>? _messages;
+  Timer? _cookiePoll;
+  bool _proxyOpen = false;
+  bool _viewProxySet = false;
+  bool _loading = true;
+  bool _completing = false;
+  String? _error;
+
+  static String _hookJs(String postCall) => '''
+(function() {
+  if (window.__idWsHooked) return;
+  window.__idWsHooked = true;
+  function emit(hash) {
+    if (!hash || typeof hash !== 'string') return;
+    hash = hash.trim();
+    if (hash.length < 16) return;
+    $postCall
+  }
+  function scanText(t) {
+    if (!t || typeof t !== 'string') return;
+    try {
+      var m = t.match(/(?:ws_session_auth_hash|session_auth_hash)["'=:\\s]+([A-Za-z0-9_:-]{16,})/);
+      if (m && m[1]) emit(m[1]);
+    } catch (_) {}
+  }
+  function scanEnv() {
+    try { scanText(document.cookie || ''); } catch (_) {}
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || '';
+        if (k.indexOf('session') !== -1 || k.indexOf('auth') !== -1) {
+          scanText(k + '=' + (localStorage.getItem(k) || ''));
+        }
+      }
+    } catch (_) {}
+  }
+  var origFetch = window.fetch;
+  if (origFetch) {
+    window.fetch = function() {
+      return origFetch.apply(this, arguments).then(function(res) {
+        try { res.clone().text().then(scanText); } catch (_) {}
+        return res;
+      });
+    };
+  }
+  var origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function() {
+    this.addEventListener('load', function() {
+      try { scanText(this.responseText || ''); } catch (_) {}
+    });
+    return origSend.apply(this, arguments);
+  };
+  setInterval(scanEnv, 1200);
+})();
+''';
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _cookiePoll?.cancel();
+    _messages?.cancel();
+    _windows?.dispose();
+    if (_viewProxySet) _setViewProxy(null).ignore();
+    if (_proxyOpen) widget.core.api?.closeSignInProxy().ignore();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    final api = widget.core.api;
+    String? proxy;
+    if (api != null) {
+      try {
+        proxy = await api.openSignInProxy(port: _windowsProxyPort);
+        if (!mounted) {
+          api.closeSignInProxy().ignore();
+          return;
+        }
+        _proxyOpen = true;
+      } on Exception {
+        proxy = null;
+      }
+    }
+    try {
+      if (Platform.isWindows) {
+        if (!_windowsEnvironmentReady) {
+          _windowsEnvironmentReady = true;
+          try {
+            await ww.WebviewController.initializeEnvironment(
+              additionalArguments:
+                  proxy == null ? null : '--proxy-server=$proxy',
+            );
+            if (proxy != null) {
+              _windowsProxyPort =
+                  int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ??
+                  0;
+            }
+          } on PlatformException {
+            // Already initialized.
+          }
+        }
+        final c = ww.WebviewController();
+        await c.initialize();
+        await c.setBackgroundColor(Colors.white);
+        await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
+        await c.addScriptToExecuteOnDocumentCreated(
+          _hookJs(
+            'window.chrome.webview.postMessage({type:"ws_session",hash:hash});',
+          ),
+        );
+        _messages = c.webMessage.listen((msg) {
+          if (msg is Map && msg['type'] == 'ws_session') {
+            _handleCapturedHash('${msg['hash'] ?? ''}');
+          }
+        });
+        c.loadingState.listen((s) {
+          if (mounted && s == ww.LoadingState.navigationCompleted) {
+            setState(() => _loading = false);
+          }
+        });
+        await c.loadUrl(_loginUrl);
+        if (!mounted) {
+          c.dispose();
+          return;
+        }
+        setState(() => _windows = c);
+      } else {
+        if (proxy != null) {
+          _viewProxySet = await _setViewProxy(proxy);
+        }
+        late final wf.WebViewController c;
+        c = wf.WebViewController()
+          ..setJavaScriptMode(wf.JavaScriptMode.unrestricted)
+          ..addJavaScriptChannel(
+            'IceDragonWS',
+            onMessageReceived: (m) => _handleCapturedHash(m.message),
+          )
+          ..setNavigationDelegate(
+            wf.NavigationDelegate(
+              onPageFinished: (_) async {
+                if (mounted) setState(() => _loading = false);
+                await c.runJavaScript(
+                  _hookJs('IceDragonWS.postMessage(hash);'),
+                );
+              },
+            ),
+          );
+        await c.loadRequest(Uri.parse(_loginUrl));
+        if (!mounted) return;
+        setState(() => _view = c);
+      }
+    } on Exception catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _handleCapturedHash(String rawHash) async {
+    final hash = rawHash.trim();
+    if (_completing || hash.length < 16 || !mounted) return;
+    setState(() => _completing = true);
+    try {
+      final st = await widget.core.windscribeLogin(
+        username: '',
+        password: '',
+        label: widget.label,
+        sessionAuthHash: hash,
+      );
+      if (mounted) Navigator.of(context).pop(st);
+    } on Exception catch (e) {
+      if (mounted) {
+        setState(() {
+          _completing = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _probeManualSession() async {
+    const js =
+        '(function(){return (document.cookie||"") + ";" + '
+        '(localStorage.getItem("ws_session_auth_hash")||"") + ";" + '
+        '(localStorage.getItem("session_auth_hash")||"");})()';
+    String text = '';
+    try {
+      if (Platform.isWindows && _windows != null) {
+        text = '${await _windows!.executeScript(js) ?? ''}';
+      } else if (_view != null) {
+        text = '${await _view!.runJavaScriptReturningResult(js)}';
+      }
+    } catch (_) {}
+    final match = RegExp(
+      r'(?:ws_session_auth_hash|session_auth_hash)[=:\s"]+([A-Za-z0-9_:-]{16,})',
+    ).firstMatch(text);
+    if (match != null) {
+      await _handleCapturedHash(match.group(1)!);
+      return;
+    }
+    if (!mounted) return;
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isFa
+              ? 'هنوز سشن ویندسکرایب پیدا نشد؛ ابتدا در صفحه سایت وارد اکانت شوید.'
+              : 'No Windscribe session detected yet; complete sign-in in the page first.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    final view = Platform.isWindows
+        ? (_windows != null ? ww.Webview(_windows!) : null)
+        : (_view != null ? wf.WebViewWidget(controller: _view!) : null);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          isFa ? 'ورود با وب (ویندسکرایب)' : 'Windscribe Web Sign-in',
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: _completing ? null : _probeManualSession,
+            icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+            label: Text(isFa ? 'تایید ورود' : 'Verify Login'),
+          ),
+        ],
+      ),
+      body: _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(isFa ? 'بازگشت' : 'Back'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Stack(
+              children: [
+                if (view != null) Positioned.fill(child: view),
+                if (_loading || _completing || view == null)
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: LinearProgressIndicator(),
+                  ),
+              ],
+            ),
     );
   }
 }
