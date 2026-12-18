@@ -227,18 +227,18 @@ func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 		APIBase:    DefaultAPIBase,
 		AssetsBase: DefaultAssetsBase,
 		HTTP: &http.Client{
-			Timeout: 20 * time.Second,
+			Timeout: 35 * time.Second,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 					if tunnelDialer != nil {
-						tctx, tcancel := context.WithTimeout(ctx, 8*time.Second)
+						tctx, tcancel := context.WithTimeout(ctx, 15*time.Second)
 						conn, err := tunnelDialer.DialContext(tctx, network, addr)
 						tcancel()
 						if err == nil {
 							return conn, nil
 						}
 					}
-					if conn, err := resolver.DialWithin(ctx, 12*time.Second, network, addr); err == nil {
+					if conn, err := resolver.DialWithin(ctx, 15*time.Second, network, addr); err == nil {
 						return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 					}
 					conn, err := d.DialContext(ctx, network, addr)

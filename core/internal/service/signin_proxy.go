@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
+
+	xproxy "golang.org/x/net/proxy"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/controlplane"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
@@ -24,11 +27,29 @@ type signInProxy struct {
 
 // open starts the proxy when it does not run (on preferredPort if it can),
 // arms it, and returns its address.
-func (p *signInProxy) open(preferredPort int) (string, error) {
+func (p *signInProxy) open(preferredPort int, proxyEndpoint func() (addr, user, password string)) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.server == nil {
 		dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if proxyEndpoint != nil {
+				if pAddr, pUser, pPass := proxyEndpoint(); pAddr != "" {
+					var auth *xproxy.Auth
+					if pUser != "" || pPass != "" {
+						auth = &xproxy.Auth{User: pUser, Password: pPass}
+					}
+					if pd, err := xproxy.SOCKS5("tcp", loopbackAddr(pAddr), auth, xproxy.Direct); err == nil {
+						if cd, ok := pd.(xproxy.ContextDialer); ok {
+							pCtx, pCancel := context.WithTimeout(ctx, 12*time.Second)
+							conn, err := cd.DialContext(pCtx, network, addr)
+							pCancel()
+							if err == nil {
+								return conn, nil
+							}
+						}
+					}
+				}
+			}
 			c, err := controlplane.DialContext(ctx, network, addr)
 			if err != nil {
 				return nil, err
@@ -36,7 +57,7 @@ func (p *signInProxy) open(preferredPort int) (string, error) {
 			host, _, _ := net.SplitHostPort(addr)
 			lower := strings.ToLower(host)
 			if strings.Contains(lower, "windscribe.com") || strings.Contains(lower, "totallyacdn.com") {
-				return hellosplit.WrapWithMode(c, hellosplit.Record), nil
+				return hellosplit.WrapWithMode(c, hellosplit.SNI), nil
 			}
 			return c, nil
 		}
@@ -86,7 +107,7 @@ func (s *dashboardServer) handleSignInProxyOpen(w http.ResponseWriter, r *http.R
 	if !readJSON(w, r, &in) {
 		return
 	}
-	address, err := s.d.signInProxy.open(in.Port)
+	address, err := s.d.signInProxy.open(in.Port, s.d.ProxyEndpoint)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "starting the sign-in proxy: "+err.Error())
 		return

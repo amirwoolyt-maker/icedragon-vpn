@@ -721,17 +721,29 @@ class _WindscribeBrowserSignInPageState
         late final wf.WebViewController c;
         c = wf.WebViewController()
           ..setJavaScriptMode(wf.JavaScriptMode.unrestricted)
+          ..setBackgroundColor(Colors.white)
           ..addJavaScriptChannel(
             'IceDragonWS',
             onMessageReceived: (m) => _handleCapturedHash(m.message),
           )
           ..setNavigationDelegate(
             wf.NavigationDelegate(
+              onPageStarted: (_) {
+                if (mounted) setState(() => _loading = true);
+              },
               onPageFinished: (_) async {
                 if (mounted) setState(() => _loading = false);
                 await c.runJavaScript(
                   _hookJs('IceDragonWS.postMessage(hash);'),
                 );
+              },
+              onWebResourceError: (err) {
+                if (err.isForMainFrame == true && mounted) {
+                  setState(() {
+                    _loading = false;
+                    _error = err.description;
+                  });
+                }
               },
             ),
           );

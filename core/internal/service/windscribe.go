@@ -173,7 +173,7 @@ func (s *dashboardServer) handleWindscribeLogin(w http.ResponseWriter, r *http.R
 	if !readJSON(w, r, &in) {
 		return
 	}
-	cl := newWindscribeClient()
+	cl := s.windscribeClient()
 	acc, err := cl.LoginWithOptions(r.Context(), windscribe.LoginInput{
 		Username:        in.Username,
 		Password:        in.Password,
@@ -295,7 +295,7 @@ func (s *dashboardServer) handleWindscribeRefresh(w http.ResponseWriter, r *http
 		writeError(w, http.StatusNotFound, "unknown windscribe account id")
 		return
 	}
-	cl := newWindscribeClient()
+	cl := s.windscribeClient()
 	if err := cl.RefreshAccount(r.Context(), acc); err != nil {
 		_, _ = s.d.updateSettings(cfg, nil)
 		writeError(w, http.StatusBadGateway, err.Error())
