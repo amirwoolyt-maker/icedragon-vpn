@@ -550,7 +550,12 @@ Future<void> showQrShareDialog(
               try {
                 final boundary = key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
                 final image = await boundary?.toImage(pixelRatio: 3.0);
-                final data = await image?.toByteData(format: ui.ImageByteFormat.png);
+                final ByteData? data;
+                try {
+                  data = await image?.toByteData(format: ui.ImageByteFormat.png);
+                } finally {
+                  image?.dispose();
+                }
                 if (data == null) return;
                 final loc = await getSaveLocation(
                   suggestedName: 'icedragon-qr.png',
@@ -574,6 +579,7 @@ Future<void> showQrShareDialog(
           onPressed: () {
             Clipboard.setData(ClipboardData(text: payload));
             Navigator.pop(ctx);
+            if (!context.mounted) return;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text(AppLocalizations.of(context).saved)),
             );

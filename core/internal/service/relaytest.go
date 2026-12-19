@@ -52,14 +52,16 @@ type relayTestReport struct {
 
 func (r *relayTestReport) add(stage, status, code, detail string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return
 	}
 	step := relayTestStep{stage, status, code, detail, time.Since(r.started).Milliseconds()}
 	r.steps = append(r.steps, step)
-	if r.emit != nil {
-		r.emit(step)
+	emit := r.emit
+	r.mu.Unlock()
+	if emit != nil {
+		emit(step)
 	}
 }
 

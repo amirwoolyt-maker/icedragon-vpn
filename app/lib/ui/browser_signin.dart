@@ -232,6 +232,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
 
   ww.WebviewController? _windows;
   StreamSubscription<Object?>? _messages;
+  StreamSubscription<ww.LoadingState>? _loadingSub;
   // Android and macOS: webview_flutter's view.
   wf.WebViewController? _view;
   String? _error;
@@ -257,6 +258,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     // Closed before the core finished: that sign-in ends too.
     _stopFollowing(cancel: true);
     _messages?.cancel();
+    _loadingSub?.cancel();
     _windows?.dispose();
     if (_viewProxySet) _setViewProxy(null).ignore();
     if (_proxyOpen) widget.core.api?.closeSignInProxy().ignore();
@@ -302,35 +304,49 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
 
   Future<void> _initWindows(String? proxy) async {
     if (!_windowsEnvironmentReady) {
-      _windowsEnvironmentReady = true;
       try {
         await ww.WebviewController.initializeEnvironment(
           additionalArguments: proxy == null ? null : '--proxy-server=$proxy',
         );
+        _windowsEnvironmentReady = true;
         if (proxy != null) {
           _windowsProxyPort =
               int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ?? 0;
         }
       } on PlatformException {
         // Made already (a hot restart): it keeps what it was made with.
+        _windowsEnvironmentReady = true;
       }
     }
     final c = ww.WebviewController();
-    await c.initialize();
-    await c.setBackgroundColor(Colors.white);
-    await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
-    await c.setUserAgent(_userAgent);
-    await c.addScriptToExecuteOnDocumentCreated(
-      FxaWebChannel.hookJs('window.chrome.webview.postMessage(o);'),
-    );
-    _messages = c.webMessage.listen(_channel.handle);
-    c.loadingState.listen((s) {
-      if (mounted && s == ww.LoadingState.navigationCompleted) {
-        setState(() => _loading = false);
-      }
-    });
-    await c.loadUrl(_loginUrl(widget.email));
+    try {
+      await c.initialize();
+      await c.setBackgroundColor(Colors.white);
+      await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
+      await c.setUserAgent(_userAgent);
+      await c.addScriptToExecuteOnDocumentCreated(
+        FxaWebChannel.hookJs('window.chrome.webview.postMessage(o);'),
+      );
+      _messages = c.webMessage.listen(_channel.handle);
+      _loadingSub = c.loadingState.listen((s) {
+        if (mounted && s == ww.LoadingState.navigationCompleted) {
+          setState(() => _loading = false);
+        }
+      });
+      await c.loadUrl(_loginUrl(widget.email));
+    } catch (_) {
+      await _messages?.cancel();
+      _messages = null;
+      await _loadingSub?.cancel();
+      _loadingSub = null;
+      await c.dispose();
+      rethrow;
+    }
     if (!mounted) {
+      await _messages?.cancel();
+      _messages = null;
+      await _loadingSub?.cancel();
+      _loadingSub = null;
       await c.dispose();
       return;
     }
@@ -385,6 +401,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
   /// The page closes once the core is done, into the dialog the form uses
   /// for its result.
   Future<void> _gotSession(String email, String sessionToken) async {
+    if (!mounted) return;
     final api = widget.core.api;
     final address = email.isNotEmpty ? email : widget.email;
     if (api == null || address.isEmpty) {
@@ -427,6 +444,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
       final core = widget.core;
       // The dialog opens over the page below this one.
       navigator.pop();
+      if (!navigator.mounted) return;
       await showSignInDialog(
         navigator.context,
         core,
@@ -585,6 +603,7 @@ class _WindscribeBrowserSignInPageState
   ww.WebviewController? _windows;
   wf.WebViewController? _view;
   StreamSubscription<dynamic>? _messages;
+  StreamSubscription<ww.LoadingState>? _loadingSub;
   Timer? _cookiePoll;
   bool _proxyOpen = false;
   bool _viewProxySet = false;
@@ -650,6 +669,7 @@ class _WindscribeBrowserSignInPageState
   void dispose() {
     _cookiePoll?.cancel();
     _messages?.cancel();
+    _loadingSub?.cancel();
     _windows?.dispose();
     if (_viewProxySet) _setViewProxy(null).ignore();
     if (_proxyOpen) widget.core.api?.closeSignInProxy().ignore();
@@ -674,12 +694,12 @@ class _WindscribeBrowserSignInPageState
     try {
       if (Platform.isWindows) {
         if (!_windowsEnvironmentReady) {
-          _windowsEnvironmentReady = true;
           try {
             await ww.WebviewController.initializeEnvironment(
               additionalArguments:
                   proxy == null ? null : '--proxy-server=$proxy',
             );
+            _windowsEnvironmentReady = true;
             if (proxy != null) {
               _windowsProxyPort =
                   int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ??
@@ -687,30 +707,44 @@ class _WindscribeBrowserSignInPageState
             }
           } on PlatformException {
             // Already initialized.
+            _windowsEnvironmentReady = true;
           }
         }
         final c = ww.WebviewController();
-        await c.initialize();
-        await c.setBackgroundColor(Colors.white);
-        await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
-        await c.addScriptToExecuteOnDocumentCreated(
-          _hookJs(
-            'window.chrome.webview.postMessage({type:"ws_session",hash:hash});',
-          ),
-        );
-        _messages = c.webMessage.listen((msg) {
-          if (msg is Map && msg['type'] == 'ws_session') {
-            _handleCapturedHash('${msg['hash'] ?? ''}');
-          }
-        });
-        c.loadingState.listen((s) {
-          if (mounted && s == ww.LoadingState.navigationCompleted) {
-            setState(() => _loading = false);
-          }
-        });
-        await c.loadUrl(_loginUrl);
+        try {
+          await c.initialize();
+          await c.setBackgroundColor(Colors.white);
+          await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
+          await c.addScriptToExecuteOnDocumentCreated(
+            _hookJs(
+              'window.chrome.webview.postMessage({type:"ws_session",hash:hash});',
+            ),
+          );
+          _messages = c.webMessage.listen((msg) {
+            if (msg is Map && msg['type'] == 'ws_session') {
+              _handleCapturedHash('${msg['hash'] ?? ''}');
+            }
+          });
+          _loadingSub = c.loadingState.listen((s) {
+            if (mounted && s == ww.LoadingState.navigationCompleted) {
+              setState(() => _loading = false);
+            }
+          });
+          await c.loadUrl(_loginUrl);
+        } catch (_) {
+          await _messages?.cancel();
+          _messages = null;
+          await _loadingSub?.cancel();
+          _loadingSub = null;
+          await c.dispose();
+          rethrow;
+        }
         if (!mounted) {
-          c.dispose();
+          await _messages?.cancel();
+          _messages = null;
+          await _loadingSub?.cancel();
+          _loadingSub = null;
+          await c.dispose();
           return;
         }
         setState(() => _windows = c);
@@ -781,8 +815,8 @@ class _WindscribeBrowserSignInPageState
   Future<void> _probeManualSession() async {
     const js =
         '(function(){return (document.cookie||"") + ";" + '
-        '(localStorage.getItem("ws_session_auth_hash")||"") + ";" + '
-        '(localStorage.getItem("session_auth_hash")||"");})()';
+        '"ws_session_auth_hash=" + (localStorage.getItem("ws_session_auth_hash")||"") + ";" + '
+        '"session_auth_hash=" + (localStorage.getItem("session_auth_hash")||"");})()';
     String text = '';
     try {
       if (Platform.isWindows && _windows != null) {

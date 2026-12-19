@@ -29,7 +29,7 @@ class DnsQuickTile : TileService() {
         if (CoreService.on && CoreService.isDnsOnly) {
             // Already in DNS mode: turning off shuts off both modes.
             CoreService.turnOff(this)
-        } else if (CoreService.usesVpn(this) && VpnService.prepare(this) != null) {
+        } else if (VpnService.prepare(this) != null) {
             openApp()
         } else {
             try {

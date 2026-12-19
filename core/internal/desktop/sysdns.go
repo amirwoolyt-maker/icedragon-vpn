@@ -18,6 +18,7 @@ type sysDNSClient struct {
 	dial func(context.Context) (net.Conn, error)
 	mu   sync.Mutex
 	conn *tunapi.Conn
+	raw  net.Conn
 }
 
 func newSysDNSClient() *sysDNSClient {
@@ -25,7 +26,9 @@ func newSysDNSClient() *sysDNSClient {
 }
 
 func (c *sysDNSClient) apply(servers []string) error {
-	c.clearLockedConn()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearLocked()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -33,6 +36,7 @@ func (c *sysDNSClient) apply(servers []string) error {
 	if err != nil {
 		return err
 	}
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
 	tc := tunapi.NewConn(raw)
 	if err := tc.Send(tunapi.Hello(version.Current)); err != nil {
 		tc.Close()
@@ -64,30 +68,36 @@ func (c *sysDNSClient) apply(servers []string) error {
 		tc.Close()
 		return err
 	}
+	_ = raw.SetDeadline(time.Time{})
 
-	c.mu.Lock()
 	c.conn = tc
-	c.mu.Unlock()
+	c.raw = raw
 	return nil
 }
 
 func (c *sysDNSClient) clear() error {
 	c.mu.Lock()
-	conn := c.conn
+	defer c.mu.Unlock()
+	return c.clearLocked()
+}
+
+func (c *sysDNSClient) clearLocked() error {
+	conn, raw := c.conn, c.raw
 	c.conn = nil
-	c.mu.Unlock()
+	c.raw = nil
 	if conn == nil {
 		return nil
 	}
 	defer conn.Close()
-	_ = conn.Send(tunapi.Message{Type: tunapi.TypeClearDNS})
+	if raw != nil {
+		_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	}
+	if err := conn.Send(tunapi.Message{Type: tunapi.TypeClearDNS}); err != nil {
+		return err
+	}
 	rep, err := conn.Receive()
 	if err != nil {
 		return err
 	}
 	return tunapi.AsError(rep)
-}
-
-func (c *sysDNSClient) clearLockedConn() {
-	_ = c.clear()
 }

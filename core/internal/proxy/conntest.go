@@ -69,12 +69,13 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		DialContext: func(ctx context.Context, _, authority string) (net.Conn, error) {
 			conn, err := openTunnelContext(ctx, opener, authority)
-			tunnelOpened = time.Now()
+			now := time.Now()
+			tunnelMu.Lock()
+			tunnelOpened = now
 			if err == nil {
-				tunnelMu.Lock()
 				tunnelUp = true
-				tunnelMu.Unlock()
 			}
+			tunnelMu.Unlock()
 			return conn, err
 		},
 	}
@@ -82,9 +83,24 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 	client := &http.Client{Transport: transport, Timeout: timeout}
 
 	trace := &httptrace.ClientTrace{
-		TLSHandshakeStart:    func() { tlsStart = time.Now() },
-		TLSHandshakeDone:     func(tls.ConnectionState, error) { tlsDone = time.Now() },
-		GotFirstResponseByte: func() { firstByte = time.Now() },
+		TLSHandshakeStart: func() {
+			now := time.Now()
+			tunnelMu.Lock()
+			tlsStart = now
+			tunnelMu.Unlock()
+		},
+		TLSHandshakeDone: func(tls.ConnectionState, error) {
+			now := time.Now()
+			tunnelMu.Lock()
+			tlsDone = now
+			tunnelMu.Unlock()
+		},
+		GotFirstResponseByte: func() {
+			now := time.Now()
+			tunnelMu.Lock()
+			firstByte = now
+			tunnelMu.Unlock()
+		},
 	}
 	ctx := httptrace.WithClientTrace(context.Background(), trace)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -101,18 +117,18 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 		_ = resp.Body.Close()
 		result.HTTPStatus = resp.StatusCode
 	}
-	result.TotalMS = time.Since(started).Milliseconds()
-	result.TunnelMS = elapsedMS(started, tunnelOpened)
-	result.TLSMS = elapsedMS(tlsStart, tlsDone)
-	result.FirstByteMS = elapsedMS(started, firstByte)
-	sent := tlsDone
-	if sent.IsZero() {
-		sent = tunnelOpened
-	}
-	result.ResponseMS = elapsedMS(sent, firstByte)
 	tunnelMu.Lock()
-	up := tunnelUp
+	tOpened, tStart, tDone, tFirst, up := tunnelOpened, tlsStart, tlsDone, firstByte, tunnelUp
 	tunnelMu.Unlock()
+	result.TotalMS = time.Since(started).Milliseconds()
+	result.TunnelMS = elapsedMS(started, tOpened)
+	result.TLSMS = elapsedMS(tStart, tDone)
+	result.FirstByteMS = elapsedMS(started, tFirst)
+	sent := tDone
+	if sent.IsZero() {
+		sent = tOpened
+	}
+	result.ResponseMS = elapsedMS(sent, tFirst)
 	switch {
 	case err != nil && up:
 		// Mozilla connected; the test site, or the way to it from

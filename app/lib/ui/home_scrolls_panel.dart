@@ -186,7 +186,7 @@ class StagingOrchestrator {
     final useProfiles =
         stagedEngine == 'profiles' ||
         (stagedEngine.isEmpty && currentEngine == 'profiles') ||
-        (!hasAccounts && targetProfileId.isNotEmpty);
+        (stagedEngine != 'mozilla' && !hasAccounts && targetProfileId.isNotEmpty);
 
     if (useProfiles && targetProfileId.isNotEmpty) {
       await core.activateProfile(
@@ -326,7 +326,7 @@ class StagingOrchestrator {
         (stagedEngine.isEmpty &&
             currentEngine == 'profiles' &&
             targetProfileId.isNotEmpty) ||
-        (!hasAccounts && targetProfileId.isNotEmpty);
+        (stagedEngine != 'mozilla' && !hasAccounts && targetProfileId.isNotEmpty);
 
     if (useProfiles) {
       if (currentEngine != 'profiles' ||
@@ -486,10 +486,10 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
         await widget.core.setOn(true, browserProxy: false);
 
         for (var i = 0; i < 10; i++) {
+          if (!mounted) return;
           final polled = await widget.core.tgProxyStatus();
-          if (mounted) {
-            setState(() => _tgStatus = polled);
-          }
+          if (!mounted) return;
+          setState(() => _tgStatus = polled);
           if (polled.stats.running) break;
           await Future<void>.delayed(const Duration(milliseconds: 220));
         }
@@ -773,7 +773,9 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                         mode: 'wireguard',
                       );
                       widget.settings.recordWarpCreated();
+                      if (!mounted) return;
                       await _loadData();
+                      if (!mounted) return;
                       widget.settings.update(
                         stagedVpnEngine: 'profiles',
                         stagedProfileId: p.id,
@@ -808,7 +810,9 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                         mode: 'masque',
                       );
                       widget.settings.recordWarpCreated();
+                      if (!mounted) return;
                       await _loadData();
+                      if (!mounted) return;
                       widget.settings.update(
                         stagedVpnEngine: 'profiles',
                         stagedProfileId: p.id,
@@ -876,8 +880,13 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               if (v2rayProfiles.isNotEmpty)
                 TextButton.icon(
                   onPressed: () async {
-                    await widget.core.pingProfiles(autoSelect: false);
-                    await _loadData();
+                    try {
+                      await widget.core.pingProfiles(autoSelect: false);
+                      if (!mounted) return;
+                      await _loadData();
+                    } on Exception catch (e) {
+                      widget.onNotify?.call('$e');
+                    }
                   },
                   icon: const Icon(Icons.network_ping_rounded, size: 15),
                   label: Text(isFa ? 'تست پینگ' : 'Ping All'),
@@ -1477,7 +1486,10 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
     final saved = List<Map<String, Object?>>.from(
       widget.settings.customDnsProviders,
     );
-    if (!saved.any((e) => e['name'] == name)) {
+    final existingIdx = saved.indexWhere((e) => e['name'] == name);
+    if (existingIdx >= 0) {
+      saved[existingIdx] = {'name': name, 'servers': servers};
+    } else {
       saved.add({'name': name, 'servers': servers});
     }
     widget.settings.update(
@@ -1765,7 +1777,9 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                               context,
                               widget.settings,
                               core: widget.core,
-                              existingCount: tgEntries.length,
+                              existingCount: tgEntries
+                                  .where((e) => e.kind != 'socks5')
+                                  .length,
                             )) {
                               return;
                             }

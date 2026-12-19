@@ -231,18 +231,34 @@ func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 			Timeout: 35 * time.Second,
 			Transport: &http.Transport{
 				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					capTimeout := func(want time.Duration) time.Duration {
+						if dl, ok := ctx.Deadline(); ok {
+							if rem := time.Until(dl); rem > 0 && rem < want {
+								return rem
+							}
+						}
+						return want
+					}
 					if tunnelDialer != nil {
-						tctx, tcancel := context.WithTimeout(ctx, 15*time.Second)
+						tctx, tcancel := context.WithTimeout(ctx, capTimeout(12*time.Second))
 						conn, err := tunnelDialer.DialContext(tctx, network, addr)
 						tcancel()
 						if err == nil {
 							return conn, nil
 						}
 					}
-					if conn, err := resolver.DialWithin(ctx, 15*time.Second, network, addr); err == nil {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					if conn, err := resolver.DialWithin(ctx, capTimeout(12*time.Second), network, addr); err == nil {
 						return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 					}
-					conn, err := d.DialContext(ctx, network, addr)
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					directDialer := d
+					directDialer.Timeout = capTimeout(12 * time.Second)
+					conn, err := directDialer.DialContext(ctx, network, addr)
 					if err != nil {
 						return nil, err
 					}
@@ -272,7 +288,8 @@ func (c *Client) client() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return NewClient().HTTP
+	c.HTTP = NewClient().HTTP
+	return c.HTTP
 }
 
 func (c *Client) now() time.Time {
@@ -596,8 +613,10 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 	if wgErr := c.EnsureWireGuardConfig(ctx, acc); wgErr != nil && firstSubErr == "" {
 		firstSubErr = wgErr.Error()
 	}
-	_ = c.EnsureProtocolCredentials(ctx, acc)
-	if len(acc.Nodes) > 0 {
+	if err := c.EnsureProtocolCredentials(ctx, acc); err != nil && firstSubErr == "" {
+		firstSubErr = err.Error()
+	}
+	if len(acc.Nodes) > 0 && firstSubErr == "" {
 		acc.LastError = ""
 	} else {
 		acc.LastError = firstSubErr
@@ -660,8 +679,14 @@ func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 	q.Set("session_auth_hash", acc.SessionAuthHash)
 	q.Set("ovpn_version", "2.5")
 	raw, statusCode, err := c.doRaw(ctx, http.MethodGet, c.apiBase()+"/ServerConfigs", q, acc.SessionAuthHash)
-	if err != nil || statusCode >= 400 || len(raw) == 0 {
+	if err != nil {
 		return err
+	}
+	if statusCode >= 400 {
+		return fmt.Errorf("windscribe: /ServerConfigs returned HTTP %d", statusCode)
+	}
+	if len(raw) == 0 {
+		return errors.New("windscribe: /ServerConfigs returned empty body")
 	}
 	list, err := profiles.ParseInput(string(raw))
 	if err != nil {
@@ -1159,7 +1184,7 @@ func sanitizeID(s string) string {
 	}
 	res := b.String()
 	if res == "" {
-		return net.JoinHostPort("node", "443")
+		return "node"
 	}
 	return res
 }

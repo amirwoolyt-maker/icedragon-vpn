@@ -389,6 +389,10 @@ func (c *udpH2Conn) writeCapsule(p udpH2Packet) error {
 	maxFrame := int(c.maxFrameSize)
 	c.mu.Unlock()
 	if p.stream.stopped.Load() || p.stream.isDone() {
+		c.mu.Lock()
+		c.sendWindow += int64(len(p.capsule))
+		p.stream.sendWindow += int64(len(p.capsule))
+		c.mu.Unlock()
 		return nil
 	}
 	id := p.stream.id.Load()
@@ -600,6 +604,9 @@ func (c *udpH2Conn) open(ctx context.Context, token, host, port string) (*udpH2S
 		done:   make(chan struct{}),
 	}
 	if !c.control(func() error { return c.writeHeaders(s, token, host, port) }) {
+		c.mu.Lock()
+		c.pendingOpens--
+		c.mu.Unlock()
 		return nil, errUDPConnClosed
 	}
 	select {

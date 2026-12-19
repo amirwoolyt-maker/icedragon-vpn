@@ -35,6 +35,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Version
         id: version
@@ -82,8 +84,11 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Relay worker syntax
-        run: node --check docs/relay/cloudflare/worker.js
+      - name: Relay worker & bot syntax & extension sync tests
+        run: |
+          node --check docs/relay/cloudflare/worker.js
+          node --check bot-worker/worker.js
+          node --test extension/test/extension_sync.test.mjs
 
       - uses: subosito/flutter-action@v2
         with:
@@ -108,6 +113,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -245,6 +252,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:

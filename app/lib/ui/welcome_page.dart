@@ -184,6 +184,7 @@ Future<void> showInteractiveAppTour(
   required CoreController core,
   required AppSettings settings,
 }) async {
+  final prevMode = settings.homeConnectionMode;
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -192,6 +193,9 @@ Future<void> showInteractiveAppTour(
     transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (ctx, _, _) => AppTutorialDialog(core: core, settings: settings),
   );
+  if (settings.homeConnectionMode != prevMode) {
+    settings.update(homeConnectionMode: prevMode);
+  }
   if (settings.showTutorialOnStart) {
     settings.update(showTutorialOnStart: false);
   }

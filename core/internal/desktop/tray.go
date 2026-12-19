@@ -57,6 +57,9 @@ type trayApp struct {
 	failures     int       // consecutive failed polls
 	lastOwnStart time.Time // last attempt to run the service in-process
 	sysproxy     systemProxySync
+	stopCh       chan struct{}
+	stopOnce     sync.Once
+	pollDone     chan struct{}
 	// folderRequest is the last open-folder count seen in the status.
 	folderRequest     uint64
 	folderRequestSeen bool
@@ -80,7 +83,13 @@ func RunTray(paths service.DataPaths, verbose bool) error {
 		return nil
 	}
 	defer release()
-	app := &trayApp{paths: paths, verbose: verbose, client: service.NewClient(paths)}
+	app := &trayApp{
+		paths:    paths,
+		verbose:  verbose,
+		client:   service.NewClient(paths),
+		stopCh:   make(chan struct{}),
+		pollDone: make(chan struct{}),
+	}
 	app.iconOK = trayIcon(iconRunning)
 	app.iconWait = trayIcon(iconWaiting)
 	app.iconErr = trayIcon(iconError)
@@ -117,6 +126,15 @@ func (a *trayApp) onReady() {
 }
 
 func (a *trayApp) onExit() {
+	if a.stopCh != nil {
+		a.stopOnce.Do(func() { close(a.stopCh) })
+		if a.pollDone != nil {
+			select {
+			case <-a.pollDone:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
 	a.sysproxy.clear()
 	a.stopOwn()
 }
@@ -124,6 +142,9 @@ func (a *trayApp) onExit() {
 // start decides whether to run the service in this process, then keeps the
 // menu current.
 func (a *trayApp) start() {
+	if a.pollDone != nil {
+		defer close(a.pollDone)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	_, err := a.client.Status(ctx)
 	cancel()
@@ -135,8 +156,13 @@ func (a *trayApp) start() {
 	a.refresh()
 	ticker := time.NewTicker(trayPollInterval)
 	defer ticker.Stop()
-	for range ticker.C {
-		a.refresh()
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			a.refresh()
+		}
 	}
 }
 

@@ -290,26 +290,36 @@ func (s *dashboardServer) handleWindscribeActivate(w http.ResponseWriter, r *htt
 func (s *dashboardServer) handleWindscribeRefresh(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	cfg := s.d.config()
-	acc := findWindscribeAccount(cfg.WindscribeAccounts, id)
-	if acc == nil {
+	orig := findWindscribeAccount(cfg.WindscribeAccounts, id)
+	if orig == nil {
 		writeError(w, http.StatusNotFound, "unknown windscribe account id")
 		return
 	}
+	accCopy := *orig
 	cl := s.windscribeClient()
-	if err := cl.RefreshAccount(r.Context(), acc); err != nil {
-		_, _ = s.d.updateSettings(cfg, nil)
-		writeError(w, http.StatusBadGateway, err.Error())
+	refreshErr := cl.RefreshAccount(r.Context(), &accCopy)
+	// Re-read the latest config after slow network I/O so concurrent account edits aren't lost.
+	latest := s.d.config()
+	dst := findWindscribeAccount(latest.WindscribeAccounts, id)
+	if dst == nil {
+		writeError(w, http.StatusNotFound, "unknown windscribe account id")
+		return
+	}
+	*dst = accCopy
+	if refreshErr != nil {
+		_, _ = s.d.updateSettings(latest, nil)
+		writeError(w, http.StatusBadGateway, refreshErr.Error())
 		return
 	}
 	added := 0
-	if cfg.ActiveWindscribeID == id {
-		added = syncWindscribeProfiles(&cfg)
+	if latest.ActiveWindscribeID == id {
+		added = syncWindscribeProfiles(&latest)
 	}
-	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+	if _, err := s.d.updateSettings(latest, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.writeWindscribeState(w, cfg, added)
+	s.writeWindscribeState(w, latest, added)
 }
 
 func (s *dashboardServer) handleWindscribeDelete(w http.ResponseWriter, r *http.Request) {

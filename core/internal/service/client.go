@@ -63,6 +63,11 @@ type TrayStatus struct {
 	// OpenFolderRequest rises when the dashboard asks to open the data
 	// folder.
 	OpenFolderRequest uint64 `json:"open_folder_request"`
+	ProxyReady        *bool  `json:"proxy_ready,omitempty"`
+	EngineMode        string `json:"engine_mode,omitempty"`
+	SystemDNS         *struct {
+		Active bool `json:"active"`
+	} `json:"system_dns,omitempty"`
 }
 
 // SetSystemProxy sets the system_proxy.mode setting.

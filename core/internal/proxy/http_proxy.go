@@ -89,6 +89,9 @@ func (s *SOCKSServer) serveHTTP(client *bufferedConn, clientAddr string, start t
 		req.Header.Del(h)
 	}
 	req.Close = true
+	if s.idleTimeout > 0 {
+		_ = upstream.SetDeadline(time.Now().Add(s.idleTimeout))
+	}
 	if err := req.Write(upstream); err != nil {
 		logx.Debug("HTTP proxy request forwarding failed client=%s target=%s err=%v", clientAddr, logx.Target(target), err)
 		return

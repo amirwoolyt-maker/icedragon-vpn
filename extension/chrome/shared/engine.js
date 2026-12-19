@@ -90,7 +90,12 @@ export class Engine {
   async _applyProxy() {
     const { host, port } = this._hostPort();
     const res = await this.a.proxy.enable({ host, port, routeCfg: this.routeConfig() });
-    this.s.conn.browserControlled = res?.controlled !== undefined ? Boolean(res.controlled) : true;
+    const controlled = res?.controlled !== undefined ? Boolean(res.controlled) : true;
+    this.s.conn.browserControlled = controlled;
+    if (!controlled) {
+      throw new EngineError("Browser refused or cleared the proxy setting.", "proxy_not_controlled");
+    }
+    this._lastEndpoint = `${host}:${port}`;
     await this._syncPrivacy(true).catch(() => {});
     return res;
   }
@@ -101,6 +106,7 @@ export class Engine {
       res?.controlled && res?.mode !== "direct" && res?.mode !== "system"
     );
     this.s.conn.browserControlled = stillProxied;
+    if (!stillProxied) this._lastEndpoint = "";
     await this._syncPrivacy(false).catch(() => {});
     return res;
   }
@@ -181,10 +187,19 @@ export class Engine {
     }
 
     // Core is proxy-ready. Handle app-driven arming / disarming first.
+    const desiredEndpoint = (() => {
+      try {
+        const { host, port } = this._hostPort();
+        return `${host}:${port}`;
+      } catch {
+        return "";
+      }
+    })();
+    const endpointChanged = Boolean(this._lastEndpoint && desiredEndpoint && this._lastEndpoint !== desiredEndpoint);
     if (core.browserProxyArmed) {
       const seq = Number(core.browserProxySeq || 0);
       const suppressed = seq > 0 && seq === this.s.conn.suppressedSeq;
-      if (!suppressed && (!this.s.conn.desired || this.s.conn.status !== "connected" || !browserActive)) {
+      if (!suppressed && (!this.s.conn.desired || this.s.conn.status !== "connected" || !browserActive || endpointChanged)) {
         try {
           await this._applyProxy();
           this.s.conn.desired = true;
@@ -406,13 +421,24 @@ export class Engine {
     return this._run(async () => {
       await this._syncWithCoreInternal();
       if (this.s.settings.autoConnect && !this.s.conn.desired && this.s.core.kind === "ready") {
-        this.s.conn.desired = true;
-        this.s.conn.status = "connected";
-        this.s.conn.since = Date.now();
-        this.s.conn.error = "";
-        this.s.conn.errorCode = "";
-        await this._applyProxy().catch(() => {});
-        await this._save("conn");
+        const seq = Number(this.s.core.browserProxySeq || 0);
+        const suppressed = seq > 0 && seq === this.s.conn.suppressedSeq;
+        if (!suppressed) {
+          try {
+            await this._applyProxy();
+            this.s.conn.desired = true;
+            this.s.conn.status = "connected";
+            this.s.conn.since = Date.now();
+            this.s.conn.error = "";
+            this.s.conn.errorCode = "";
+          } catch (e) {
+            this.s.conn.desired = false;
+            this.s.conn.status = "error";
+            this.s.conn.error = String(e?.message || e);
+            this.s.conn.errorCode = e?.code || "proxy_apply_failed";
+          }
+          await this._save("conn");
+        }
       }
       this.onChange(this.getState());
       return this.getState();

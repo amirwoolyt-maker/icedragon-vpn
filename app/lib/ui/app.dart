@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -257,16 +258,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      widget.settings.reload();
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        AndroidCore.isDnsOnly().then((isDns) {
+      unawaited(() async {
+        try {
+          await widget.settings.reload();
+        } catch (_) {}
+        if (defaultTargetPlatform != TargetPlatform.android) return;
+        try {
+          final isDns = await AndroidCore.isDnsOnly();
           if (isDns && (!widget.settings.homeDnsEnabled || widget.settings.homeConnectionMode != 'dns')) {
             widget.settings.update(homeConnectionMode: 'dns', homeDnsEnabled: true);
           } else if (!isDns && widget.settings.homeConnectionMode == 'dns' && widget.settings.homeDnsEnabled) {
             widget.settings.update(homeDnsEnabled: false);
           }
-        });
-      }
+        } catch (_) {}
+      }());
     }
   }
 

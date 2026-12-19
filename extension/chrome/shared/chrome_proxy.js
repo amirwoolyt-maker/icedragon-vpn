@@ -41,7 +41,7 @@ export function createChromeProxyAdapter(proxySettingsApi, setIcon = () => {}) {
         } catch (e) {
           if (!firstErr) firstErr = e;
         }
-        st = await this.isControlled().catch(() => ({ controlled: false, mode: "direct" }));
+        st = await this.isControlled().catch(() => ({ controlled: true, mode: "unknown" }));
       }
       const stillProxied = st.controlled && st.mode !== "direct" && st.mode !== "system";
       setIcon(stillProxied);

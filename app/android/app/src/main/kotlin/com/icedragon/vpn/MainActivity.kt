@@ -944,8 +944,14 @@ class MainActivity : FlutterActivity() {
         } ?: uri.lastPathSegment ?: ""
 
     override fun onDestroy() {
+        if (!isChangingConfigurations && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            runCatching {
+                ProxyController.getInstance().clearProxyOverride(Executor { main.post(it) }, Runnable {})
+            }
+        }
         pendingUninstall?.second?.success(false)
         pendingUninstall = null
+        worker.shutdownNow()
         // Off, nothing needs the core once the UI is gone.
         if (isFinishing && !CoreService.on) CoreService.stopCore()
         super.onDestroy()

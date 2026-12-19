@@ -482,15 +482,17 @@ func writePage(w http.ResponseWriter, status int, name string) {
 }
 
 func (s *dashboardServer) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil {
-		s.mu.Lock()
-		for value, expiry := range s.signedOut {
-			if time.Now().After(expiry) {
-				delete(s.signedOut, value)
+	if s.validSession(r) {
+		if cookie, err := r.Cookie(sessionCookieName); err == nil {
+			s.mu.Lock()
+			for value, expiry := range s.signedOut {
+				if time.Now().After(expiry) {
+					delete(s.signedOut, value)
+				}
 			}
+			s.signedOut[cookie.Value] = time.Now().Add(sessionLifetime)
+			s.mu.Unlock()
 		}
-		s.signedOut[cookie.Value] = time.Now().Add(sessionLifetime)
-		s.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
@@ -679,7 +681,7 @@ func hostIsAddress(host string) bool {
 
 func originMatchesHost(origin, host string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && strings.EqualFold(u.Host, host)
+	return err == nil && strings.EqualFold(u.Scheme, "http") && strings.EqualFold(u.Host, host)
 }
 
 // displayAddr turns an unspecified listen address into a usable URL host.

@@ -145,7 +145,7 @@ class CoreService : VpnService() {
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) {
-                    mobile.Mobile.networkChanged(true)
+                    runCatching { mobile.Mobile.networkChanged(true) }
                     reportedDown = false
                 }
                 if (offline) {
@@ -159,7 +159,7 @@ class CoreService : VpnService() {
                 current = null
                 lost = true
                 setUnderlyingNetworks(null)
-                mobile.Mobile.networkChanged(false)
+                runCatching { mobile.Mobile.networkChanged(false) }
                 reportedDown = true
                 offline = true
                 refreshNotification()
@@ -179,7 +179,7 @@ class CoreService : VpnService() {
             networkCallback = callback
             // With no network at all the callback reports nothing: say so now.
             if (!hasNetwork(connectivity)) {
-                mobile.Mobile.networkChanged(false)
+                runCatching { mobile.Mobile.networkChanged(false) }
                 reportedDown = true
                 offline = true
                 refreshNotification()
@@ -252,8 +252,14 @@ class CoreService : VpnService() {
             }
             return START_STICKY
         }
-        val dnsOnly = intent?.getBooleanExtra("dns_only", isDnsOnly) ?: isDnsOnly
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val dnsOnly = if (intent != null && intent.hasExtra("dns_only")) {
+            intent.getBooleanExtra("dns_only", false)
+        } else {
+            prefs.getBoolean("last_dns_only", isDnsOnly)
+        }
         isDnsOnly = dnsOnly
+        prefs.edit().putBoolean("last_dns_only", dnsOnly).apply()
         startInForeground()
 
         if (dnsOnly) {
@@ -346,9 +352,11 @@ class CoreService : VpnService() {
                 runCatching { builder.addDisallowedApplication(packageName) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
 
+                Tun2Socks.stop()
                 try {
                     vpnInterface?.close()
                 } catch (ignored: Throwable) {}
+                vpnInterface = null
                 val tun = builder.establish() ?: return false
                 vpnInterface = tun
                 tunnelUpAt = System.currentTimeMillis()
@@ -368,9 +376,11 @@ class CoreService : VpnService() {
                 applyApps(builder)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
 
+                Tun2Socks.stop()
                 try {
                     vpnInterface?.close()
                 } catch (ignored: Throwable) {}
+                vpnInterface = null
                 val tun = builder.establish() ?: return false
                 vpnInterface = tun
                 if (!Tun2Socks.start(config, tun)) {
@@ -725,7 +735,11 @@ class CoreService : VpnService() {
         /** Sets the VPN interface up again, if on, with the current settings. */
         fun reconnect(context: Context) {
             if (!on) return
-            context.startService(Intent(context, CoreService::class.java).setAction(ACTION_RECONNECT))
+            runCatching {
+                context.startService(Intent(context, CoreService::class.java).setAction(ACTION_RECONNECT))
+            }.onFailure {
+                Log.w(TAG, "reconnecting service failed", it)
+            }
         }
         private const val CHANNEL = "status"
         private const val OLD_CHANNEL = "core"
@@ -961,6 +975,7 @@ class CoreService : VpnService() {
             }
             on = false
             isDnsOnly = false
+            context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("last_dns_only", false).apply()
             connected = false
             exitCountryCode = ""
             setDnsSettingsActive(context, false)

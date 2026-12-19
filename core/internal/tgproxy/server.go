@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 )
@@ -709,11 +710,6 @@ func (s *Server) handleMTProtoConn(conn net.Conn) {
 					}
 				}
 			}
-			for _, cand := range keyring {
-				if cand.Type == SecretFakeTLS {
-					return cand.Raw
-				}
-			}
 			return nil
 		})
 		if err != nil {
@@ -1194,7 +1190,13 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 			// Client sent a non-obfuscated2 frame (e.g. HTTPS/TLS or plain MTProto) over SOCKS5:
 			// forward the already-read 64-byte prefix over direct TCP instead of failing with invalid proto tag.
 			dialTarget := net.JoinHostPort(host, strconv.Itoa(port))
-			out, derr := (&net.Dialer{Timeout: 8 * time.Second}).DialContext(s.ctx, "tcp", dialTarget)
+			var out net.Conn
+			var derr error
+			if s.cfg.BaseDial != nil {
+				out, derr = s.cfg.BaseDial(s.ctx, "tcp", dialTarget)
+			} else {
+				out, derr = egress.ClientDialer(8*time.Second).DialContext(s.ctx, "tcp", dialTarget)
+			}
 			if derr != nil {
 				return
 			}
@@ -1226,7 +1228,7 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 	if s.cfg.BaseDial != nil {
 		out, err = s.cfg.BaseDial(s.ctx, "tcp", dialTarget)
 	} else {
-		out, err = (&net.Dialer{Timeout: 8 * time.Second}).DialContext(s.ctx, "tcp", dialTarget)
+		out, err = egress.ClientDialer(8*time.Second).DialContext(s.ctx, "tcp", dialTarget)
 	}
 	if err != nil {
 		_, _ = conn.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
@@ -1252,7 +1254,11 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 }
 
 func (s *Server) dialWorkerRelay(workerBase, host string, port int) (*WSConn, error) {
-	u, err := url.Parse(workerBase)
+	rawBase := strings.TrimSpace(workerBase)
+	if !strings.Contains(rawBase, "://") {
+		rawBase = "https://" + rawBase
+	}
+	u, err := url.Parse(rawBase)
 	if err != nil {
 		return nil, err
 	}
@@ -1260,11 +1266,7 @@ func (s *Server) dialWorkerRelay(workerBase, host string, port int) (*WSConn, er
 	case "http":
 		u.Scheme = "ws"
 	case "https", "":
-		if u.Scheme == "" {
-			u.Scheme = "wss"
-		} else {
-			u.Scheme = "wss"
-		}
+		u.Scheme = "wss"
 	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/apiws"

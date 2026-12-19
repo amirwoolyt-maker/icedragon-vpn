@@ -80,7 +80,7 @@ func writeProxySetting(k registry.Key, p proxySetting) error {
 // isOurs reports whether p is the setting this program makes for the
 // proxy at server.
 func (p proxySetting) isOurs(server string) bool {
-	return server != "" && p.enabled && p.server == server
+	return server != "" && p.enabled && p.server == server && p.script == ""
 }
 
 // setSystemProxy points the user's proxy at server, keeping the previous

@@ -555,7 +555,6 @@ func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, po
 						break
 					}
 					payload := buf[n1+n2 : total]
-					buf = buf[total:]
 					if cType == 0 && len(payload) > 0 {
 						ipBytes := payload
 						ver := header.IPVersion(ipBytes)
@@ -570,6 +569,8 @@ func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, po
 						case header.IPv6Version:
 							netProto = ipv6.ProtocolNumber
 						default:
+							rem := copy(buf, buf[total:])
+							buf = buf[:rem]
 							continue
 						}
 						pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{
@@ -578,6 +579,8 @@ func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, po
 						linkEp.InjectInbound(netProto, pkt)
 						pkt.DecRef()
 					}
+					rem := copy(buf, buf[total:])
+					buf = buf[:rem]
 				}
 				if len(buf) == 0 {
 					buf = buf[:0]
@@ -1028,6 +1031,9 @@ func (d *masqueDialer) resolveTarget(ctx context.Context, dst M.Socksaddr) (tcpi
 func unpackDNSAnswerIP(wireResp []byte) (netip.Addr, bool) {
 	var ans dnsmessage.Message
 	if err := ans.Unpack(wireResp); err != nil {
+		return netip.Addr{}, false
+	}
+	if !ans.Response || ans.RCode != dnsmessage.RCodeSuccess {
 		return netip.Addr{}, false
 	}
 	for _, rr := range ans.Answers {

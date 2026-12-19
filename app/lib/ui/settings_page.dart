@@ -214,7 +214,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       ],
     ),
     // The app's port, the browser extension, and the web dashboard: computers only.
-    if (!Platform.isAndroid)
+    if (!Platform.isAndroid && !Platform.isIOS)
       (
         l.groupApp,
         [
@@ -1385,6 +1385,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 final idx = val.round();
                 final kbps = presetValues[idx];
                 s.update(speedLimitEnabled: true, speedLimitKbps: kbps);
+              },
+              onChangeEnd: (val) {
+                final idx = val.round();
+                final kbps = presetValues[idx];
                 _save({['proxy', 'speed_limit_kbps']: kbps});
               },
             ),
@@ -2124,7 +2128,12 @@ class _SettingsPageState extends State<SettingsPage> {
                         enabled: p.isAchaemenid,
                         watermark: AchaemenidSymbol.royalCrown,
                         secondaryWatermark: AchaemenidSymbol.shirdal,
-                        child: SafeArea(child: ProPage(settings: widget.settings)),
+                        child: SafeArea(
+                          child: ProPage(
+                            settings: widget.settings,
+                            core: widget.core,
+                          ),
+                        ),
                       ),
                     ),
                   ),

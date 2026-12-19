@@ -85,8 +85,15 @@ export function hostMatches(host, rules) {
 }
 
 export function isLocalHost(host) {
-  host = String(host).toLowerCase().replace(/^\[|\]$/g, "");
-  if (host === "localhost" || host === "::1" || host.indexOf(".") === -1 && host.indexOf(":") === -1) return true;
+  host = String(host).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (
+    host === "localhost" ||
+    host === "::1" ||
+    host === "::" ||
+    host === "0:0:0:0:0:0:0:1" ||
+    (host.indexOf(".") === -1 && host.indexOf(":") === -1)
+  ) return true;
+  if (host.startsWith("::ffff:")) host = host.slice(7);
   if (/\.(local|localhost|lan|internal|home\.arpa)$/.test(host)) return true;
   var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   if (m) {

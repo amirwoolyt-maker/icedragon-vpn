@@ -22,7 +22,7 @@ import (
 // routed), since GitHub may be blocked; then directly.
 func (d *Daemon) UpdateTransports() []http.RoundTripper {
 	var out []http.RoundTripper
-	if engine := d.currentEngine(); engine != nil {
+	if engine := d.currentEngine(); engine != nil && engine.routed != nil {
 		out = append(out, &http.Transport{
 			Proxy: nil,
 			DialContext: func(_ context.Context, _, address string) (net.Conn, error) {

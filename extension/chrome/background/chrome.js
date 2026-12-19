@@ -124,24 +124,37 @@ async function ensureEventStream() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const frames = buf.split(/\r?\n\r?\n/);
-          buf = frames.pop() || "";
-          for (const frame of frames) {
-            for (const line of frame.split(/\r?\n/)) {
-              if (line.startsWith("data: ")) {
-                try {
-                  const json = JSON.parse(line.slice(6));
-                  await engine.applyCoreSnapshot(json);
-                } catch {
-                  // ignore malformed event frame
+        let idleTimer = null;
+        const resetIdle = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            try { sseAbort?.abort(); } catch {}
+          }, 45000);
+        };
+        resetIdle();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            resetIdle();
+            buf += decoder.decode(value, { stream: true });
+            const frames = buf.split(/\r?\n\r?\n/);
+            buf = frames.pop() || "";
+            for (const frame of frames) {
+              for (const line of frame.split(/\r?\n/)) {
+                if (line.startsWith("data: ")) {
+                  try {
+                    const json = JSON.parse(line.slice(6));
+                    await engine.applyCoreSnapshot(json);
+                  } catch {
+                    // ignore malformed event frame
+                  }
                 }
               }
             }
           }
+        } finally {
+          if (idleTimer) clearTimeout(idleTimer);
         }
         // Stream ended (Core stopped or restarted) -> immediately clear proxy if down.
         await engine.refresh();

@@ -52,8 +52,6 @@ func (l *RateLimiter) Wait(bytes int) {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-
 	now := time.Now()
 	elapsed := now.Sub(l.lastCheck).Seconds()
 	l.lastCheck = now
@@ -64,17 +62,19 @@ func (l *RateLimiter) Wait(bytes int) {
 	}
 
 	l.tokens -= float64(bytes)
+	var waitTime time.Duration
 	if l.tokens < 0 {
 		debt := -l.tokens
-		waitTime := time.Duration((debt / float64(l.rate)) * float64(time.Second))
-		if waitTime > 0 {
-			if waitTime > 2*time.Second {
-				waitTime = 2 * time.Second
-			}
-			time.Sleep(waitTime)
-			l.lastCheck = time.Now()
-			l.tokens = 0
+		waitTime = time.Duration((debt / float64(l.rate)) * float64(time.Second))
+		if waitTime > 2*time.Second {
+			waitTime = 2 * time.Second
 		}
+		l.tokens = 0
+	}
+	l.mu.Unlock()
+
+	if waitTime > 0 {
+		time.Sleep(waitTime)
 	}
 }
 

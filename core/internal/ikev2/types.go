@@ -165,6 +165,14 @@ func (s *Session) readOutbound(ctx context.Context) ([]byte, error) {
 	}
 }
 
+// closeQueues unblocks pending ReadInbound/WriteOutbound calls without invoking closeFn.
+func (s *Session) closeQueues() {
+	s.closeOnce.Do(func() {
+		s.isClosed.Store(true)
+		close(s.closed)
+	})
+}
+
 // Close closes the tunnel session and notifies the responder with IKE DELETE.
 func (s *Session) Close() error {
 	var err error

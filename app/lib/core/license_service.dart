@@ -28,11 +28,11 @@ class LicenseService {
     if (_syncing) return;
     _syncing = true;
 
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
       final uri = Uri.parse('$proLicensingApi/status?code=${Uri.encodeComponent(code)}&device_id=${Uri.encodeComponent(settings.deviceId)}');
-      final req = await client.getUrl(uri);
-      final res = await req.close();
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
+      final res = await req.close().timeout(const Duration(seconds: 10));
 
       // Extract trusted network time from server Date header
       final dateHeader = res.headers.value(HttpHeaders.dateHeader);
@@ -58,7 +58,7 @@ class LicenseService {
         if (json != null && json['ok'] == true && json['active'] == true) {
           final plan = json['plan'] as String? ?? settings.proPlanName;
           final expiresAt = json['expires_at'] as String? ?? settings.proExpiresAt;
-          final daysLeft = json['days_left'] as int? ?? settings.proDaysLeft;
+          final daysLeft = (json['days_left'] as num?)?.toInt() ?? settings.proDaysLeft;
           final isLifetime = json['is_lifetime'] == true;
 
           settings.update(
@@ -98,6 +98,7 @@ class LicenseService {
       // Offline fallback: enforce anti-rollback local expiry
       _enforceLocalAntiRollback(settings);
     } finally {
+      client.close(force: true);
       _syncing = false;
     }
   }

@@ -62,7 +62,30 @@ class AccountsPage extends StatelessWidget {
         ),
         const SizedBox(height: 20),
         if (core.accounts == null)
-          const Center(child: CircularProgressIndicator())
+          Center(
+            child: core.unavailable != null
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        describeProblem(l, core.unavailable!),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => core.refresh(),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: Text(
+                          Localizations.localeOf(context).languageCode == 'fa'
+                              ? 'تلاش مجدد'
+                              : 'Retry',
+                        ),
+                      ),
+                    ],
+                  )
+                : const CircularProgressIndicator(),
+          )
         else ...[
           if (list.isEmpty)
             const NoAccountsPanel()

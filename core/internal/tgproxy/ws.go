@@ -270,9 +270,12 @@ func (w *WSConn) Close() error {
 	if w.closed.Swap(true) {
 		return nil
 	}
-	w.writeMu.Lock()
-	_ = w.writeFrameLocked(0x8, nil)
-	w.writeMu.Unlock()
+	// Set a short write deadline so a stalled peer cannot hold writeMu/Close for 15s.
+	_ = w.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+	if w.writeMu.TryLock() {
+		_ = w.writeFrameLocked(0x8, nil)
+		w.writeMu.Unlock()
+	}
 	return w.conn.Close()
 }
 
@@ -431,6 +434,9 @@ func (w *WSConn) ReadBinary(timeout time.Duration) ([]byte, error) {
 		case 0x1, 0x2, 0x0:
 			if len(assembled) == 0 && fin {
 				return payload, nil
+			}
+			if len(assembled)+len(payload) > MaxMTProtoPacketLen+4096 {
+				return nil, fmt.Errorf("tgproxy: ws message too large (%d)", len(assembled)+len(payload))
 			}
 			assembled = append(assembled, payload...)
 			if fin {

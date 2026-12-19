@@ -82,7 +82,11 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
       _detectedResolvers = resolvers;
 
       // 3. Evaluate Leak Status faithfully
-      if (_publicIp == null || _publicIp!.isEmpty) {
+      if (!widget.core.connected ||
+          widget.core.status?.proxyOn != true ||
+          _publicIp == null ||
+          _publicIp!.isEmpty ||
+          resolvers.isEmpty) {
         _leakStatus = 'inconclusive';
       } else {
         // If VPN is on and resolvers are resolved through standard public or custom DNS

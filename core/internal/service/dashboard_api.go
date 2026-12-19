@@ -290,8 +290,8 @@ func (d *Daemon) StatusView() (StatusView, error) {
 			}
 		}
 	}
-	view.ProxyReady = !isOffLocked && view.State.Phase == PhaseRunning && view.Proxy != nil && view.Proxy.Listen != "" && view.EngineMode != config.EngineModeTGProxy
 	view.SystemDNS = d.sysDNS.view()
+	view.ProxyReady = !isOffLocked && view.State.Phase == PhaseRunning && view.Proxy != nil && view.Proxy.Listen != "" && view.EngineMode != config.EngineModeTGProxy && !(view.SystemDNS != nil && view.SystemDNS.Active)
 	list, err := d.accountViews()
 	if err != nil {
 		return StatusView{}, err
@@ -948,6 +948,7 @@ type SystemProxyTaken struct {
 // applying the mode reports it.
 func (d *Daemon) SetSystemProxyTaken(t *SystemProxyTaken) {
 	d.systemProxyTaken.Store(t)
+	d.notifyStatusChanged()
 }
 
 // SetSystemProxy stores system_proxy.mode. Set again while set asks to take

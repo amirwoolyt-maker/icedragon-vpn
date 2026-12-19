@@ -18,7 +18,7 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-desktop-${{ github.sha }}
@@ -68,6 +68,17 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Worker syntax & extension sync tests
+        run: |
+          node --check docs/relay/cloudflare/worker.js
+          node --check bot-worker/worker.js
+          node --test extension/test/extension_sync.test.mjs
 
       - name: Flutter analyze & tests
         working-directory: app
@@ -190,6 +201,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: core/go.mod
@@ -249,6 +262,7 @@ jobs:
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::warning::Release keystore secrets are missing; signing APK with an ephemeral debug keystore."
             mkdir -p ~/.android
             if [ ! -f ~/.android/debug.keystore ]; then
               keytool -genkeypair -v \
@@ -309,6 +323,8 @@ jobs:
 
   publish-release:
     needs: [test, windows, linux, macos, android]
+    permissions:
+      contents: write
     if: ${{ !failure() && !cancelled() && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[with-desktop]')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-24.04
     steps:

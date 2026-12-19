@@ -203,7 +203,7 @@ func clientAffinityKey(addr net.Addr) string {
 type socksCredentials struct{ username, password string }
 
 func SOCKSCredentials(username, password string) *socksCredentials {
-	if username == "" {
+	if username == "" && password == "" {
 		return nil
 	}
 	return &socksCredentials{username: username, password: password}

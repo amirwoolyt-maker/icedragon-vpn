@@ -322,6 +322,7 @@ type WsPool struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
+	wg     sync.WaitGroup
 
 	hits   atomic.Int64
 	misses atomic.Int64
@@ -344,6 +345,7 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 		cancel:    cancel,
 	}
 	p.poolSize.Store(int32(poolSize))
+	p.wg.Add(1)
 	go p.housekeeper()
 	return p
 }
@@ -352,6 +354,7 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 func (p *WsPool) Close() {
 	p.cancel()
 	p.Reset()
+	p.wg.Wait()
 }
 
 // Reset invalidates and closes all currently pooled standby sockets and clears
@@ -461,6 +464,7 @@ func (p *WsPool) Acquire(ctx context.Context, dc int, isMedia bool) (*WSConn, st
 	}
 
 	if shouldRefill {
+		p.wg.Add(1)
 		go p.refill(slot, gen)
 	}
 
@@ -495,12 +499,14 @@ func (p *WsPool) Warmup(mediaRescue bool) {
 		}
 		p.mu.Unlock()
 		if !already {
+			p.wg.Add(1)
 			go p.refill(slot, gen)
 		}
 	}
 }
 
 func (p *WsPool) refill(slot dcSlot, gen uint64) {
+	defer p.wg.Done()
 	defer func() {
 		p.mu.Lock()
 		delete(p.refilling, slot)
@@ -535,7 +541,7 @@ func (p *WsPool) refill(slot dcSlot, gen uint64) {
 			return
 		}
 		p.mu.Lock()
-		if len(p.slots[slot]) < 8 {
+		if p.generation.Load() == gen && p.ctx.Err() == nil && len(p.slots[slot]) < 8 {
 			p.slots[slot] = append(p.slots[slot], poolEntry{
 				ws:      ws,
 				domain:  dom,
@@ -551,6 +557,7 @@ func (p *WsPool) refill(slot dcSlot, gen uint64) {
 }
 
 func (p *WsPool) housekeeper() {
+	defer p.wg.Done()
 	ticker := time.NewTicker(7 * time.Second)
 	defer ticker.Stop()
 	for {

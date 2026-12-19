@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -49,8 +50,23 @@ var newDoHClient = func() *http.Client {
 	}
 }
 
+var (
+	sharedDoHMu     sync.Mutex
+	sharedDoHClient *http.Client
+)
+
+func defaultDoHClient() *http.Client {
+	// Tests replace newDoHClient directly; only share the transport when using the default.
+	sharedDoHMu.Lock()
+	defer sharedDoHMu.Unlock()
+	if sharedDoHClient == nil {
+		sharedDoHClient = newDoHClient()
+	}
+	return sharedDoHClient
+}
+
 func newDoHServer(u string) *dohServer {
-	return &dohServer{url: u, client: newDoHClient()}
+	return &dohServer{url: u, client: defaultDoHClient()}
 }
 
 func (s *dohServer) String() string { return s.url }

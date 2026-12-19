@@ -10,8 +10,11 @@ export function send(msg) {
       resolve(res.data);
     };
     try {
-      const p = rt.sendMessage(msg, done);
-      if (p && typeof p.then === "function") p.then(done, reject);
+      if (globalThis.browser?.runtime?.sendMessage) {
+        globalThis.browser.runtime.sendMessage(msg).then(done, reject);
+      } else {
+        rt.sendMessage(msg, done);
+      }
     } catch (e) {
       reject(e);
     }
@@ -21,11 +24,9 @@ export function send(msg) {
 export const isFirefox = typeof globalThis.browser !== "undefined" && !!globalThis.browser.runtime?.getBrowserInfo;
 
 export async function activeTabUrl() {
-  const tabs = globalThis.browser?.tabs || globalThis.chrome?.tabs;
-  const res = await new Promise((resolve) => {
-    const p = tabs.query({ active: true, currentWindow: true }, resolve);
-    if (p && p.then) p.then(resolve);
-  });
+  const res = globalThis.browser?.tabs?.query
+    ? await globalThis.browser.tabs.query({ active: true, currentWindow: true })
+    : await new Promise((resolve) => globalThis.chrome.tabs.query({ active: true, currentWindow: true }, resolve));
   return res?.[0]?.url || "";
 }
 

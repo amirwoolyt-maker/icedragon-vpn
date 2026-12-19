@@ -152,6 +152,19 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     });
     try {
       final st = await widget.core.windscribeDelete(acc.id);
+      if (st.profiles.every((p) => p.id != widget.settings.stagedProfileId)) {
+        final wsStaged = widget.settings.stagedProfileProtocol.toLowerCase();
+        if (widget.settings.stagedVpnEngine == 'profiles' &&
+            (wsStaged.isNotEmpty || widget.settings.stagedProfileId.startsWith('ws_'))) {
+          widget.settings.update(
+            stagedProfileId: '',
+            stagedProfileName: '',
+            stagedProfileProtocol: '',
+            stagedProfileCountryCode: '',
+            stagedProfileLatencyMs: 0,
+          );
+        }
+      }
       await _notifyChanged(st);
     } on Exception catch (e) {
       if (mounted) showError(context, e.toString());
@@ -312,7 +325,7 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                 const SizedBox(width: 8),
                 FilledButton.icon(
                   key: const Key('windscribe_add_account_btn'),
-                  onPressed: _busy
+                  onPressed: (_busy || _loading)
                       ? null
                       : () async {
                           if (!await ensureFreeWindscribeQuota(
@@ -807,19 +820,25 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
           final tok = rawCap['token'] as String? ?? '';
           final top = (rawCap['top'] as num?)?.toInt() ?? 0;
           if (bgStr.isNotEmpty && slStr.isNotEmpty && tok.isNotEmpty) {
-            setState(() {
-              _captcha = _WindscribeCaptchaData(
-                token: tok,
-                backgroundBytes: base64Decode(bgStr),
-                sliderBytes: base64Decode(slStr),
-                top: top,
-              );
-              _sliderNorm = 0;
-              _trailX.clear();
-              _trailY.clear();
-              _err = e.message;
-            });
-            return;
+            try {
+              final bgBytes = base64Decode(bgStr);
+              final slBytes = base64Decode(slStr);
+              setState(() {
+                _captcha = _WindscribeCaptchaData(
+                  token: tok,
+                  backgroundBytes: bgBytes,
+                  sliderBytes: slBytes,
+                  top: top,
+                );
+                _sliderNorm = 0;
+                _trailX.clear();
+                _trailY.clear();
+                _err = e.message;
+              });
+              return;
+            } on FormatException {
+              // Fall through to show the API error message safely.
+            }
           }
         }
         setState(() {
@@ -980,7 +999,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                                 : (v) {
                                     setState(() => _sliderNorm = v);
                                     if (_trailX.length < 50) {
-                                      _trailX.add(v * w);
+                                      _trailX.add(v * (274.0 - 44.0));
                                       _trailY.add(cap.top.toDouble());
                                     }
                                   },

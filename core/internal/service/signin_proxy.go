@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	xproxy "golang.org/x/net/proxy"
 
@@ -38,16 +37,14 @@ func (p *signInProxy) open(preferredPort int, proxyEndpoint func() (addr, user, 
 					if pUser != "" || pPass != "" {
 						auth = &xproxy.Auth{User: pUser, Password: pPass}
 					}
-					if pd, err := xproxy.SOCKS5("tcp", loopbackAddr(pAddr), auth, xproxy.Direct); err == nil {
-						if cd, ok := pd.(xproxy.ContextDialer); ok {
-							pCtx, pCancel := context.WithTimeout(ctx, 12*time.Second)
-							conn, err := cd.DialContext(pCtx, network, addr)
-							pCancel()
-							if err == nil {
-								return conn, nil
-							}
-						}
+					pd, err := xproxy.SOCKS5("tcp", loopbackAddr(pAddr), auth, xproxy.Direct)
+					if err != nil {
+						return nil, err
 					}
+					if cd, ok := pd.(xproxy.ContextDialer); ok {
+						return cd.DialContext(ctx, network, addr)
+					}
+					return pd.Dial(network, addr)
 				}
 			}
 			c, err := controlplane.DialContext(ctx, network, addr)

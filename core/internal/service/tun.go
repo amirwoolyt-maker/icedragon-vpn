@@ -196,6 +196,7 @@ func (d *Daemon) SetTunStatus(s TunStatus) {
 	d.tun.mu.Unlock()
 	if changed {
 		logx.Info("TUN state=%s code=%s message=%q", s.State, s.Code, s.Message)
+		d.notifyStatusChanged()
 	}
 }
 

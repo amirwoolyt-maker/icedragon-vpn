@@ -93,12 +93,13 @@ type clientTransport struct {
 	remoteSelectors            [][2]net.IP
 	skfIn                      skfCollector
 
-	runContext context.Context
-	cancelRun  context.CancelFunc
-	done       chan error
-	closeOnce  sync.Once
-	failOnce   sync.Once
-	writeMu    sync.Mutex
+	runContext    context.Context
+	cancelRun     context.CancelFunc
+	done          chan error
+	closeOnce     sync.Once
+	failOnce      sync.Once
+	writeMu       sync.Mutex
+	nextMessageID uint32
 }
 
 func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []net.IP, error) {
@@ -229,6 +230,7 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 	if client.settings.username != "" {
 		return client.handshakeEAP(ctx, message1, message2, remote)
 	}
+	client.nextMessageID = 2
 
 	clientSPI, err := randomUint32()
 	if err != nil {
@@ -374,6 +376,7 @@ func (client *clientTransport) handshakeEAP(ctx context.Context, message1, messa
 	if !secretEqual(responderAuth, expected) {
 		return nil, 0, nil, errors.New("final EAP responder authentication failed")
 	}
+	client.nextMessageID = messageID + 1
 	return client.completeChild(finalInner, clientSPI)
 }
 
@@ -536,8 +539,10 @@ func verifyResponderIdentity(got, want identity, leaf *x509.Certificate, skipVer
 	if leaf == nil {
 		return false
 	}
-	if got.typeID == idFQDN || got.typeID == idIPv4 {
-		host := got.stringValue()
+	// Verify the certificate against the EXPECTED responder identity (want), not the
+	// attacker-supplied IDr payload (got).
+	if want.typeID == idFQDN || want.typeID == idIPv4 {
+		host := want.stringValue()
 		if err := leaf.VerifyHostname(host); err == nil {
 			return true
 		}
@@ -664,7 +669,11 @@ func (client *clientTransport) packetLoop() {
 			return
 		}
 		client.writeMu.Lock()
-		_, err = client.conn.WriteToUDP(value, client.settings.nattAddr)
+		if client.natt {
+			_, err = client.conn.WriteToUDP(value, client.settings.nattAddr)
+		} else {
+			_, err = client.conn.WriteToUDP(value, client.settings.ikeAddr)
+		}
 		client.writeMu.Unlock()
 		if err != nil {
 			client.fail(fmt.Errorf("ikev2: send ESP: %w", err))
@@ -736,12 +745,17 @@ func (client *clientTransport) keepaliveLoop() {
 func (client *clientTransport) Close() error {
 	client.closeOnce.Do(func() {
 		if client.cancelRun != nil {
+			msgID := client.nextMessageID
+			if msgID < 2 {
+				msgID = 2
+			}
+			client.nextMessageID = msgID + 1
 			header := ikeHeader{
 				initiatorSPI: client.initiatorSPI,
 				responderSPI: client.responderSPI,
 				exchange:     exchangeInformation,
 				flags:        flagInitiator,
-				messageID:    2,
+				messageID:    msgID,
 			}
 			if message, err := encryptMessage(header, []payload{deleteIKEPayload()}, client.keys, true); err == nil {
 				remote := client.settings.ikeAddr
@@ -761,6 +775,9 @@ func (client *clientTransport) fail(err error) {
 	client.failOnce.Do(func() {
 		if client.cancelRun != nil {
 			client.cancelRun()
+		}
+		if client.session != nil {
+			client.session.closeQueues()
 		}
 		_ = client.conn.Close()
 		client.done <- err

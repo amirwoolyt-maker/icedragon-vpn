@@ -242,7 +242,7 @@ export async function fetchUsdPrice(coinCode, env) {
     } catch {}
   }
 
-  if (usd > 0) {
+  if (Number.isFinite(usd) && usd > 0) {
     await kvPutJson(env, cacheKey, { usd, ts: Date.now() });
     return usd;
   }
@@ -307,6 +307,9 @@ async function handleApiRedeem(request, env) {
 
   if (!code) {
     return jsonResponse({ ok: false, error: "کد لایسنس وارد نشده است." }, 400);
+  }
+  if (!deviceId) {
+    return jsonResponse({ ok: false, error: "شناسه دستگاه نامعتبر است." }, 400);
   }
   const lic = await getLicense(env, code);
   if (!lic) {
@@ -389,12 +392,20 @@ async function handleApiStatus(url, env) {
 async function tgCall(env, method, payload) {
   const token = (env.TG_BOT_TOKEN || "").trim();
   if (!token) throw new Error("Missing TG_BOT_TOKEN");
+  const bodyPayload = { ...payload };
+  if (typeof bodyPayload.caption === "string" && bodyPayload.caption.length > 1024) {
+    bodyPayload.caption = bodyPayload.caption.slice(0, 1021) + "...";
+  }
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(bodyPayload),
   });
-  return res.json();
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || data.ok === false) {
+    throw new Error(data?.description || `Telegram API error ${res.status} (${method})`);
+  }
+  return data;
 }
 
 async function sendMessage(env, chatId, text, replyMarkup = null) {
@@ -414,6 +425,13 @@ async function answerCallback(env, callbackQueryId, text = "") {
 }
 
 async function handleSetupWebhook(url, env) {
+  const setupToken = (env.ADMIN_SETUP_TOKEN || "").trim();
+  if (setupToken) {
+    const got = (url.searchParams.get("token") || "").trim();
+    if (got !== setupToken) {
+      return jsonResponse({ ok: false, error: "Forbidden" }, 403);
+    }
+  }
   const webhookUrl = `${url.origin}/telegram/webhook`;
   const payload = { url: webhookUrl };
   const sec = (env.WEBHOOK_SECRET || "").trim();
@@ -448,6 +466,7 @@ async function handleTelegramUpdate(update, env) {
 }
 
 async function handleMessage(msg, env) {
+  if (msg.chat?.type && msg.chat.type !== "private") return;
   const chatId = String(msg.chat?.id || "");
   const userId = String(msg.from?.id || chatId);
   const text = (msg.text || "").trim();
@@ -521,6 +540,9 @@ async function handleMessage(msg, env) {
       const order = await getOrder(env, state.orderId);
       await setUserState(env, userId, { step: "idle" });
       if (!order) return sendMessage(env, chatId, "❌ سفارش پیدا نشد.");
+      if (order.status === "approved") {
+        return sendMessage(env, chatId, `⚠️ سفارش ${order.id} قبلاً تایید شده و امکان رد کردن آن وجود ندارد.`);
+      }
       order.status = "rejected";
       order.reject_reason = text;
       await saveOrder(env, order);
@@ -781,7 +803,10 @@ async function handleCallback(cq, env) {
   }
 
   // Admin panel navigation
-  if (data === "adm_home") return sendAdminMenu(env, chatId, messageId);
+  if (data === "adm_home") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendAdminMenu(env, chatId, messageId);
+  }
   if (data === "adm_close") {
     await setUserState(env, userId, { step: "idle" });
     return editMessage(env, chatId, messageId, "✅ پنل ادمین بسته شد.");
@@ -814,7 +839,10 @@ async function handleCallback(cq, env) {
       adminBackKeyboard()
     );
   }
-  if (data === "adm_wallets") return sendWalletsMenu(env, chatId, messageId);
+  if (data === "adm_wallets") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendWalletsMenu(env, chatId, messageId);
+  }
   if (data.startsWith("adm_wedit:")) {
     const coin = data.slice(10);
     await setUserState(env, userId, { step: "admin_edit_wallet", coin });
@@ -852,7 +880,9 @@ async function handleCallback(cq, env) {
     const lic = await getLicense(env, code);
     if (!lic) return;
     const addH = Number(hoursStr || 24);
-    lic.lifetime = false;
+    if (lic.lifetime) {
+      return sendLicenseDetails(env, chatId, messageId, lic);
+    }
     lic.duration_hours = (lic.duration_hours || 0) + addH;
     if (lic.activated_at) {
       const base = Math.max(Date.now(), Date.parse(lic.expires_at || "") || Date.now());
@@ -945,6 +975,9 @@ async function handleAdminManualDuration(env, chatId, userId, raw) {
       return sendMessage(env, chatId, "⚠️ فرمت اشتباه است. مثال: 2h یا 12h یا 1d یا 30d یا lifetime");
     }
     const n = Number(m[1]);
+    if (!Number.isFinite(n) || n <= 0) {
+      return sendMessage(env, chatId, "⚠️ مقدار مدت‌زمان باید بیشتر از صفر باشد. مثال: 2h یا 1d");
+    }
     if (m[2] === "h") {
       hours = n;
       label = `${n} ساعته`;

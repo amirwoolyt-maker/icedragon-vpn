@@ -255,13 +255,13 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 				_, _ = s.d.updateSettings(cfg, nil)
 			}
 		}
-		parsed, _ := tgproxy.ParseSecret(sec)
+		parsed, parseErr := tgproxy.ParseSecret(sec)
 		stats = tgproxy.Stats{
 			Running:         false,
 			ListenAddr:      listen,
 			SocksListenAddr: socksListen,
 			MediaRescue:     cfg.TelegramProxy.MediaRescue,
-			FakeTLSActive:   parsed.Type == tgproxy.SecretFakeTLS,
+			FakeTLSActive:   parseErr == nil && parsed.Type == tgproxy.SecretFakeTLS,
 		}
 		if h, pStr, err := net.SplitHostPort(listen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
@@ -681,8 +681,8 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 	} else {
 		cfg.EngineMode = config.EngineModeProfiles
 	}
-	if cfg.EngineMode == config.EngineModeTGProxy {
-		s.d.SetBrowserProxyArmed(false)
+	wasTGProxy := cfg.EngineMode == config.EngineModeTGProxy
+	if wasTGProxy {
 		cfg.TelegramProxy.Enabled = true
 		if tgproxy.IsPlaceholderSecret(cfg.TelegramProxy.Secret) {
 			if sec, err := tgproxy.GenerateSecret(tgproxy.SecretPadded, ""); err == nil {
@@ -693,6 +693,9 @@ func (s *dashboardServer) handleProfileActivate(w http.ResponseWriter, r *http.R
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if wasTGProxy {
+		s.d.SetBrowserProxyArmed(false)
 	}
 	s.d.notifyStatusChanged()
 	writeJSON(w, http.StatusOK, map[string]any{

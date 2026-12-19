@@ -19,6 +19,7 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/guardian"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/netstate"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/proxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/routing"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/securefile"
@@ -26,6 +27,7 @@ import (
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/tgproxy"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/update"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
 )
 
 // engineStartRetry spaces attempts to start the proxy after an error that
@@ -603,7 +605,7 @@ func (d *Daemon) networkChange(up bool) {
 				if eng.tgSrv != nil {
 					eng.tgSrv.ResetPool()
 				}
-				d.autoTestProfile(eng, make(chan struct{}), "network changed")
+				d.autoTestProfile(eng, d.stop, "network changed")
 				return
 			}
 			d.RequestRestart()
@@ -793,6 +795,11 @@ func (d *Daemon) config() config.Config {
 	defer d.mu.Unlock()
 	cfg := d.cfg
 	cfg.Accounts.Order = append([]config.AccountRef(nil), d.cfg.Accounts.Order...)
+	cfg.Profiles = append([]profiles.Profile(nil), d.cfg.Profiles...)
+	cfg.Subscriptions = append([]profiles.Subscription(nil), d.cfg.Subscriptions...)
+	cfg.WindscribeAccounts = append([]windscribe.Account(nil), d.cfg.WindscribeAccounts...)
+	cfg.TelegramProxy.ExtraSecrets = append([]string(nil), d.cfg.TelegramProxy.ExtraSecrets...)
+	cfg.TelegramProxy.CustomGatewayHosts = append([]string(nil), d.cfg.TelegramProxy.CustomGatewayHosts...)
 	return cfg
 }
 
@@ -1098,7 +1105,12 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	nextActive, nextHasActive := next.ActiveProfile()
 	activeProfileChanged := prevMode == config.EngineModeProfiles || nextMode == config.EngineModeProfiles
 	if activeProfileChanged {
-		activeProfileChanged = prevHasActive != nextHasActive || next.ActiveProfileID != prev.ActiveProfileID || !reflect.DeepEqual(prevActive, nextActive)
+		// Ignore latency/test-timestamp metadata changes so BatchPing doesn't restart the VPN engine.
+		prevCmp := prevActive
+		nextCmp := nextActive
+		prevCmp.LatencyMs, prevCmp.LastTestedAt = 0, 0
+		nextCmp.LatencyMs, nextCmp.LastTestedAt = 0, 0
+		activeProfileChanged = prevHasActive != nextHasActive || next.ActiveProfileID != prev.ActiveProfileID || !reflect.DeepEqual(prevCmp, nextCmp)
 	}
 	tgChanged := !reflect.DeepEqual(prev.TelegramProxy, next.TelegramProxy)
 	if tgChanged {

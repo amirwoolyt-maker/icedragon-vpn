@@ -695,7 +695,8 @@ class _DesktopHome extends StatelessWidget {
           icon: Icon(
             Icons.timer_outlined,
             size: 19,
-            color: settings.connectionTimerEndMillis > 0
+            color: settings.connectionTimerEndMillis >
+                    DateTime.now().millisecondsSinceEpoch
                 ? p.connected
                 : p.muted,
           ),
@@ -2125,7 +2126,8 @@ class _PhoneHome extends StatelessWidget {
                     icon: Icon(
                       Icons.timer_outlined,
                       size: 20,
-                      color: settings.connectionTimerEndMillis > 0
+                      color: settings.connectionTimerEndMillis >
+                              DateTime.now().millisecondsSinceEpoch
                           ? p.connected
                           : p.muted,
                     ),
@@ -2380,14 +2382,18 @@ class _PhoneHome extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodyMedium?.copyWith(color: p.muted),
                       ),
-                    if (connected && proxyOnly && proxy != null)
+                    if (connected &&
+                        proxyOnly &&
+                        (proxy != null ||
+                            (status.engineMode == 'tg_proxy' &&
+                                status.telegramProxy != null)))
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: Center(
                           child: _HomePill(
                             palette: p,
                             child: Text(
-                              '${l.modeProxyOnly} ${ltr('127.0.0.1:${portOf(proxy.listen) ?? 10810}')}',
+                              '${l.modeProxyOnly} ${ltr(status.engineMode == 'tg_proxy' ? (status.telegramProxy!.listenAddr.isNotEmpty ? status.telegramProxy!.listenAddr : '127.0.0.1:1443') : '127.0.0.1:${portOf(proxy!.listen) ?? 10810}')}',
                               style: theme.textTheme.labelLarge?.copyWith(
                                 color: p.muted,
                               ),
@@ -2672,7 +2678,11 @@ class _HomeDelay extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final test = core.lastTest;
+    final rawTest = core.lastTest;
+    final st = core.status;
+    final test = (rawTest != null && st != null && st.isCurrentTest(rawTest))
+        ? rawTest
+        : null;
     final (text, color) = switch (test) {
       null => (l.testConnection, palette.muted),
       final t when !t.ok => (l.testFailed, palette.error),

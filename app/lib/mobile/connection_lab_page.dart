@@ -146,23 +146,30 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
 
     // Stage 3: TLS Negotiation (SNI & Handshake)
     if (tcpSocket != null) {
+      var badCert = false;
       try {
         final s = await SecureSocket.secure(
           tcpSocket,
           host: host,
-          onBadCertificate: (_) => true,
+          onBadCertificate: (_) {
+            badCert = true;
+            return false;
+          },
         ).timeout(const Duration(seconds: 6));
         await s.close();
         direct.stages.add(_StageResult(
           isFa ? 'مذاکره امن TLS (SNI)' : 'TLS Handshake',
-          true,
+          !badCert,
           isFa ? 'گواهی و رمزنگاری تأیید شد' : 'Handshake success',
         ));
       } catch (e) {
+        tcpSocket.destroy();
         direct.stages.add(_StageResult(
           isFa ? 'مذاکره امن TLS (SNI)' : 'TLS Handshake',
           false,
-          isFa ? 'خطای مذاکره یا مسدودی SNI' : 'TLS handshake failed / blocked',
+          badCert
+              ? (isFa ? 'گواهی TLS نامعتبر است' : 'Invalid TLS certificate')
+              : (isFa ? 'خطای مذاکره یا مسدودی SNI' : 'TLS handshake failed / blocked'),
         ));
       }
     } else {
@@ -176,10 +183,11 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
     setState(() {});
 
     // Stage 4: HTTP Response
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-      final req = await client.getUrl(Uri.parse('https://$host'));
-      final res = await req.close();
+      final req = await client.getUrl(Uri.parse('https://$host')).timeout(const Duration(seconds: 6));
+      final res = await req.close().timeout(const Duration(seconds: 6));
+      await res.drain<void>();
       direct.stages.add(_StageResult(
         isFa ? 'پاسخ سرور (HTTP)' : 'HTTP Response',
         res.statusCode < 400,
@@ -191,10 +199,12 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
         false,
         isFa ? 'عدم دریافت پاسخ معتبر' : 'No valid HTTP response',
       ));
+    } finally {
+      client.close(force: true);
     }
 
     // Evaluation for VPN tunnel
-    if (widget.core.connected) {
+    if (widget.core.connected && widget.core.status?.proxyOn == true) {
       vpnPath.stages.add(_StageResult(
         isFa ? 'تونل ایمن پروکسی' : 'VPN Tunnel',
         true,

@@ -92,7 +92,7 @@ func (d *Daemon) applyRouting(cfg config.Routing) {
 	d.routing.mu.Lock()
 	d.routing.router, d.routing.err = router, problem
 	d.routing.mu.Unlock()
-	if engine := d.currentEngine(); engine != nil {
+	if engine := d.currentEngine(); engine != nil && engine.routed != nil {
 		engine.routed.SetRouter(router)
 	}
 }
@@ -337,7 +337,7 @@ func (d *Daemon) testDestination(ctx context.Context, host, port string) destina
 		// the proxy stopped there is nothing to look them up through.
 		var lookup routing.LookupFunc
 		d.mu.Lock()
-		if d.engine != nil {
+		if d.engine != nil && d.engine.routed != nil {
 			lookup = d.engine.routed.Lookup
 		}
 		d.mu.Unlock()
@@ -393,7 +393,7 @@ func (d *Daemon) routingView() routingView {
 	view.Error, view.Updating = d.routing.err, d.routing.updating
 	view.LastCheck, view.LastError = d.routing.lastCheck, d.routing.lastErr
 	d.routing.mu.Unlock()
-	if engine := d.currentEngine(); engine != nil {
+	if engine := d.currentEngine(); engine != nil && engine.routed != nil {
 		counts := engine.routed.Counts()
 		view.Counts = &counts
 	}

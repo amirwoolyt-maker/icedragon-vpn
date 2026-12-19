@@ -104,8 +104,10 @@ type Server struct {
 	closed     bool
 	// tunnels are the open connections of the browser view, closed when
 	// the proxy is disarmed or closed.
-	tunnels map[net.Conn]struct{}
-	wg      sync.WaitGroup
+	tunnels    map[net.Conn]struct{}
+	dialCtx    context.Context
+	dialCancel context.CancelFunc
+	wg         sync.WaitGroup
 }
 
 // Listen starts a proxy on 127.0.0.1:preferredPort, or on a free port when
@@ -123,7 +125,15 @@ func Listen(preferredPort int, dial DialFunc) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{ln: ln, dial: dial, now: time.Now, tunnels: make(map[net.Conn]struct{})}
+	dialCtx, dialCancel := context.WithCancel(context.Background())
+	s := &Server{
+		ln:         ln,
+		dial:       dial,
+		now:        time.Now,
+		tunnels:    make(map[net.Conn]struct{}),
+		dialCtx:    dialCtx,
+		dialCancel: dialCancel,
+	}
 	s.wg.Add(1)
 	go s.serve()
 	return s, nil
@@ -136,6 +146,9 @@ func (s *Server) Addr() string { return s.ln.Addr().String() }
 func (s *Server) Arm() {
 	s.mu.Lock()
 	s.armedUntil = s.now().Add(ArmFor)
+	if !s.closed && s.dialCtx != nil && s.dialCtx.Err() != nil {
+		s.dialCtx, s.dialCancel = context.WithCancel(context.Background())
+	}
 	s.mu.Unlock()
 }
 
@@ -143,8 +156,15 @@ func (s *Server) Arm() {
 func (s *Server) Disarm() {
 	s.mu.Lock()
 	s.armedUntil = time.Time{}
-	s.closeTunnelsLocked()
+	cancel := s.dialCancel
+	toClose := s.takeTunnelsLocked()
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range toClose {
+		c.Close()
+	}
 }
 
 func (s *Server) armed() bool {
@@ -158,18 +178,30 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	s.armedUntil = time.Time{}
-	s.closeTunnelsLocked()
+	cancel := s.dialCancel
+	toClose := s.takeTunnelsLocked()
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range toClose {
+		c.Close()
+	}
 	err := s.ln.Close()
 	s.wg.Wait()
 	return err
 }
 
-func (s *Server) closeTunnelsLocked() {
+func (s *Server) takeTunnelsLocked() []net.Conn {
+	if len(s.tunnels) == 0 {
+		return nil
+	}
+	out := make([]net.Conn, 0, len(s.tunnels))
 	for c := range s.tunnels {
-		c.Close()
+		out = append(out, c)
 	}
 	clear(s.tunnels)
+	return out
 }
 
 // track records c as open; it reports false once the proxy is closed.
@@ -203,7 +235,7 @@ func (s *Server) serve() {
 		}
 		if !s.track(c) {
 			c.Close()
-			continue
+			return
 		}
 		s.wg.Add(1)
 		go func() {
@@ -240,7 +272,13 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	s.mu.Lock()
+	baseCtx := s.dialCtx
+	s.mu.Unlock()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, dialTimeout)
 	up, err := s.dial(ctx, "tcp", req.Host)
 	cancel()
 	if err != nil {

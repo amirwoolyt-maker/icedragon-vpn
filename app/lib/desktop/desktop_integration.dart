@@ -202,7 +202,11 @@ class DesktopIntegration {
     final status = core.status;
     if (!core.connected || status == null) return;
     _autoConnectDone = true;
-    if (status.state.phase != Phase.off || status.totalAccounts == 0) return;
+    if (status.state.phase != Phase.off) return;
+    final hasAnyTarget = status.totalAccounts > 0 ||
+        (status.engineMode == 'profiles' && (status.activeProfile?.id ?? '').isNotEmpty) ||
+        status.engineMode == 'tg_proxy';
+    if (!hasAnyTarget) return;
     core.autoConnect().catchError((_) {});
   }
 
@@ -413,6 +417,8 @@ class DesktopIntegration {
   Future<void> quit() async {
     if (_quitting) return;
     _quitting = true;
+    _spin?.cancel();
+    _spin = null;
     core.stopPolling();
     await process.stop(core.api);
     await _bridge.quit();

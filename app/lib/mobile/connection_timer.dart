@@ -24,14 +24,14 @@ class ConnectionTimerManager {
 
     if (diff <= 0) {
       // Already expired: turn off connection cleanly
-      settings.update(connectionTimerEndMillis: 0);
-      core.setOn(false);
+      settings.update(connectionTimerEndMillis: 0, homeDnsEnabled: false);
+      unawaited(core.setOn(false).catchError((_) {}));
       return;
     }
 
     _activeTimer = Timer(Duration(milliseconds: diff), () {
-      settings.update(connectionTimerEndMillis: 0);
-      core.setOn(false);
+      settings.update(connectionTimerEndMillis: 0, homeDnsEnabled: false);
+      unawaited(core.setOn(false).catchError((_) {}));
     });
   }
 

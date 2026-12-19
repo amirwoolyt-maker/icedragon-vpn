@@ -322,18 +322,29 @@ func buildMASQUETLSConfig(cfg *MASQUEConfig) (*tls.Config, error) {
 			if len(rawCerts) == 0 {
 				return errors.New("profiles: MASQUE peer presented no certificates")
 			}
-			if len(wantPinHash) == 0 {
-				return nil
-			}
 			cert, err := x509.ParseCertificate(rawCerts[0])
 			if err != nil {
 				return fmt.Errorf("profiles: parse MASQUE peer cert: %w", err)
 			}
-			gotHash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-			if subtle.ConstantTimeCompare(gotHash[:], wantPinHash) != 1 {
-				return errors.New("profiles: MASQUE endpoint SPKI pin mismatch")
+			if len(wantPinHash) > 0 {
+				gotHash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+				if subtle.ConstantTimeCompare(gotHash[:], wantPinHash) != 1 {
+					return errors.New("profiles: MASQUE endpoint SPKI pin mismatch")
+				}
+				return nil
 			}
-			return nil
+			// Without an explicit SPKI pin, verify against system roots and SNI.
+			intermediates := x509.NewCertPool()
+			for _, der := range rawCerts[1:] {
+				if ic, err := x509.ParseCertificate(der); err == nil {
+					intermediates.AddCert(ic)
+				}
+			}
+			_, err = cert.Verify(x509.VerifyOptions{
+				DNSName:       sni,
+				Intermediates: intermediates,
+			})
+			return err
 		},
 	}, nil
 }

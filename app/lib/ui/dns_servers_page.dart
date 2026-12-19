@@ -62,7 +62,7 @@ class _DnsServersPageState extends State<DnsServersPage> {
   Future<void> _test({bool chooseFastest = false}) async {
     if (_testing || _saving) return;
     final settings = widget.settings;
-    final day = DateTime.now().toIso8601String().substring(0, 10);
+    final day = settings.effectiveTodayKey();
     final used = settings.dnsTestDay == day ? settings.dnsTestCount : 0;
     if (!settings.proActive && used >= 3) {
       showError(context, MobileStrings.of(context).dnsTestUnavailableToday);
@@ -136,7 +136,9 @@ class _DnsServersPageState extends State<DnsServersPage> {
                 runSpacing: 8,
                 children: [
                   _DnsActionButton(
-                    onPressed: busy ? null : () => _choose(widget.providers.first),
+                    onPressed: busy || widget.providers.isEmpty
+                        ? null
+                        : () => _choose(widget.providers.first),
                     icon: const Icon(Icons.auto_awesome_rounded),
                     label: Text(strings.quickAuto),
                   ),

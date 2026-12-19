@@ -143,8 +143,14 @@ func ForwardOrdered(ctx context.Context, specs []string, rawQuery []byte) ([]byt
 			errs = append(errs, fmt.Errorf("%s: malformed reply: %w", srv.String(), err))
 			continue
 		}
-		if !reply.Response {
-			errs = append(errs, fmt.Errorf("%s: invalid reply flag", srv.String()))
+		var queryID uint16
+		var hasQueryID bool
+		if len(rawQuery) >= 2 {
+			queryID = uint16(rawQuery[0])<<8 | uint16(rawQuery[1])
+			hasQueryID = true
+		}
+		if !reply.Response || (hasQueryID && reply.ID != queryID) {
+			errs = append(errs, fmt.Errorf("%s: invalid reply flag or transaction ID", srv.String()))
 			continue
 		}
 		if reply.RCode == dnsmessage.RCodeServerFailure || reply.RCode == dnsmessage.RCodeRefused || reply.RCode == dnsmessage.RCodeFormatError {
@@ -153,11 +159,18 @@ func ForwardOrdered(ctx context.Context, specs []string, rawQuery []byte) ([]byt
 		}
 		poisoned := false
 		for _, ans := range reply.Answers {
-			if a, ok := ans.Body.(*dnsmessage.AResource); ok {
+			switch a := ans.Body.(type) {
+			case *dnsmessage.AResource:
 				if IsBlockPage(netip.AddrFrom4(a.A)) {
 					poisoned = true
-					break
 				}
+			case *dnsmessage.AAAAResource:
+				if IsBlockPage(netip.AddrFrom16(a.AAAA)) {
+					poisoned = true
+				}
+			}
+			if poisoned {
+				break
 			}
 		}
 		if poisoned {

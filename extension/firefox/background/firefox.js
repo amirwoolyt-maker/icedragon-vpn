@@ -33,7 +33,16 @@ function onRequest(details) {
 }
 
 api.proxy.onRequest.addListener(onRequest, { urls: ["<all_urls>"] });
-api.proxy.onError?.addListener((e) => console.warn("[IceDragon] proxy error:", e.message));
+let onErrTimer = null;
+api.proxy.onError?.addListener((e) => {
+  console.warn("[IceDragon] proxy error:", e.message);
+  if (onErrTimer) return;
+  onErrTimer = setTimeout(() => {
+    onErrTimer = null;
+    engine.refresh();
+    ensureEventStream();
+  }, 1000);
+});
 
 const proxy = {
   async isControlled() {
@@ -94,7 +103,7 @@ const handle = createMessageHandler(engine);
 
 api.runtime.onMessage.addListener((msg) => handle(msg));
 
-api.alarms.create("icedragon-tick", { periodInMinutes: 1 });
+api.alarms.create("icedragon-tick", { periodInMinutes: 0.5 });
 api.alarms.onAlarm.addListener((a) => {
   if (a.name === "icedragon-tick") {
     engine.tick();
@@ -120,7 +129,12 @@ async function ensureEventStream() {
     while (true) {
       const ctrl = new AbortController();
       try {
-        const res = await fetch(EVENTS_URL, { cache: "no-store", credentials: "omit", signal: ctrl.signal });
+        const res = await fetch(EVENTS_URL, {
+          cache: "no-store",
+          credentials: "omit",
+          headers: { Accept: "text/event-stream" },
+          signal: ctrl.signal,
+        });
         if (!res.ok || !res.body) {
           await engine.refresh();
           throw new Error(`sse status ${res.status}`);
@@ -129,22 +143,35 @@ async function ensureEventStream() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const frames = buf.split("\n\n");
-          buf = frames.pop() || "";
-          for (const frame of frames) {
-            for (const line of frame.split("\n")) {
-              if (line.startsWith("data: ")) {
-                try {
-                  const json = JSON.parse(line.slice(6));
-                  await engine.applyCoreSnapshot(json);
-                } catch {}
+        let idleTimer = null;
+        const resetIdle = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            try { ctrl.abort(); } catch {}
+          }, 45000);
+        };
+        resetIdle();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            resetIdle();
+            buf += decoder.decode(value, { stream: true });
+            const frames = buf.split(/\r?\n\r?\n/);
+            buf = frames.pop() || "";
+            for (const frame of frames) {
+              for (const line of frame.split(/\r?\n/)) {
+                if (line.startsWith("data: ")) {
+                  try {
+                    const json = JSON.parse(line.slice(6));
+                    await engine.applyCoreSnapshot(json);
+                  } catch {}
+                }
               }
             }
           }
+        } finally {
+          if (idleTimer) clearTimeout(idleTimer);
         }
         await engine.refresh();
       } catch {

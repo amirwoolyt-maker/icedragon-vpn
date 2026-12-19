@@ -124,6 +124,18 @@ func startUserspaceIKEv2EngineWithConfig(ctx context.Context, p Profile, cfg ike
 
 	var wg sync.WaitGroup
 
+	// Monitor unexpected IKEv2 transport failure so packet pumps exit promptly.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-runCtx.Done():
+		case <-sess.Done():
+			cancelRun()
+			linkEp.Close()
+		}
+	}()
+
 	// Outbound L3 packet pump: gVisor channel -> pure-Go IKEv2/ESP session.
 	wg.Add(1)
 	go func() {

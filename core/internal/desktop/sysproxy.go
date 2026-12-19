@@ -57,9 +57,12 @@ func (s *systemProxySync) update(st *service.TrayStatus) {
 	if s.applied != "" && s.applied != want {
 		if err := restoreSystemProxy(s.applied); err != nil {
 			logx.Warn("restoring the system proxy setting failed err=%s", logx.Err(err))
+			// Keep s.applied unchanged so the next poll/exit retries restore.
+			return
 		} else if want == "" {
 			logx.Info("system proxy setting restored")
 		}
+		s.applied = ""
 	}
 	if ours != "" && ours != want {
 		if err := restoreSystemProxy(ours); err != nil {
@@ -148,8 +151,11 @@ func (s *systemProxySync) setTaken(t *service.SystemProxyTaken) {
 func wantedSystemProxy(st *service.TrayStatus) (ours, want string) {
 	if st != nil && st.Proxy != nil {
 		ours = localProxyAddress(st.Proxy.Listen)
-		// Not while auto-connect has not yet seen the connection work.
-		if st.State.Phase == service.PhaseRunning && st.SystemProxy == config.SystemProxySet && !st.AutoConnecting {
+		proxyReady := st.ProxyReady == nil || *st.ProxyReady
+		dnsOnly := st.SystemDNS != nil && st.SystemDNS.Active
+		tgOnly := st.EngineMode == config.EngineModeTGProxy
+		// Not while auto-connect has not yet seen the connection work, or in DNS/TG-only mode.
+		if st.State.Phase == service.PhaseRunning && st.SystemProxy == config.SystemProxySet && !st.AutoConnecting && proxyReady && !dnsOnly && !tgOnly {
 			want = ours
 		}
 	}
@@ -173,6 +179,7 @@ func (s *systemProxySync) handOver(st *service.TrayStatus) {
 	if _, want := wantedSystemProxy(st); s.applied != "" && s.applied != want {
 		if err := restoreSystemProxy(s.applied); err != nil {
 			logx.Warn("restoring the system proxy setting failed err=%s", logx.Err(err))
+			return
 		}
 	}
 	s.applied = ""

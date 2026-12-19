@@ -135,7 +135,20 @@ func startDNSForwarder(specs []string) (*dnsForwarder, error) {
 	addr := udpConn.LocalAddr().(*net.UDPAddr)
 	tcpLn, err := net.Listen("tcp", (&net.TCPAddr{IP: addr.IP, Port: addr.Port}).String())
 	if err != nil {
-		tcpLn, _ = net.Listen("tcp", "127.0.0.1:0")
+		_ = udpConn.Close()
+		// Retry once on another ephemeral port so UDP and TCP share the same port.
+		udpConn, err = net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		addr = udpConn.LocalAddr().(*net.UDPAddr)
+		tcpLn, err = net.Listen("tcp", (&net.TCPAddr{IP: addr.IP, Port: addr.Port}).String())
+		if err != nil {
+			_ = udpConn.Close()
+			cancel()
+			return nil, err
+		}
 	}
 	return launchForwarder(ctx, cancel, udpConn, tcpLn, nil, nil, specs, false, false), nil
 }
@@ -557,16 +570,16 @@ func (s *dashboardServer) handleSystemDNSControl(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
+	dnsView, err := s.d.EnableSystemDNS(r.Context(), in)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	// Standalone DNS-only mode clears browser proxy arming and turns off any
 	// active proxy/VPN listener so Chrome is never left proxied into a dead endpoint.
 	s.d.SetBrowserProxyArmed(false)
 	if s.d.IsOn() {
 		s.d.SetOn(false)
-	}
-	dnsView, err := s.d.EnableSystemDNS(r.Context(), in)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
 	}
 	writeJSON(w, http.StatusOK, dnsView)
 }

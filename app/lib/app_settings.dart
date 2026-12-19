@@ -596,8 +596,12 @@ class AppSettings extends ChangeNotifier {
     this.lastKnownServerTime = lastKnownServerTime ?? this.lastKnownServerTime;
     this.speedLimitEnabled = speedLimitEnabled ?? this.speedLimitEnabled;
     this.speedLimitKbps = speedLimitKbps ?? this.speedLimitKbps;
-    if (proActive != null) {
-      var effective = proActive;
+    if (proActive != null ||
+        proLicenseCode != null ||
+        proExpiresAt != null ||
+        proIsLifetime != null ||
+        lastKnownServerTime != null) {
+      var effective = proActive ?? this.proActive;
       final code = this.proLicenseCode.trim();
       if (effective && code.isEmpty) {
         effective = false;

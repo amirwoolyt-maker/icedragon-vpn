@@ -724,7 +724,7 @@ class _ActiveProGlassCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'کد لایسنس: ',
+                      'کد لایسنس: ${settings.proLicenseCode}',
                       textDirection: TextDirection.ltr,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: p.textPrimary,

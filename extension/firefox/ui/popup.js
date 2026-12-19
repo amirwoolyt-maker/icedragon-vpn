@@ -157,7 +157,9 @@ async function boot() {
   setInterval(async () => {
     if (busy) return;
     try {
-      state = await send({ t: "refresh" });
+      const next = await send({ t: "refresh" });
+      if (busy) return;
+      state = next;
       render();
     } catch { /* ignore */ }
   }, 3000);
