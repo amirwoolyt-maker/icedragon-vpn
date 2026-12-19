@@ -295,8 +295,20 @@ export class Engine {
         this.s.conn.since = 0;
         changed = true;
       } else if (this.s.conn.desired && this.s.core.kind === "ready" && !browserActive && typeof this.a.proxy?.isControlled === "function") {
-        // Another setting changed browser proxy externally while connected; reflect or re-apply.
-        await this._applyProxy().catch(() => {});
+        // Verify live Core before ever re-applying a proxy configuration:
+        // a stale cached core.kind="ready" must never resurrect a dead PAC lock.
+        const liveCore = await fetchCore(CORE.statusUrl, this.fetchImpl);
+        this.s.core = liveCore;
+        if (liveCore.kind !== "ready" || (this.s.conn.appArmed && !liveCore.browserProxyArmed)) {
+          await this._clearProxyVerified().catch(() => {});
+          this.s.conn.browserControlled = await this._isBrowserProxyControlled();
+          this.s.conn.desired = false;
+          this.s.conn.appArmed = false;
+          this.s.conn.status = this.s.conn.browserControlled ? "error" : "disconnected";
+          this.s.conn.since = 0;
+        } else {
+          await this._applyProxy().catch(() => {});
+        }
         changed = true;
       }
       if (changed) await this._save("conn");

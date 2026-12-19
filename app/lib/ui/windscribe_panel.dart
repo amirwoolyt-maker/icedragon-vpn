@@ -756,7 +756,6 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
   double _sliderNorm = 0.0;
   final List<double> _trailX = [];
   final List<double> _trailY = [];
-  double _displayWidth = 274;
 
   @override
   void dispose() {
@@ -784,7 +783,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
         );
       } else {
         final solX = withCaptcha && _captcha != null
-            ? (_sliderNorm * (_displayWidth - 36)).round().toString()
+            ? (_sliderNorm * (274 - 44)).round().toString()
             : '';
         st = await widget.core.windscribeLogin(
           username: _userCtrl.text.trim(),
@@ -947,7 +946,6 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                   LayoutBuilder(
                     builder: (context, box) {
                       final w = math.min(274.0, box.maxWidth);
-                      _displayWidth = w;
                       final sliderX = _sliderNorm * (w - 44);
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

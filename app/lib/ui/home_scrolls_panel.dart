@@ -1578,8 +1578,8 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                   Expanded(
                     child: Text(
                       isFa
-                          ? 'پروکسی استاندارد مرورگر (Chrome / Firefox)'
-                          : 'Standard Browser / Extension Proxy',
+                          ? 'پروکسی اختصاصی افزونه مرورگر (Chrome / Firefox)'
+                          : 'Browser Extension Proxy (Chrome / Firefox)',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15,

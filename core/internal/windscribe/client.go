@@ -38,7 +38,8 @@ const (
 	clientAuthSecret      = "952b4412f002315aa50751032fcaab03"
 	captchaSignatureToken = "if_you_copy_this_you_might_die_a_painful_death"
 	clientPlatform        = "windows"
-	clientAppVersion      = "2.18.8"
+	clientAppVersion      = "2.25.8"
+	clientUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Windscribe/" + clientAppVersion
 	desktopSessionTypeID  = "3"
 	ProfileSourceTag      = "windscribe"
 
@@ -314,7 +315,7 @@ func (c *Client) doRaw(ctx context.Context, method, fullURL string, form url.Val
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Windscribe/2.18.8")
+	req.Header.Set("User-Agent", clientUserAgent)
 	if b := strings.TrimSpace(bearer); b != "" {
 		req.Header.Set("Authorization", "Bearer "+b)
 	}
@@ -445,11 +446,25 @@ func (c *Client) Login(ctx context.Context, username, password, twoFA, label str
 	})
 }
 
+func sanitizeSessionHash(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, "\"'")
+	for _, prefix := range []string{"ws_session_auth_hash=", "session_auth_hash="} {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			s = strings.TrimSpace(s[len(prefix):])
+		}
+	}
+	if i := strings.IndexByte(s, ';'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	return strings.Trim(s, "\"'")
+}
+
 // LoginWithOptions authenticates a Windscribe account via username/password
 // (+ optional human slider CAPTCHA solution from AuthToken/login) OR directly via
 // an active Windscribe session_auth_hash.
 func (c *Client) LoginWithOptions(ctx context.Context, in LoginInput) (Account, error) {
-	if tok := strings.TrimSpace(in.SessionAuthHash); tok != "" {
+	if tok := sanitizeSessionHash(in.SessionAuthHash); tok != "" {
 		acc := Account{
 			ID:              "ws_" + randomID(),
 			Username:        fallbackStr(in.Username, "Windscribe"),
@@ -466,8 +481,8 @@ func (c *Client) LoginWithOptions(ctx context.Context, in LoginInput) (Account, 
 	}
 
 	u := strings.TrimSpace(in.Username)
-	p := strings.TrimSpace(in.Password)
-	if u == "" || p == "" {
+	p := in.Password
+	if u == "" || strings.TrimSpace(p) == "" {
 		return Account{}, errors.New("windscribe: username and password are required")
 	}
 
@@ -557,6 +572,9 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 	}
 	var sd sessionData
 	if err := json.Unmarshal(raw, &sd); err == nil {
+		if strings.TrimSpace(sd.SessionAuthHash) != "" {
+			acc.SessionAuthHash = strings.TrimSpace(sd.SessionAuthHash)
+		}
 		acc.Username = fallbackStr(sd.Username, acc.Username)
 		acc.IsPremium = sd.IsPremium == 1
 		acc.Status = sd.Status
@@ -639,6 +657,7 @@ func (c *Client) fetchServerCreds(ctx context.Context, bearer, protoType string)
 
 func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 	q := authParams(c.now().Unix())
+	q.Set("session_auth_hash", acc.SessionAuthHash)
 	q.Set("ovpn_version", "2.5")
 	raw, statusCode, err := c.doRaw(ctx, http.MethodGet, c.apiBase()+"/ServerConfigs", q, acc.SessionAuthHash)
 	if err != nil || statusCode >= 400 || len(raw) == 0 {
@@ -795,7 +814,7 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Windscribe/2.18.8")
+	req.Header.Set("User-Agent", clientUserAgent)
 	resp, err := c.client().Do(req)
 	if err != nil {
 		return nil, err

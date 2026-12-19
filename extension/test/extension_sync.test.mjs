@@ -479,3 +479,46 @@ describe("Extension Engine Single-Source-of-Truth & Disconnect Sync", () => {
   assertMod.equal(st2.conn.status, "error");
   assertMod.equal(st2.conn.errorCode, "clear_failed");
 });
+
+(await import("node:test")).test("reconcileProxyState verifies live Core before re-applying proxy when browser drops control", async () => {
+  const assertMod = (await import("node:assert/strict")).default;
+  const storage = createMemoryStorage();
+  const fakeProxy = createFakeChromeProxy();
+  let coreOnline = true;
+  let coreArmed = true;
+
+  const engine = new Engine(
+    { storage, proxy: fakeProxy.adapter },
+    {
+      fetch: async () => {
+        if (!coreOnline) throw new Error("ECONNREFUSED");
+        return {
+          ok: true,
+          json: async () => ({
+            state: { phase: "running" },
+            proxy: { listen: "127.0.0.1:10810" },
+            proxy_ready: true,
+            browser_proxy_armed: coreArmed,
+            browser_proxy_seq: 9,
+          }),
+        };
+      },
+    },
+  );
+  await engine.ready;
+  assertMod.equal(engine.getState().conn.status, "connected");
+  assertMod.equal(fakeProxy.getState().value.mode, "pac_script");
+
+  // External proxy clear while Core died (cached core.kind is still "ready"!)
+  coreOnline = false;
+  await fakeProxy.adapter.disable();
+  const setCallsBefore = fakeProxy.calls.filter((c) => c.op === "set" && c.mode === "pac_script").length;
+
+  const st = await engine.reconcileProxyState();
+  const setCallsAfter = fakeProxy.calls.filter((c) => c.op === "set" && c.mode === "pac_script").length;
+
+  assertMod.equal(setCallsAfter, setCallsBefore, "must NOT re-apply PAC when live Core is offline");
+  assertMod.equal(st.conn.status, "disconnected");
+  assertMod.equal(st.conn.desired, false);
+  assertMod.equal(st.conn.appArmed, false);
+});

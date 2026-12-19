@@ -67,6 +67,11 @@ var allowedHosts = map[string]bool{
 	"idmsa.apple.com":           true,
 	"iforgot.apple.com":         true,
 	"www.apple.com":             true,
+	"challenges.cloudflare.com": true,
+	"static.cloudflareinsights.com": true,
+	"hcaptcha.com":              true,
+	"newassets.hcaptcha.com":    true,
+	"assets.hcaptcha.com":       true,
 }
 
 // Allowed reports whether host is one the sign-in uses. Addresses are

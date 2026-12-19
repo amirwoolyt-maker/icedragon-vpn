@@ -29,6 +29,7 @@ export function createChromeProxyAdapter(proxySettingsApi, setIcon = () => {}) {
       let firstErr = null;
       try {
         await proxySettingsApi.clear({ scope: "regular" });
+        await proxySettingsApi.clear({ scope: "incognito_persistent" }).catch(() => {});
       } catch (e) {
         firstErr = e;
       }

@@ -283,3 +283,56 @@ AllowedIPs = 0.0.0.0/0`
 		t.Fatalf("unexpected Windscribe manual profiles: %+v", profs)
 	}
 }
+
+func TestWindscribeVersionAndSessionHashSanitization(t *testing.T) {
+	if got := sanitizeSessionHash(` ws_session_auth_hash="abc:def123"; Path=/ `); got != "abc:def123" {
+		t.Fatalf("sanitizeSessionHash = %q, want abc:def123", got)
+	}
+	if got := sanitizeSessionHash(`session_auth_hash=xyz987`); got != "xyz987" {
+		t.Fatalf("sanitizeSessionHash = %q, want xyz987", got)
+	}
+
+	var gotAppVersion, gotUA, gotServerConfigHash string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Session":
+			gotAppVersion = r.URL.Query().Get("app_version")
+			gotUA = r.Header.Get("User-Agent")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"session_auth_hash": "clean:hash123",
+					"username":          "tester",
+					"is_premium":        0,
+					"status":            1,
+				},
+			})
+		case "/ServerConfigs":
+			gotServerConfigHash = r.URL.Query().Get("session_auth_hash")
+			w.WriteHeader(http.StatusOK)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+		}
+	}))
+	defer srv.Close()
+
+	cl := &Client{
+		APIBase:    srv.URL,
+		AssetsBase: srv.URL,
+		HTTP:       srv.Client(),
+	}
+	acc, err := cl.LoginWithOptions(context.Background(), LoginInput{
+		SessionAuthHash: `ws_session_auth_hash="clean:hash123"; HttpOnly`,
+	})
+	if err != nil {
+		t.Fatalf("LoginWithOptions(session): %v", err)
+	}
+	if acc.SessionAuthHash != "clean:hash123" {
+		t.Fatalf("SessionAuthHash = %q, want clean:hash123", acc.SessionAuthHash)
+	}
+	if gotAppVersion != clientAppVersion || !strings.Contains(gotUA, clientAppVersion) {
+		t.Fatalf("expected app_version/UA %s, got app_version=%q ua=%q", clientAppVersion, gotAppVersion, gotUA)
+	}
+	if gotServerConfigHash != "clean:hash123" {
+		t.Fatalf("ServerConfigs session_auth_hash = %q, want clean:hash123", gotServerConfigHash)
+	}
+}

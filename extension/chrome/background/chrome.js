@@ -69,7 +69,21 @@ if (api.proxy?.settings?.onChange) {
   });
 }
 
-api.alarms.create("icedragon-tick", { periodInMinutes: 1 });
+let proxyErrTimer = null;
+if (api.proxy?.onProxyError) {
+  api.proxy.onProxyError.addListener(() => {
+    // Immediately wake & reconcile against Core whenever Chrome hits a dead
+    // local proxy, clearing stale PAC rules without waiting for the alarm.
+    if (proxyErrTimer) return;
+    proxyErrTimer = setTimeout(() => {
+      proxyErrTimer = null;
+      engine.refresh();
+      ensureEventStream();
+    }, 300);
+  });
+}
+
+api.alarms.create("icedragon-tick", { periodInMinutes: 0.5 });
 api.alarms.onAlarm.addListener((a) => {
   if (a.name === "icedragon-tick") {
     engine.tick();
@@ -96,7 +110,12 @@ async function ensureEventStream() {
     while (true) {
       sseAbort = new AbortController();
       try {
-        const res = await fetch(EVENTS_URL, { cache: "no-store", credentials: "omit", signal: sseAbort.signal });
+        const res = await fetch(EVENTS_URL, {
+          cache: "no-store",
+          credentials: "omit",
+          headers: { Accept: "text/event-stream" },
+          signal: sseAbort.signal,
+        });
         if (!res.ok || !res.body) {
           await engine.refresh();
           throw new Error(`sse status ${res.status}`);
@@ -109,10 +128,10 @@ async function ensureEventStream() {
           const { done, value } = await reader.read();
           if (done) break;
           buf += decoder.decode(value, { stream: true });
-          const frames = buf.split("\n\n");
+          const frames = buf.split(/\r?\n\r?\n/);
           buf = frames.pop() || "";
           for (const frame of frames) {
-            for (const line of frame.split("\n")) {
+            for (const line of frame.split(/\r?\n/)) {
               if (line.startsWith("data: ")) {
                 try {
                   const json = JSON.parse(line.slice(6));
