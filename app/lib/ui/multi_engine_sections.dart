@@ -506,7 +506,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                       )) {
                         return;
                       }
-                      if (!mounted) return;
+                      if (!context.mounted) return;
                       await runShowingErrors(context, () async {
                         await widget.core.generateTgSecret(
                           'ee',
@@ -532,7 +532,7 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                       )) {
                         return;
                       }
-                      if (!mounted) return;
+                      if (!context.mounted) return;
                       await runShowingErrors(context, () async {
                         await widget.core.generateTgSecret('dd');
                         await widget.core.refresh();
