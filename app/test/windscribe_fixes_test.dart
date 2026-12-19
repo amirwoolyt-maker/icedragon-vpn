@@ -9,17 +9,21 @@ import 'package:icedragon_vpn/core/core_api.dart';
 import 'package:icedragon_vpn/core/core_controller.dart';
 import 'package:icedragon_vpn/core/models.dart';
 import 'package:icedragon_vpn/l10n/app_localizations.dart';
+import 'package:icedragon_vpn/ui/browser_signin.dart';
 import 'package:icedragon_vpn/ui/windscribe_panel.dart';
 
 import 'widget_test.dart' show FakeApi;
 
-// Valid 1x1 transparent PNG bytes with customizable IHDR width/height header for widget tests.
+// Valid 1x1 transparent PNG bytes accepted by Image.memory on all platforms.
+final Uint8List _valid1x1Png = Uint8List.fromList(
+  base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  ),
+);
+
+// Synthetic PNG bytes with customizable IHDR width/height for testing readWindscribePngSize.
 Uint8List _fakePngWithHeaderSize(int width, int height) {
-  final b = Uint8List.fromList(
-    base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-    ),
-  );
+  final b = Uint8List.fromList(_valid1x1Png);
   final bd = ByteData.sublistView(b);
   bd.setUint32(16, width, Endian.big);
   bd.setUint32(20, height, Endian.big);
@@ -41,8 +45,6 @@ class _CaptchaFakeApi extends FakeApi {
     bool activate = true,
   }) async {
     if (captchaToken.isEmpty) {
-      final bg = _fakePngWithHeaderSize(300, 150);
-      final sl = _fakePngWithHeaderSize(60, 60);
       throw CoreApiException(
         428,
         'تایید امنیتی ویندسکرایب لازم است: قطعه پازل را روی تصویر بکشید',
@@ -50,8 +52,8 @@ class _CaptchaFakeApi extends FakeApi {
           'code': 'captcha_required',
           'captcha': {
             'token': 'tok-123',
-            'background': base64Encode(bg),
-            'slider': base64Encode(sl),
+            'background': base64Encode(_valid1x1Png),
+            'slider': base64Encode(_valid1x1Png),
             'top': 40,
           },
         },
@@ -174,7 +176,10 @@ void main() {
     expect(tester.widget<Directionality>(ltrFinder).textDirection, TextDirection.ltr);
     expect(find.byKey(const Key('windscribe_captcha_notice')), findsOneWidget);
     expect(find.byKey(const Key('windscribe_captcha_piece')), findsOneWidget);
-    expect(find.byKey(const Key('windscribe_web_login_btn')), findsOneWidget);
+    expect(
+      find.byKey(const Key('windscribe_web_login_btn')),
+      browserSignInSupported ? findsOneWidget : findsNothing,
+    );
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();
