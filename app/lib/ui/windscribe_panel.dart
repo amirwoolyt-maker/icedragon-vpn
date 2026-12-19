@@ -640,8 +640,8 @@ class _WindscribeProtocolBar extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               isFa
-                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500 یا 4500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500/4500 بسته بود، از دکمه «تست بهترین پروتکل و پورت» کمک بگیرید.'
-                  : 'Default IKEv2 (UDP 500/4500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500/4500, use Find Best Protocol & Port.',
+                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500 بسته بود، از دکمه «تست بهترین پروتکل و پورت» کمک بگیرید.'
+                  : 'Default IKEv2 (UDP 500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500, use Find Best Protocol & Port.',
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
                 color: scheme.onSurfaceVariant,

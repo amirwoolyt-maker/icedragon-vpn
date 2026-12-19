@@ -41,7 +41,7 @@ const (
 	captchaSignatureToken = "if_you_copy_this_you_might_die_a_painful_death"
 	clientPlatform        = "windows"
 	clientAppVersion      = "2.26.8"
-	clientUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Windscribe/" + clientAppVersion
+	clientUserAgent       = "Windscribe/" + clientAppVersion + " (" + clientPlatform + ")"
 	desktopSessionTypeID  = "3"
 	ProfileSourceTag      = "windscribe"
 
