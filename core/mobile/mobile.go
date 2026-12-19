@@ -66,10 +66,16 @@ const (
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
 
+// lifecycleMu serializes Start and Stop so Stop finishes daemon teardown
+// before a subsequent Start touches shared files or ports.
+var lifecycleMu sync.Mutex
+
 // Start runs the daemon with its data in dataDir (created when missing),
 // with the proxy on or off (SetOn). It returns once the daemon is started;
 // Run continues in the background.
 func Start(dataDir string, on bool) error {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
 	mu.Lock()
 	defer mu.Unlock()
 	if running != nil {
@@ -136,6 +142,8 @@ func Start(dataDir string, on bool) error {
 
 // Stop shuts the daemon down and waits for it (bounded by the daemon).
 func Stop() {
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
 	StopTun()
 	mu.Lock()
 	d, finished := running, done
@@ -405,9 +413,11 @@ func TunConfig(mtu int32) (string, error) {
 	}
 	config, err := tun2socksConfig(mtu, addr, user, password)
 	if err != nil {
+		d.CloseTunListener()
 		return "", err
 	}
 	if err := securefile.WritePrivate(tunConfigFile, []byte(config)); err != nil {
+		d.CloseTunListener()
 		return "", err
 	}
 	return tunConfigFile, nil

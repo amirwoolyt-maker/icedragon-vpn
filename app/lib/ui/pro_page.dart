@@ -72,17 +72,20 @@ class _ProPageState extends State<ProPage> {
     }
 
     setState(() => _submitting = true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
       final uri = Uri.parse('$proLicensingApi/redeem');
-      final req = await client.postUrl(uri);
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 15));
       req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       req.write(jsonEncode({
         'code': code,
         'device_id': widget.settings.deviceId,
       }));
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      final body = await res
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 15));
       final json = jsonDecode(body) as Map<String, Object?>?;
 
       if (!mounted) return;
@@ -102,7 +105,7 @@ class _ProPageState extends State<ProPage> {
       if (res.statusCode == 200 && json != null && json['ok'] == true) {
         final plan = json['plan'] as String? ?? 'VIP';
         final expiresAt = json['expires_at'] as String? ?? '';
-        final daysLeft = json['days_left'] as int? ?? 30;
+        final daysLeft = (json['days_left'] as num?)?.toInt() ?? 30;
         final isLifetime = json['is_lifetime'] == true;
 
         widget.settings.update(
@@ -153,6 +156,7 @@ class _ProPageState extends State<ProPage> {
         );
       }
     } finally {
+      client.close(force: true);
       if (mounted) setState(() => _submitting = false);
     }
   }
@@ -163,7 +167,7 @@ class _ProPageState extends State<ProPage> {
     final theme = Theme.of(context);
     final isPro = widget.settings.proActive;
 
-    final isFa = widget.settings.language == 'fa';
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
     final features = [
       (
         Icons.air_rounded,

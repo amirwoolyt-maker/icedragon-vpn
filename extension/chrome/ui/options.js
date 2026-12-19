@@ -18,14 +18,20 @@ function render() {
 const lines = (id) => $(id).value.split(/\r?\n/);
 
 async function act(msg) {
-  const data = await send(msg);
-  state = data?.state || data;
-  render();
-  return data;
+  try {
+    const data = await send(msg);
+    state = data?.state || data;
+    render();
+    return data;
+  } catch (e) {
+    $("#msg").textContent = e.message;
+    if (state) render();
+    throw e;
+  }
 }
 
 document.querySelectorAll("#modes button").forEach((b) =>
-  b.addEventListener("click", () => act({ t: "setMode", mode: b.dataset.mode }))
+  b.addEventListener("click", () => act({ t: "setMode", mode: b.dataset.mode }).catch(() => {}))
 );
 $("#save").addEventListener("click", async () => {
   try {
@@ -37,11 +43,13 @@ $("#save").addEventListener("click", async () => {
   }
 });
 for (const [sel, key] of [["#webrtc", "webrtcProtect"], ["#auto", "autoConnect"]]) {
-  $(sel).addEventListener("change", (e) => act({ t: "setSettings", patch: { [key]: e.target.checked } }));
+  $(sel).addEventListener("change", (e) => act({ t: "setSettings", patch: { [key]: e.target.checked } }).catch(() => {}));
 }
-$("#lang").addEventListener("change", (e) => act({ t: "setSettings", patch: { lang: e.target.value } }));
+$("#lang").addEventListener("change", (e) => act({ t: "setSettings", patch: { lang: e.target.value } }).catch(() => {}));
 
 send({ t: "state" }).then((s) => {
   state = s;
   render();
+}).catch((e) => {
+  $("#msg").textContent = e.message;
 });

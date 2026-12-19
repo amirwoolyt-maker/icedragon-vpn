@@ -787,7 +787,12 @@ func startMASQUEH3Engine(ctx context.Context, p Profile, tlsCfg *tls.Config, rem
 		_ = udpConn.Close()
 		return nil, fmt.Errorf("profiles: MASQUE CONNECT header: %w", err)
 	}
+	stopCancel := context.AfterFunc(dialCtx, func() {
+		reqStream.CancelRead(0)
+		_ = quicConn.CloseWithError(0, "timeout")
+	})
 	resp, err := reqStream.ReadResponse()
+	stopCancel()
 	if err != nil {
 		_ = quicConn.CloseWithError(0, "read CONNECT response failed")
 		_ = udpConn.Close()

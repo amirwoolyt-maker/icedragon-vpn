@@ -149,9 +149,23 @@ func ForwardOrdered(ctx context.Context, specs []string, rawQuery []byte) ([]byt
 			queryID = uint16(rawQuery[0])<<8 | uint16(rawQuery[1])
 			hasQueryID = true
 		}
-		if !reply.Response || (hasQueryID && reply.ID != queryID) {
+		if !reply.Response {
 			errs = append(errs, fmt.Errorf("%s: invalid reply flag or transaction ID", srv.String()))
 			continue
+		}
+		_, isDoH := srv.(*dohServer)
+		if hasQueryID && reply.ID != queryID {
+			if isDoH && reply.ID == 0 && len(replyBytes) >= 2 {
+				// RFC 8484 §4.1: DoH responders commonly reply with transaction ID 0.
+				// Restore the original query ID so UDP/TCP callers accept the packet.
+				patched := make([]byte, len(replyBytes))
+				copy(patched, replyBytes)
+				patched[0], patched[1] = rawQuery[0], rawQuery[1]
+				replyBytes = patched
+			} else {
+				errs = append(errs, fmt.Errorf("%s: invalid reply flag or transaction ID", srv.String()))
+				continue
+			}
 		}
 		if reply.RCode == dnsmessage.RCodeServerFailure || reply.RCode == dnsmessage.RCodeRefused || reply.RCode == dnsmessage.RCodeFormatError {
 			errs = append(errs, fmt.Errorf("%s: %s", srv.String(), reply.RCode.String()))

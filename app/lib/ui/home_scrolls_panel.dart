@@ -1361,6 +1361,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                   const [],
               isConnected:
                   dnsActive &&
+                  stagedId == 'custom' &&
                   widget.settings.homeDnsName == (custom['name'] as String?),
               isStaged:
                   stagedId == 'custom' &&
@@ -1816,15 +1817,21 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               ],
               if (tgEntries.where((e) => e.kind != 'socks5').length > 1 ||
                   (!widget.settings.proActive &&
-                      tgEntries.length > AppSettings.maxFreeTgProxies)) ...[
+                      tgEntries.where((e) => e.kind != 'socks5').length >
+                          AppSettings.maxFreeTgProxies)) ...[
                 const SizedBox(height: 6),
                 for (var idx = 0; idx < tgEntries.length; idx++) ...[
                   if (idx > 0) const SizedBox(height: 6),
                   Builder(
                     builder: (context) {
+                      final mtprotoIdx = tgEntries
+                          .take(idx)
+                          .where((e) => e.kind != 'socks5')
+                          .length;
                       final entryLocked =
                           !widget.settings.proActive &&
-                          idx >= AppSettings.maxFreeTgProxies;
+                          tgEntries[idx].kind != 'socks5' &&
+                          mtprotoIdx >= AppSettings.maxFreeTgProxies;
                       return Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
@@ -1896,12 +1903,13 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                               iconSize: 16,
                               tooltip: isFa ? 'کپی لینک' : 'Copy link',
                               onPressed: () async {
-                                if (!await ensureFreeTgProxyUseAllowed(
-                                  context,
-                                  widget.settings,
-                                  core: widget.core,
-                                  index: idx,
-                                )) {
+                                if (tgEntries[idx].kind != 'socks5' &&
+                                    !await ensureFreeTgProxyUseAllowed(
+                                      context,
+                                      widget.settings,
+                                      core: widget.core,
+                                      index: mtprotoIdx,
+                                    )) {
                                   return;
                                 }
                                 await Clipboard.setData(
@@ -1952,14 +1960,16 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                               onPressed: _connectingTg
                                   ? null
                                   : () async {
-                                      if (!await ensureFreeTgProxyUseAllowed(
-                                        context,
-                                        widget.settings,
-                                        core: widget.core,
-                                        index: idx,
-                                      )) {
+                                      if (tgEntries[idx].kind != 'socks5' &&
+                                          !await ensureFreeTgProxyUseAllowed(
+                                            context,
+                                            widget.settings,
+                                            core: widget.core,
+                                            index: mtprotoIdx,
+                                          )) {
                                         return;
                                       }
+                                      if (!mounted) return;
                                       await _connectAndOpenTgProxy(
                                         customLink: tgEntries[idx].tgLink,
                                       );

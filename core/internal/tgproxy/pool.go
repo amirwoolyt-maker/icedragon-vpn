@@ -315,6 +315,7 @@ type WsPool struct {
 	generation atomic.Uint64
 
 	mu        sync.Mutex
+	closed    bool
 	slots     map[dcSlot][]poolEntry
 	refilling map[dcSlot]bool
 	cooldowns map[string]time.Time
@@ -352,6 +353,13 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 
 // Close tears down all pooled sockets and stops background refills.
 func (p *WsPool) Close() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.mu.Unlock()
 	p.cancel()
 	p.Reset()
 	p.wg.Wait()
@@ -452,9 +460,10 @@ func (p *WsPool) Acquire(ctx context.Context, dc int, isMedia bool) (*WSConn, st
 	} else {
 		p.slots[slot] = list
 	}
-	shouldRefill := !p.refilling[slot]
+	shouldRefill := !p.closed && !p.refilling[slot]
 	if shouldRefill {
 		p.refilling[slot] = true
+		p.wg.Add(1)
 	}
 	gen := p.generation.Load()
 	p.mu.Unlock()
@@ -464,7 +473,6 @@ func (p *WsPool) Acquire(ctx context.Context, dc int, isMedia bool) (*WSConn, st
 	}
 
 	if shouldRefill {
-		p.wg.Add(1)
 		go p.refill(slot, gen)
 	}
 
@@ -493,13 +501,13 @@ func (p *WsPool) Warmup(mediaRescue bool) {
 	gen := p.generation.Load()
 	for _, slot := range targets {
 		p.mu.Lock()
-		already := p.refilling[slot]
+		already := p.closed || p.refilling[slot]
 		if !already {
 			p.refilling[slot] = true
+			p.wg.Add(1)
 		}
 		p.mu.Unlock()
 		if !already {
-			p.wg.Add(1)
 			go p.refill(slot, gen)
 		}
 	}

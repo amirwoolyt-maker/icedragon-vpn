@@ -53,9 +53,11 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
   }
 
   Future<void> _runDiagnostics() async {
-    final rawHost = _domainController.text.trim().toLowerCase();
+    final rawHost = _domainController.text.trim();
     if (rawHost.isEmpty) return;
-    final host = rawHost.replaceAll('https://', '').replaceAll('http://', '').split('/').first;
+    final parsed = Uri.tryParse(rawHost.contains('://') ? rawHost : 'https://$rawHost');
+    final host = (parsed?.host.isNotEmpty == true ? parsed!.host : rawHost.split('/').first).toLowerCase();
+    if (host.isEmpty) return;
 
     setState(() {
       _testing = true;
@@ -63,7 +65,7 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
       _summaryVerdict = null;
     });
 
-    final isFa = widget.settings.language == 'fa';
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
 
     // 1. Path: Direct / Normal network path
     final direct = _PathResult(isFa ? 'مسیر ۱: اتصال مستقیم شبکه' : 'Path 1: Direct Network');
@@ -92,8 +94,8 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
         ));
         dnsPath.stages.add(_StageResult(
           isFa ? 'استعلام DNS انتخابی' : 'Custom DNS Lookup',
-          true,
-          'پاسخ موفق (${addresses.length} آدرس)',
+          null,
+          isFa ? 'تست جداگانه DNS انتخابی در این بخش پشتیبانی نمی‌شود' : 'Separate custom DNS probe not run here',
         ));
       } else {
         throw Exception('No address');
@@ -106,11 +108,12 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
       ));
       dnsPath.stages.add(_StageResult(
         isFa ? 'استعلام DNS انتخابی' : 'Custom DNS Lookup',
-        false,
-        isFa ? 'عدم دریافت پاسخ' : 'No response',
+        null,
+        isFa ? 'تست جداگانه انجام نشد' : 'Not probed separately',
       ));
     }
 
+    if (!mounted) return;
     setState(() {});
 
     // Stage 2: TCP Handshake (Port 443)
@@ -142,9 +145,11 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
       ));
     }
 
+    if (!mounted) {
+      tcpSocket?.destroy();
+      return;
+    }
     setState(() {});
-
-    // Stage 3: TLS Negotiation (SNI & Handshake)
     if (tcpSocket != null) {
       var badCert = false;
       try {
@@ -180,6 +185,7 @@ class _ConnectionLabPageState extends State<ConnectionLabPage> {
       ));
     }
 
+    if (!mounted) return;
     setState(() {});
 
     // Stage 4: HTTP Response

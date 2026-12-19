@@ -79,6 +79,7 @@ type Server struct {
 	clearSysDNS func() error
 
 	mu       sync.Mutex
+	dnsMu    sync.Mutex
 	session  *session
 	dnsOwner *tunapi.Conn
 	closing  bool
@@ -169,6 +170,7 @@ func (s *Server) Close() {
 	for _, c := range conns {
 		c.Close()
 	}
+	s.releaseAllSystemDNS()
 }
 
 // end closes the server and tells the process to end.

@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/curve25519"
@@ -194,6 +195,7 @@ type Client struct {
 	AssetsBase string
 	HTTP       *http.Client
 	Now        func() time.Time
+	httpMu     sync.Mutex
 }
 
 // NewClient constructs a Windscribe API client backed by the IceDragon DoH resolver,
@@ -243,9 +245,10 @@ func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 						tctx, tcancel := context.WithTimeout(ctx, capTimeout(12*time.Second))
 						conn, err := tunnelDialer.DialContext(tctx, network, addr)
 						tcancel()
-						if err == nil {
-							return conn, nil
+						if err != nil {
+							return nil, err
 						}
+						return conn, nil
 					}
 					if ctx.Err() != nil {
 						return nil, ctx.Err()
@@ -285,6 +288,8 @@ func (c *Client) assetsBase() string {
 }
 
 func (c *Client) client() *http.Client {
+	c.httpMu.Lock()
+	defer c.httpMu.Unlock()
 	if c.HTTP != nil {
 		return c.HTTP
 	}
@@ -631,22 +636,29 @@ func (c *Client) EnsureProtocolCredentials(ctx context.Context, acc *Account) er
 	if acc == nil || strings.TrimSpace(acc.SessionAuthHash) == "" {
 		return nil
 	}
+	var firstErr error
 	if acc.OVPNUsername == "" || acc.OVPNPassword == "" {
 		if u, p, err := c.fetchServerCreds(ctx, acc.SessionAuthHash, "openvpn"); err == nil {
 			acc.OVPNUsername = u
 			acc.OVPNPassword = p
+		} else if firstErr == nil {
+			firstErr = err
 		}
 	}
 	if acc.IKEv2Username == "" || acc.IKEv2Password == "" {
 		if u, p, err := c.fetchServerCreds(ctx, acc.SessionAuthHash, "ikev2"); err == nil {
 			acc.IKEv2Username = u
 			acc.IKEv2Password = p
+		} else if firstErr == nil {
+			firstErr = err
 		}
 	}
 	if acc.OVPNCA == "" {
-		_ = c.fetchOVPNTemplate(ctx, acc)
+		if err := c.fetchOVPNTemplate(ctx, acc); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return nil
+	return firstErr
 }
 
 func (c *Client) fetchServerCreds(ctx context.Context, bearer, protoType string) (string, string, error) {
@@ -693,8 +705,11 @@ func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 		// /ServerConfigs omits `remote` directive in template responses: prepend dummy remote cleanly to parse blocks.
 		list, err = profiles.ParseInput("remote windscribe.invalid 443 udp\n" + string(raw))
 	}
-	if err != nil || len(list) == 0 || list[0].OpenVPN == nil {
+	if err != nil {
 		return err
+	}
+	if len(list) == 0 || list[0].OpenVPN == nil {
+		return errors.New("windscribe: /ServerConfigs did not contain an OpenVPN profile")
 	}
 	ov := list[0].OpenVPN
 	acc.OVPNCA = ov.CA

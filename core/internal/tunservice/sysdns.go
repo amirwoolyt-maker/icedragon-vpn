@@ -45,6 +45,9 @@ func (s *Server) setSystemDNS(c *tunapi.Conn, raw []string) tunapi.Message {
 		return tunapi.Errorf(tunapi.CodeBadRequest, "%s", err.Error())
 	}
 
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
+
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -79,6 +82,9 @@ func (s *Server) setSystemDNS(c *tunapi.Conn, raw []string) tunapi.Message {
 }
 
 func (s *Server) clearSystemDNS(c *tunapi.Conn) tunapi.Message {
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
+
 	s.mu.Lock()
 	owned := s.dnsOwner != nil && (c == nil || s.dnsOwner == c)
 	if !owned {
@@ -105,6 +111,9 @@ func (s *Server) clearSystemDNS(c *tunapi.Conn) tunapi.Message {
 }
 
 func (s *Server) releaseSystemDNS(c *tunapi.Conn) {
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
+
 	s.mu.Lock()
 	owned := s.dnsOwner == c
 	if !owned {
@@ -122,5 +131,27 @@ func (s *Server) releaseSystemDNS(c *tunapi.Conn) {
 		logx.Warn("cleaning up OS system DNS on disconnect failed: %s", logx.Err(err))
 	} else {
 		logx.Info("OS system DNS restored after client disconnect")
+	}
+}
+
+func (s *Server) releaseAllSystemDNS() {
+	s.dnsMu.Lock()
+	defer s.dnsMu.Unlock()
+
+	s.mu.Lock()
+	owned := s.dnsOwner != nil
+	s.dnsOwner = nil
+	clearFn := s.clearSysDNS
+	s.mu.Unlock()
+	if !owned {
+		return
+	}
+	if clearFn == nil {
+		clearFn = clearOSSystemDNS
+	}
+	if err := clearFn(); err != nil {
+		logx.Warn("cleaning up OS system DNS on shutdown failed: %s", logx.Err(err))
+	} else {
+		logx.Info("OS system DNS restored on shutdown")
 	}
 }

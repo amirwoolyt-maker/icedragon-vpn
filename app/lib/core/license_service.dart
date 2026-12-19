@@ -52,7 +52,10 @@ class LicenseService {
       }
 
       if (res.statusCode == 200) {
-        final body = await res.transform(utf8.decoder).join();
+        final body = await res
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 10));
         final json = jsonDecode(body) as Map<String, Object?>?;
 
         if (json != null && json['ok'] == true && json['active'] == true) {
@@ -93,6 +96,8 @@ class LicenseService {
             ));
           }
         }
+      } else {
+        _enforceLocalAntiRollback(settings);
       }
     } catch (_) {
       // Offline fallback: enforce anti-rollback local expiry

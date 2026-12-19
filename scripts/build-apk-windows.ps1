@@ -69,16 +69,18 @@ try {
     flutter pub get --offline
     if ($LASTEXITCODE -ne 0) { flutter pub get }
     if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
-    flutter build apk --release --no-pub --split-per-abi --dart-define=APP_VERSION=$version
+    $commitCount = [int](git -C $root rev-list --count HEAD)
+    $buildNumber = 6000 + $commitCount
+    flutter build apk --release --no-pub --split-per-abi --build-number=$buildNumber --dart-define=APP_VERSION=$version
     if ($LASTEXITCODE -ne 0) { throw 'flutter build failed' }
-    flutter build apk --release --no-pub --dart-define=APP_VERSION=$version
+    flutter build apk --release --no-pub --build-number=$buildNumber --dart-define=APP_VERSION=$version
     if ($LASTEXITCODE -ne 0) { throw 'flutter universal build failed' }
 } finally { Pop-Location }
 
 New-Item -ItemType Directory -Force $out | Out-Null
 foreach ($apk in Get-ChildItem "$root\app\build\app\outputs\flutter-apk\app-*-release.apk") {
-    $name = $apk.Name -replace '^app-', "IceDragon-VPN-$version-" -replace '-release', ''
+    $name = $apk.Name -replace '^app-', "IceDragon-VPN-$version-Android-" -replace '-release', ''
     Copy-Item $apk.FullName (Join-Path $out $name) -Force
 }
-Copy-Item "$root\app\build\app\outputs\flutter-apk\app-release.apk" (Join-Path $out "IceDragon-VPN-$version-universal.apk") -Force
+Copy-Item "$root\app\build\app\outputs\flutter-apk\app-release.apk" (Join-Path $out "IceDragon-VPN-$version-Android-universal.apk") -Force
 Get-ChildItem $out | ForEach-Object { Write-Host ("Built {0} ({1:N1} MB)" -f $_.FullName, ($_.Length / 1MB)) }

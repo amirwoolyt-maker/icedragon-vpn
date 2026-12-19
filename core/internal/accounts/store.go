@@ -282,12 +282,25 @@ func (s *Store) Add(email string, creds *fxa.SavedTokens, now time.Time) (acc Ac
 	if creds == nil || creds.RefreshToken == "" {
 		return Account{}, false, errors.New("a refresh token is required to store an account")
 	}
-	existing, err := s.List()
-	if err != nil {
-		return Account{}, false, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			entries = nil
+		} else {
+			return Account{}, false, err
+		}
+	}
+	var existing []Account
+	for _, e := range entries {
+		if !e.IsDir() || validID(e.Name()) != nil {
+			continue
+		}
+		if a, err := s.readAccountLocked(e.Name()); err == nil {
+			existing = append(existing, a)
+		}
+	}
 	email = strings.TrimSpace(email)
 	if email != "" {
 		for _, candidate := range existing {

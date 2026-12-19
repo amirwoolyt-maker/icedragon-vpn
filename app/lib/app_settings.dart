@@ -131,9 +131,9 @@ class AppSettings extends ChangeNotifier {
 
   /// Effective YYYY-MM-DD key protected against clock-rollback tampering.
   String effectiveTodayKey() {
-    var now = DateTime.now();
+    var now = DateTime.now().toUtc();
     if (lastKnownServerTime.isNotEmpty) {
-      final lastKnown = DateTime.tryParse(lastKnownServerTime);
+      final lastKnown = DateTime.tryParse(lastKnownServerTime)?.toUtc();
       if (lastKnown != null && now.isBefore(lastKnown)) {
         now = lastKnown;
       }

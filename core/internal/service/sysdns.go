@@ -244,24 +244,33 @@ func buildServFailReply(query []byte) []byte {
 
 func (f *dnsForwarder) serveUDPConn(conn net.PacketConn) {
 	buf := make([]byte, 4096)
+	sem := make(chan struct{}, 64)
 	for {
 		n, peer, err := conn.ReadFrom(buf)
 		if err != nil {
 			return
 		}
 		pkt := append([]byte(nil), buf[:n]...)
-		go func(raw []byte, dst net.Addr) {
-			qCtx, cancel := context.WithTimeout(f.ctx, 4*time.Second)
-			defer cancel()
-			reply, _, err := resolver.ForwardOrdered(qCtx, f.getSpecs(), raw)
-			if err != nil || len(reply) == 0 {
-				if sf := buildServFailReply(raw); len(sf) > 0 {
-					_, _ = conn.WriteTo(sf, dst)
+		select {
+		case sem <- struct{}{}:
+			go func(raw []byte, dst net.Addr) {
+				defer func() { <-sem }()
+				qCtx, cancel := context.WithTimeout(f.ctx, 4*time.Second)
+				defer cancel()
+				reply, _, err := resolver.ForwardOrdered(qCtx, f.getSpecs(), raw)
+				if err != nil || len(reply) == 0 {
+					if sf := buildServFailReply(raw); len(sf) > 0 {
+						_, _ = conn.WriteTo(sf, dst)
+					}
+					return
 				}
-				return
+				_, _ = conn.WriteTo(reply, dst)
+			}(pkt, peer)
+		default:
+			if sf := buildServFailReply(pkt); len(sf) > 0 {
+				_, _ = conn.WriteTo(sf, peer)
 			}
-			_, _ = conn.WriteTo(reply, dst)
-		}(pkt, peer)
+		}
 	}
 }
 
@@ -420,7 +429,6 @@ func (d *Daemon) EnableSystemDNS(ctx context.Context, req SystemDNSRequest) (Sys
 	if err != nil {
 		return SystemDNSView{}, err
 	}
-	resolver.Set(r)
 
 	d.sysDNS.mu.Lock()
 	existing := d.sysDNS.fwd
@@ -428,9 +436,6 @@ func (d *Daemon) EnableSystemDNS(ctx context.Context, req SystemDNSRequest) (Sys
 	if existing != nil && existing.bound53 {
 		existing.setSpecs(upstreamSpecs)
 		fwd = existing
-	} else if existing != nil {
-		existing.close()
-		d.sysDNS.fwd = nil
 	}
 	d.sysDNS.mu.Unlock()
 
@@ -439,7 +444,15 @@ func (d *Daemon) EnableSystemDNS(ctx context.Context, req SystemDNSRequest) (Sys
 		if err != nil {
 			return SystemDNSView{}, err
 		}
+		d.sysDNS.mu.Lock()
+		old := d.sysDNS.fwd
+		d.sysDNS.fwd = fwd
+		d.sysDNS.mu.Unlock()
+		if old != nil && old != fwd {
+			old.close()
+		}
 	}
+	resolver.Set(r)
 
 	scope := "core_fallback"
 	mode := "local_forwarder"

@@ -169,6 +169,9 @@ func (a *UDPAssociation) Recv(b []byte) (int, string, error) {
 			if errors.Is(err, net.ErrClosed) {
 				return 0, "", err
 			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				return 0, "", err
+			}
 			// An ICMP unreachable from the relay's socket, on some systems;
 			// a closed relay also ends the TCP connection.
 			time.Sleep(10 * time.Millisecond)

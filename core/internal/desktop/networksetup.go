@@ -166,11 +166,16 @@ func ours(server string) (macServiceProxy, error) {
 
 // isOurs reports whether p is this program's setting for server.
 func (p macServiceProxy) isOurs(server string) bool {
+	if p.AutoEnabled {
+		return false
+	}
 	want, err := ours(server)
 	if err != nil {
 		return false
 	}
-	return p.Proxies["webproxy"] == want.Proxies["webproxy"]
+	return p.Proxies["webproxy"] == want.Proxies["webproxy"] &&
+		p.Proxies["securewebproxy"] == want.Proxies["securewebproxy"] &&
+		p.Proxies["socksfirewallproxy"] == want.Proxies["socksfirewallproxy"]
 }
 
 func (p macServiceProxy) equal(q macServiceProxy) bool {
@@ -247,8 +252,13 @@ func (n networkSetup) restore(server string) error {
 		if err := n.write(s, previous); err != nil {
 			return err
 		}
+		delete(backup, s)
 	}
-	n.deleteBackup()
+	if len(backup) == 0 {
+		n.deleteBackup()
+	} else {
+		_ = n.saveBackup(backup)
+	}
 	return nil
 }
 

@@ -296,7 +296,10 @@ func parseVMess(raw string) (Profile, error) {
 			return Profile{}, errors.New("profiles: invalid vmess entry (missing add or id)")
 		}
 		port, _ := v.Port.Int64()
-		if port <= 0 {
+		if port < 0 || port > 65535 {
+			return Profile{}, fmt.Errorf("profiles: invalid vmess port %d", port)
+		}
+		if port == 0 {
 			port = 443
 		}
 		aid, _ := v.Aid.Int64()
@@ -458,12 +461,12 @@ func parseHysteria2(raw string) (Profile, error) {
 	}
 	pass := ""
 	if u.User != nil {
-		pass = u.User.String()
-		if u.User.Username() != "" && pass == u.User.Username() {
-			pass = u.User.Username()
-		}
 		if pw, ok := u.User.Password(); ok && u.User.Username() != "" {
 			pass = u.User.Username() + ":" + pw
+		} else if u.User.Username() != "" {
+			pass = u.User.Username()
+		} else {
+			pass = u.User.String()
 		}
 	}
 	q := u.Query()
@@ -913,6 +916,9 @@ func parseSingBoxOutbounds(items []json.RawMessage) ([]Profile, error) {
 		name := hdr.Tag
 		if name == "" {
 			name = fmt.Sprintf("%s · %s", strings.ToUpper(hdr.Type), hdr.Server)
+		}
+		if hdr.ServerPort < 0 || hdr.ServerPort > 65535 {
+			continue
 		}
 		p := Profile{
 			Name:        name,

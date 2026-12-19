@@ -299,10 +299,10 @@ class _ConnectionDoctorSheetState extends State<_ConnectionDoctorSheet> {
       _addOrUpdate(step);
     }
 
-    if (!winnerFound && !_cancelled) {
+    if (!winnerFound) {
       await _restoreOriginal();
       await widget.core.refresh();
-      if (mounted) {
+      if (mounted && !_cancelled) {
         setState(() {
           _running = false;
           _solved = false;
@@ -401,10 +401,10 @@ class _ConnectionDoctorSheetState extends State<_ConnectionDoctorSheet> {
       _addOrUpdate(step);
     }
 
-    if (!winnerFound && !_cancelled) {
+    if (!winnerFound) {
       await _restoreOriginal();
       await widget.core.refresh();
-      if (mounted) {
+      if (mounted && !_cancelled) {
         setState(() {
           _running = false;
           _solved = false;

@@ -32,7 +32,9 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
   @override
   void initState() {
     super.initState();
-    _runTest();
+    if (widget.settings.proActive) {
+      _runTest();
+    }
   }
 
   Future<void> _runTest() async {
@@ -49,10 +51,15 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
 
     try {
       // 1. Fetch public IP via cloudflare CDN trace
-      final req1 = await client.getUrl(Uri.parse('https://1.1.1.1/cdn-cgi/trace'));
-      final res1 = await req1.close();
+      final req1 = await client
+          .getUrl(Uri.parse('https://1.1.1.1/cdn-cgi/trace'))
+          .timeout(const Duration(seconds: 8));
+      final res1 = await req1.close().timeout(const Duration(seconds: 8));
       if (res1.statusCode == 200) {
-        final body = await res1.transform(utf8.decoder).join();
+        final body = await res1
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 8));
         for (final line in body.split('\n')) {
           if (line.startsWith('ip=')) _publicIp = line.substring(3).trim();
           if (line.startsWith('loc=')) _country = line.substring(4).trim();
@@ -61,10 +68,15 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
 
       // Fallback to ipify if empty
       if (_publicIp == null || _publicIp!.isEmpty) {
-        final req2 = await client.getUrl(Uri.parse('https://api.ipify.org?format=json'));
-        final res2 = await req2.close();
+        final req2 = await client
+            .getUrl(Uri.parse('https://api.ipify.org?format=json'))
+            .timeout(const Duration(seconds: 8));
+        final res2 = await req2.close().timeout(const Duration(seconds: 8));
         if (res2.statusCode == 200) {
-          final body2 = await res2.transform(utf8.decoder).join();
+          final body2 = await res2
+              .transform(utf8.decoder)
+              .join()
+              .timeout(const Duration(seconds: 8));
           final map = jsonDecode(body2) as Map<String, Object?>?;
           _publicIp = map?['ip'] as String?;
         }
@@ -81,20 +93,12 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
       }
       _detectedResolvers = resolvers;
 
-      // 3. Evaluate Leak Status faithfully
-      if (!widget.core.connected ||
-          widget.core.status?.proxyOn != true ||
-          _publicIp == null ||
-          _publicIp!.isEmpty ||
-          resolvers.isEmpty) {
-        _leakStatus = 'inconclusive';
-      } else {
-        // If VPN is on and resolvers are resolved through standard public or custom DNS
-        _leakStatus = 'clean';
-      }
+      // 3. Evaluate Leak Status faithfully (standard A-lookup cannot prove zero DNS leak)
+      _leakStatus = 'inconclusive';
     } catch (_) {
       _leakStatus = 'inconclusive';
     } finally {
+      client.close(force: true);
       if (mounted) {
         setState(() {
           _testing = false;

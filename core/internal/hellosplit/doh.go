@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -61,8 +62,9 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 				},
 			},
 		}
-		req, err := http.NewRequestWithContext(qCtx, http.MethodGet, fmt.Sprintf("%s?name=%s&type=A", ep.url, host), nil)
+		req, err := http.NewRequestWithContext(qCtx, http.MethodGet, fmt.Sprintf("%s?name=%s&type=A", ep.url, url.QueryEscape(host)), nil)
 		if err != nil {
+			c.CloseIdleConnections()
 			cancel()
 			lastErr = err
 			continue
@@ -70,8 +72,16 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 		req.Header.Set("Accept", "application/dns-json")
 		resp, err := c.Do(req)
 		if err != nil {
+			c.CloseIdleConnections()
 			cancel()
 			lastErr = err
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			c.CloseIdleConnections()
+			cancel()
+			lastErr = fmt.Errorf("hellosplit: DoH HTTP %d", resp.StatusCode)
 			continue
 		}
 		var doc struct {

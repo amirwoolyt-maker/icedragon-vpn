@@ -5,6 +5,8 @@ const rt = globalThis.browser?.runtime || globalThis.chrome?.runtime;
 export function send(msg) {
   return new Promise((resolve, reject) => {
     const done = (res) => {
+      const lastErr = globalThis.chrome?.runtime?.lastError;
+      if (lastErr) return reject(new Error(lastErr.message));
       if (!res) return reject(new Error("Background not responding."));
       if (!res.ok) return reject(Object.assign(new Error(res.error), { code: res.code }));
       resolve(res.data);

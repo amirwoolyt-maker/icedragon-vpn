@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"sync"
 	"time"
 
@@ -51,12 +52,16 @@ var newDoHClient = func() *http.Client {
 }
 
 var (
-	sharedDoHMu     sync.Mutex
-	sharedDoHClient *http.Client
+	defaultDoHClientFnPtr = reflect.ValueOf(newDoHClient).Pointer()
+	sharedDoHMu           sync.Mutex
+	sharedDoHClient       *http.Client
 )
 
 func defaultDoHClient() *http.Client {
 	// Tests replace newDoHClient directly; only share the transport when using the default.
+	if reflect.ValueOf(newDoHClient).Pointer() != defaultDoHClientFnPtr {
+		return newDoHClient()
+	}
 	sharedDoHMu.Lock()
 	defer sharedDoHMu.Unlock()
 	if sharedDoHClient == nil {

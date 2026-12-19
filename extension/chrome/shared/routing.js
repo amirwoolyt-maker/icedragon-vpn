@@ -70,7 +70,7 @@ export function compileRules(list) {
 /* ------------------- ES5, PAC-embeddable decision code ------------------- */
 
 export function hostMatches(host, rules) {
-  host = String(host).toLowerCase();
+  host = String(host).toLowerCase().replace(/\.+$/, "");
   var i;
   var s = rules.suffixes;
   for (i = 0; i < s.length; i++) {
@@ -93,7 +93,17 @@ export function isLocalHost(host) {
     host === "0:0:0:0:0:0:0:1" ||
     (host.indexOf(".") === -1 && host.indexOf(":") === -1)
   ) return true;
-  if (host.startsWith("::ffff:")) host = host.slice(7);
+  if (host.indexOf("::ffff:") === 0) {
+    var mapped = host.slice(7);
+    var hm = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+    if (hm) {
+      var hi = parseInt(hm[1], 16);
+      var lo = parseInt(hm[2], 16);
+      host = ((hi >> 8) & 255) + "." + (hi & 255) + "." + ((lo >> 8) & 255) + "." + (lo & 255);
+    } else {
+      host = mapped;
+    }
+  }
   if (/\.(local|localhost|lan|internal|home\.arpa)$/.test(host)) return true;
   var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   if (m) {

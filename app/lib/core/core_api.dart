@@ -550,10 +550,15 @@ class CoreApi {
                   .timeout(_slow))
               .takeBytes();
       if (res.statusCode != 200) {
-        final message = switch (jsonDecode(utf8.decode(bytes))) {
-          {'error': final String e} => e,
-          _ => 'HTTP ${res.statusCode}',
-        };
+        String message = 'HTTP ${res.statusCode}';
+        try {
+          message = switch (jsonDecode(utf8.decode(bytes, allowMalformed: true))) {
+            {'error': final String e} => e,
+            _ => message,
+          };
+        } on FormatException {
+          // Non-JSON error body; keep HTTP status message.
+        }
         throw CoreApiException(res.statusCode, message);
       }
       final disposition = res.headers.value('content-disposition') ?? '';

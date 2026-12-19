@@ -42,6 +42,8 @@ func (d *Daemon) persistProfileMASQUE(profileID string, m *profiles.MASQUEConfig
 	if profileID == "" || m == nil {
 		return
 	}
+	d.cfgMu.Lock()
+	defer d.cfgMu.Unlock()
 	d.mu.Lock()
 	changed := false
 	for i := range d.cfg.Profiles {
@@ -621,7 +623,19 @@ func (s *dashboardServer) handleProfilesPing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	tested := profiles.BatchPingSubset(r.Context(), cfg.Profiles, in.IDs, in.ProbeURL, 6)
-	cfg.Profiles = tested
+	// Merge only latency metadata back into the latest config so concurrent
+	// profile/account/setting edits during BatchPing are never overwritten.
+	testedByID := make(map[string]profiles.Profile, len(tested))
+	for _, p := range tested {
+		testedByID[p.ID] = p
+	}
+	latest := s.d.config()
+	for i := range latest.Profiles {
+		if t, ok := testedByID[latest.Profiles[i].ID]; ok {
+			latest.Profiles[i].LatencyMs = t.LatencyMs
+			latest.Profiles[i].LastTestedAt = t.LastTestedAt
+		}
+	}
 	var fastestID string
 	var candidates []profiles.Profile
 	if len(in.IDs) > 0 {
@@ -629,26 +643,26 @@ func (s *dashboardServer) handleProfilesPing(w http.ResponseWriter, r *http.Requ
 		for _, id := range in.IDs {
 			want[id] = struct{}{}
 		}
-		for _, p := range tested {
+		for _, p := range latest.Profiles {
 			if _, ok := want[p.ID]; ok {
 				candidates = append(candidates, p)
 			}
 		}
 	} else {
-		candidates = tested
+		candidates = latest.Profiles
 	}
 	if best, ok := profiles.SelectFastest(candidates); ok {
 		fastestID = best.ID
 		if in.AutoSelect {
-			cfg.ActiveProfileID = fastestID
+			latest.ActiveProfileID = fastestID
 		}
 	}
-	if _, err := s.d.updateSettings(cfg, nil); err != nil {
+	if _, err := s.d.updateSettings(latest, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profiles":   tested,
+		"profiles":   latest.Profiles,
 		"fastest_id": fastestID,
 	})
 }

@@ -14,6 +14,7 @@ import 'core/core_process.dart';
 import 'core/ports.dart';
 import 'core/tun_service.dart';
 import 'desktop/desktop_integration.dart';
+import 'mobile/connection_timer.dart';
 import 'ui/app.dart';
 
 /// The desktop app starts the core as its child process (`-app`) and stops
@@ -52,6 +53,7 @@ Future<void> main(List<String> args) async {
   final navigatorKey = GlobalKey<NavigatorState>();
   // Before the desktop's: a version installed at the start goes first.
   Updates.start(core, settings, args: args);
+  ConnectionTimerManager.schedule(settings, core);
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     DesktopIntegration(
       core: core,
@@ -160,6 +162,7 @@ Future<void> runAndroid() async {
     onHide: () => core.onScreen = false,
   );
   Updates.start(core, settings);
+  ConnectionTimerManager.schedule(settings, core);
   final initialImport = await AndroidCore.pendingImportConfig();
   runApp(
     VpnApp(

@@ -113,6 +113,7 @@ async function call(msg) {
 async function runBusy(fn) {
   if (busy) return;
   busy = true;
+  const prevStatus = state?.conn.status;
   if (state) {
     state.conn.status = "connecting";
     render();
@@ -120,7 +121,9 @@ async function runBusy(fn) {
   try {
     await fn();
   } catch {
-    /* toast shown */
+    if (state && prevStatus && state.conn.status === "connecting") {
+      state.conn.status = prevStatus;
+    }
   } finally {
     busy = false;
     if (state) render();
@@ -154,14 +157,18 @@ async function boot() {
     toast(e.message);
   }
   setInterval(tickTimer, 1000);
+  let polling = false;
   setInterval(async () => {
-    if (busy) return;
+    if (busy || polling) return;
+    polling = true;
     try {
       const next = await send({ t: "refresh" });
       if (busy) return;
       state = next;
       render();
-    } catch { /* ignore */ }
-  }, 3000);
+    } catch { /* ignore */ } finally {
+      polling = false;
+    }
+  }, 4000);
 }
 boot();

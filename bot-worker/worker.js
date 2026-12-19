@@ -89,15 +89,24 @@ export default {
       if (update) {
         ctx.waitUntil(
           handleTelegramUpdate(update, env).catch(async (err) => {
-            const msgChat =
+            const adminId = getAdminId(env);
+            const msgChat = String(
               update?.message?.chat?.id ||
-              update?.callback_query?.message?.chat?.id ||
-              getAdminId(env);
-            if (msgChat && env?.TG_BOT_TOKEN) {
+                update?.callback_query?.message?.chat?.id ||
+                ""
+            );
+            if (adminId && env?.TG_BOT_TOKEN) {
               await sendMessage(
                 env,
-                String(msgChat),
+                adminId,
                 `⚠️ خطای داخلی ربات: ${err?.message || String(err)}`
+              ).catch(() => {});
+            }
+            if (msgChat && msgChat !== adminId && env?.TG_BOT_TOKEN) {
+              await sendMessage(
+                env,
+                msgChat,
+                "⚠️ خطایی در پردازش درخواست رخ داد. لطفاً لحظاتی دیگر دوباره تلاش کنید."
               ).catch(() => {});
             }
           })
@@ -301,7 +310,8 @@ function computeLicenseState(lic, nowMs = Date.now()) {
 }
 
 async function handleApiRedeem(request, env) {
-  const body = await request.json().catch(() => ({}));
+  const rawBody = await request.json().catch(() => null);
+  const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : {};
   const code = String(body.code || "").trim().toUpperCase();
   const deviceId = String(body.device_id || "").trim();
 
@@ -396,6 +406,9 @@ async function tgCall(env, method, payload) {
   if (typeof bodyPayload.caption === "string" && bodyPayload.caption.length > 1024) {
     bodyPayload.caption = bodyPayload.caption.slice(0, 1021) + "...";
   }
+  if (typeof bodyPayload.text === "string" && bodyPayload.text.length > 4096) {
+    bodyPayload.text = bodyPayload.text.slice(0, 4093) + "...";
+  }
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -417,7 +430,14 @@ async function sendMessage(env, chatId, text, replyMarkup = null) {
 async function editMessage(env, chatId, messageId, text, replyMarkup = null) {
   const payload = { chat_id: chatId, message_id: messageId, text };
   if (replyMarkup) payload.reply_markup = replyMarkup;
-  return tgCall(env, "editMessageText", payload);
+  try {
+    return await tgCall(env, "editMessageText", payload);
+  } catch (err) {
+    if (String(err?.message || "").toLowerCase().includes("message is not modified")) {
+      return { ok: true, unchanged: true };
+    }
+    throw err;
+  }
 }
 
 async function answerCallback(env, callbackQueryId, text = "") {
@@ -524,6 +544,9 @@ async function handleMessage(msg, env) {
       return sendLicenseDetails(env, chatId, null, lic);
     }
     if (state.step === "admin_edit_wallet") {
+      if (!text) {
+        return sendMessage(env, chatId, "⚠️ لطفاً آدرس ولت را به‌صورت متن ارسال کنید.");
+      }
       const coin = state.coin;
       if (!COINS[coin]) {
         await setUserState(env, userId, { step: "idle" });
@@ -537,6 +560,9 @@ async function handleMessage(msg, env) {
       return sendWalletsMenu(env, chatId);
     }
     if (state.step === "admin_reject_reason") {
+      if (!text) {
+        return sendMessage(env, chatId, "⚠️ لطفاً دلیل رد سفارش را به‌صورت متن ارسال کنید.");
+      }
       const order = await getOrder(env, state.orderId);
       await setUserState(env, userId, { step: "idle" });
       if (!order) return sendMessage(env, chatId, "❌ سفارش پیدا نشد.");
@@ -670,17 +696,8 @@ async function handleBuyerProofSubmission(env, msg, state) {
     created_at: new Date().toISOString(),
   };
   await saveOrder(env, order);
-  await setUserState(env, userId, { step: "idle" });
 
-  await sendMessage(
-    env,
-    chatId,
-    `✅ رسید پرداخت شما دریافت شد!\n\n` +
-      `🧾 کد پیگیری: ${orderId}\n` +
-      "درخواست شما در صف بررسی ادمین قرار گرفت. به محض تأیید واریزی، کد فعال‌سازی VIP برای شما ارسال خواهد شد. 🐉"
-  );
-
-  // Forward proof + approve/reject buttons to Admin
+  // Forward proof + approve/reject buttons to Admin BEFORE clearing state or confirming to buyer.
   const adminId = getAdminId(env);
   const adminCaption =
     `📥 سفارش جدید در انتظار تایید!\n\n` +
@@ -717,6 +734,15 @@ async function handleBuyerProofSubmission(env, msg, state) {
   } else {
     await sendMessage(env, adminId, adminCaption, adminMarkup);
   }
+
+  await setUserState(env, userId, { step: "idle" });
+  await sendMessage(
+    env,
+    chatId,
+    `✅ رسید پرداخت شما دریافت شد!\n\n` +
+      `🧾 کد پیگیری: ${orderId}\n` +
+      "درخواست شما در صف بررسی ادمین قرار گرفت. به محض تأیید واریزی، کد فعال‌سازی VIP برای شما ارسال خواهد شد. 🐉"
+  );
 }
 
 // ============================================================================
@@ -798,6 +824,11 @@ async function handleCallback(cq, env) {
 
   if (data.startsWith("ord_no:")) {
     const orderId = data.slice(7);
+    const order = await getOrder(env, orderId);
+    if (!order) return sendMessage(env, chatId, "❌ سفارش پیدا نشد.");
+    if (order.status === "approved") {
+      return sendMessage(env, chatId, `⚠️ سفارش ${orderId} قبلاً تایید شده و قابل رد نیست.`);
+    }
     await setUserState(env, userId, { step: "admin_reject_reason", orderId });
     return sendMessage(env, chatId, `❌ در حال رد سفارش ${orderId}\nلطفاً در پیام بعدی، دلیل رد شدن را تایپ و ارسال کنید:`);
   }
@@ -985,6 +1016,9 @@ async function handleAdminManualDuration(env, chatId, userId, raw) {
       hours = n * 24;
       label = `${n} روزه`;
     }
+    if (hours > 36500 * 24) {
+      return sendMessage(env, chatId, "⚠️ حداکثر مدت مجاز 36500 روز است (یا از lifetime استفاده کنید).");
+    }
   }
 
   await setUserState(env, userId, { step: "idle" });
@@ -1055,17 +1089,16 @@ async function sendLicenseDetails(env, chatId, messageId, lic) {
     `📅 تاریخ ایجاد: ${lic.created_at.slice(0, 10)}`;
 
   const toggleText = lic.enabled ? "🚫 غیرفعال / مسدود کردن" : "✅ فعال کردن مجدد";
-  const markup = {
-    inline_keyboard: [
-      [{ text: toggleText, callback_data: `lic_toggle:${lic.code}` }],
-      [
-        { text: "+ ۲۴ ساعت (۱ روز)", callback_data: `lic_add:${lic.code}:24` },
-        { text: "+ ۱۶۸ ساعت (۷ روز)", callback_data: `lic_add:${lic.code}:168` },
-        { text: "+ ۳۰ روز", callback_data: `lic_add:${lic.code}:720` },
-      ],
-      [{ text: "🔙 بازگشت به لیست", callback_data: "adm_recent" }],
-    ],
-  };
+  const rows = [[{ text: toggleText, callback_data: `lic_toggle:${lic.code}` }]];
+  if (!lic.lifetime) {
+    rows.push([
+      { text: "+ ۲۴ ساعت (۱ روز)", callback_data: `lic_add:${lic.code}:24` },
+      { text: "+ ۱۶۸ ساعت (۷ روز)", callback_data: `lic_add:${lic.code}:168` },
+      { text: "+ ۳۰ روز", callback_data: `lic_add:${lic.code}:720` },
+    ]);
+  }
+  rows.push([{ text: "🔙 بازگشت به لیست", callback_data: "adm_recent" }]);
+  const markup = { inline_keyboard: rows };
   if (messageId) return editMessage(env, chatId, messageId, text, markup);
   return sendMessage(env, chatId, text, markup);
 }

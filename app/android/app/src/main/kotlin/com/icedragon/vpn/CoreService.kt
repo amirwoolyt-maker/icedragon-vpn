@@ -449,7 +449,7 @@ class CoreService : VpnService() {
         worker.execute {
             try {
                 if (suggest(this) && first) {
-                    main.post { if (on && !startTunnel()) turnOff(this) }
+                    main.post { if (!destroyed && on && !isDnsOnly && !startTunnel()) turnOff(this) }
                 }
             } finally {
                 suggesting.set(false)
@@ -730,7 +730,7 @@ class CoreService : VpnService() {
 
         /** The routing region's suggested apps (core/routing). */
         fun regionAppList(): List<String> =
-            if (mobile.Mobile.running()) mobile.Mobile.directApps().lines().filter { it.isNotBlank() } else emptyList()
+            if (coreRunning()) runCatching { mobile.Mobile.directApps().lines().filter { it.isNotBlank() } }.getOrDefault(emptyList()) else emptyList()
 
         /** Sets the VPN interface up again, if on, with the current settings. */
         fun reconnect(context: Context) {
@@ -906,16 +906,21 @@ class CoreService : VpnService() {
             val wasOn = on
             val prevDnsOnly = isDnsOnly
 
+            val intent = Intent(context, CoreService::class.java).apply {
+                putExtra("dns_only", dnsOnly)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+
             if (wasOn && prevDnsOnly != dnsOnly) {
                 stopTunnel()
                 if (prevDnsOnly) {
                     setDnsSettingsActive(context, false)
-                } else {
-                    if (mobile.Mobile.running()) {
-                        try {
-                            mobile.Mobile.setOn(false)
-                        } catch (ignored: Throwable) {}
-                    }
+                } else if (coreRunning()) {
+                    runCatching { mobile.Mobile.setOn(false) }
                 }
             }
 
@@ -926,21 +931,10 @@ class CoreService : VpnService() {
                 setVpnSettingsActive(context)
             }
 
-            val intent = Intent(context, CoreService::class.java).apply {
-                putExtra("dns_only", dnsOnly)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-
             if (!dnsOnly) {
                 startCore(context, on = true)
-                try {
-                    mobile.Mobile.connect()
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Mobile.connect failed", e)
+                runCatching { mobile.Mobile.connect() }.onFailure {
+                    Log.w(TAG, "Mobile.connect failed", it)
                 }
             }
 
@@ -951,6 +945,9 @@ class CoreService : VpnService() {
             ConnectWidget.updateAll(context)
         }
 
+        private fun coreRunning(): Boolean =
+            runCatching { mobile.Mobile.running() }.getOrDefault(false)
+
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
         private fun stopTunnel() {
             Tun2Socks.stop()
@@ -958,20 +955,16 @@ class CoreService : VpnService() {
                 vpnInterface?.close()
             } catch (ignored: Throwable) {}
             vpnInterface = null
-            if (mobile.Mobile.running()) {
-                try {
-                    mobile.Mobile.stopTun()
-                } catch (ignored: Throwable) {}
+            if (coreRunning()) {
+                runCatching { mobile.Mobile.stopTun() }
             }
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
         fun turnOff(context: Context) {
             stopTunnel()
-            if (mobile.Mobile.running()) {
-                try {
-                    mobile.Mobile.setOn(false)
-                } catch (ignored: Throwable) {}
+            if (coreRunning()) {
+                runCatching { mobile.Mobile.setOn(false) }
             }
             on = false
             isDnsOnly = false

@@ -5,6 +5,7 @@ package desktop
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 
@@ -57,6 +58,8 @@ type trayApp struct {
 	failures     int       // consecutive failed polls
 	lastOwnStart time.Time // last attempt to run the service in-process
 	sysproxy     systemProxySync
+	refreshMu    sync.Mutex
+	exiting      atomic.Bool
 	stopCh       chan struct{}
 	stopOnce     sync.Once
 	pollDone     chan struct{}
@@ -126,6 +129,7 @@ func (a *trayApp) onReady() {
 }
 
 func (a *trayApp) onExit() {
+	a.exiting.Store(true)
 	if a.stopCh != nil {
 		a.stopOnce.Do(func() { close(a.stopCh) })
 		if a.pollDone != nil {
@@ -135,7 +139,9 @@ func (a *trayApp) onExit() {
 			}
 		}
 	}
+	a.refreshMu.Lock()
 	a.sysproxy.clear()
+	a.refreshMu.Unlock()
 	a.stopOwn()
 }
 
@@ -284,7 +290,15 @@ func capTooltip(s string) string {
 
 // refresh polls the service and updates the icon, menu, and notifications.
 func (a *trayApp) refresh() {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	if a.exiting.Load() {
+		return
+	}
 	st, err := pollStatus(a.client)
+	if a.exiting.Load() {
+		return
+	}
 	if a.ownsService() {
 		a.mQuit.SetTitle("Exit IceDragon VPN (stops the proxy)")
 	} else {

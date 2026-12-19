@@ -13,7 +13,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"strings"
 	"sync"
@@ -225,6 +224,10 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 		return nil, err
 	}
 
+	stopDeadlineCancel := context.AfterFunc(dialCtx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+	defer stopDeadlineCancel()
 	br := bufio.NewReaderSize(conn, 128*1024)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -240,13 +243,9 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 		}
 	}
 	expectedAccept := computeWSAccept(secKey)
-	if !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")), expectedAccept) &&
-		textproto.CanonicalMIMEHeaderKey("Sec-WebSocket-Accept") != "" {
-		// Verify RFC 6455 Sec-WebSocket-Accept accurately (case-sensitive base64 match).
-		if strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")) != expectedAccept {
-			_ = conn.Close()
-			return nil, errors.New("tgproxy: invalid Sec-WebSocket-Accept")
-		}
+	if strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")) != expectedAccept {
+		_ = conn.Close()
+		return nil, errors.New("tgproxy: invalid Sec-WebSocket-Accept")
 	}
 
 	_ = conn.SetDeadline(time.Time{})

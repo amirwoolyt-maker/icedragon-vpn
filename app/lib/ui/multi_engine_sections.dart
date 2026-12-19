@@ -494,7 +494,10 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                 children: [
                   OutlinedButton(
                     onPressed: () async {
-                      final count = _view?.proxies.length ?? ((secret.isNotEmpty ? 2 : 0) + 1);
+                      final count = _view?.proxies
+                              .where((e) => e.kind != 'socks5')
+                              .length ??
+                          (secret.isNotEmpty ? 1 : 0);
                       if (!await ensureFreeTgProxyCreateQuota(
                         context,
                         widget.settings,
@@ -503,15 +506,24 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                       )) {
                         return;
                       }
-                      await widget.core.generateTgSecret('ee', tlsDomain: _sniCtrl.text.trim());
-                      await widget.core.refresh();
-                      await _refresh();
+                      if (!mounted) return;
+                      await runShowingErrors(context, () async {
+                        await widget.core.generateTgSecret(
+                          'ee',
+                          tlsDomain: _sniCtrl.text.trim(),
+                        );
+                        await widget.core.refresh();
+                        await _refresh();
+                      });
                     },
                     child: Text(isFa ? 'ساخت ee' : 'Gen ee'),
                   ),
                   OutlinedButton(
                     onPressed: () async {
-                      final count = _view?.proxies.length ?? ((secret.isNotEmpty ? 2 : 0) + 1);
+                      final count = _view?.proxies
+                              .where((e) => e.kind != 'socks5')
+                              .length ??
+                          (secret.isNotEmpty ? 1 : 0);
                       if (!await ensureFreeTgProxyCreateQuota(
                         context,
                         widget.settings,
@@ -520,9 +532,12 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                       )) {
                         return;
                       }
-                      await widget.core.generateTgSecret('dd');
-                      await widget.core.refresh();
-                      await _refresh();
+                      if (!mounted) return;
+                      await runShowingErrors(context, () async {
+                        await widget.core.generateTgSecret('dd');
+                        await widget.core.refresh();
+                        await _refresh();
+                      });
                     },
                     child: Text(isFa ? 'ساخت dd' : 'Gen dd'),
                   ),
@@ -538,18 +553,22 @@ class _TelegramProxySettingsPanelState extends State<TelegramProxySettingsPanel>
                     }
                     return t;
                   }
+                  (String, String) splitHostPort(String raw, String defPort) {
+                    final s = raw.trim();
+                    final idx = s.lastIndexOf(':');
+                    if (idx > 0 && !s.substring(idx + 1).contains(']')) {
+                      return (normalizeHost(s.substring(0, idx)), s.substring(idx + 1));
+                    }
+                    return (normalizeHost(s), defPort);
+                  }
                   final hostPort = _listenCtrl.text.trim().isNotEmpty
                       ? _listenCtrl.text.trim()
                       : '127.0.0.1:1443';
-                  final hp = hostPort.split(':');
-                  final host = normalizeHost(hp.isNotEmpty ? hp[0] : '127.0.0.1');
-                  final port = hp.length > 1 ? hp[1] : '1443';
+                  final (host, port) = splitHostPort(hostPort, '1443');
                   final fallbackMt = secret.isNotEmpty
                       ? 'tg://proxy?server=$host&port=$port&secret=$secret'
                       : '';
-                  final sp = _socksCtrl.text.trim().split(':');
-                  final sHost = normalizeHost(sp.isNotEmpty ? sp[0] : '127.0.0.1');
-                  final sPort = sp.length > 1 ? sp[1] : '10808';
+                  final (sHost, sPort) = splitHostPort(_socksCtrl.text, '10808');
                   final fallbackSocks = 'tg://socks?server=$sHost&port=$sPort';
                   final effectiveMt = (stats?.mtprotoLink.isNotEmpty ?? false) ? stats!.mtprotoLink : fallbackMt;
                   final effectiveTme = (stats?.tmeLink.isNotEmpty ?? false)

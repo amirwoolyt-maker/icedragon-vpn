@@ -797,10 +797,10 @@ class MainActivity : FlutterActivity() {
         return false
     }
 
-    private fun getOrCreateAesKey(): SecretKey {
+    private fun getOrCreateAesKey(): SecretKey = synchronized(KEYSTORE_LOCK) {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getEntry(HUB_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
+        if (existing != null) return@synchronized existing.secretKey
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -812,7 +812,7 @@ class MainActivity : FlutterActivity() {
                 .setKeySize(256)
                 .build(),
         )
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     private fun saveSecret(key: String, value: String): Boolean {
@@ -847,8 +847,14 @@ class MainActivity : FlutterActivity() {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        }.getOrElse {
-            prefs.edit().remove(key).apply()
+        }.getOrElse { err ->
+            if (err is javax.crypto.AEADBadTagException ||
+                err is javax.crypto.BadPaddingException ||
+                err is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                err is IllegalArgumentException
+            ) {
+                prefs.edit().remove(key).apply()
+            }
             ""
         }
     }
@@ -951,13 +957,20 @@ class MainActivity : FlutterActivity() {
         }
         pendingUninstall?.second?.success(false)
         pendingUninstall = null
-        worker.shutdownNow()
+        pendingOn?.success(false)
+        pendingOn = null
+        pendingSave?.second?.success(null)
+        pendingSave = null
+        pendingOpen?.success(null)
+        pendingOpen = null
+        worker.shutdown()
         // Off, nothing needs the core once the UI is gone.
         if (isFinishing && !CoreService.on) CoreService.stopCore()
         super.onDestroy()
     }
 
     companion object {
+        private val KEYSTORE_LOCK = Any()
         private const val VPN_REQUEST = 7
         private const val SAVE_REQUEST = 8
         private const val OPEN_REQUEST = 9

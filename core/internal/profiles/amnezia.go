@@ -90,9 +90,13 @@ func newAWGPacketConn(inner net.PacketConn, params AmneziaWGParams) *awgPacketCo
 	}
 	if params.S1 < 0 {
 		params.S1 = 0
+	} else if params.S1 > 1280 {
+		params.S1 = 1280
 	}
 	if params.S2 < 0 {
 		params.S2 = 0
+	} else if params.S2 > 1280 {
+		params.S2 = 1280
 	}
 	if params.Jc < 0 {
 		params.Jc = 0

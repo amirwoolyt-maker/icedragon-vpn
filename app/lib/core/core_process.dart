@@ -155,9 +155,9 @@ class CoreProcess {
     );
     _process = p;
     _running = true;
-    p.stdout.drain<void>();
+    p.stdout.drain<void>().catchError((_) {});
     p.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(
           (line) {
@@ -174,6 +174,7 @@ class CoreProcess {
             _stderr.add(line);
             if (_stderr.length > 5) _stderr.removeAt(0);
           },
+          onError: (_) {},
           // The pipe closes when the core exits.
           onDone: () {
             if (_process != p) return;

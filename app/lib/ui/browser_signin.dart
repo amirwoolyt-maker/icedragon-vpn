@@ -478,6 +478,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     final email = widget.email;
     final navigator = Navigator.of(context);
     navigator.pop();
+    if (!navigator.mounted) return;
     showSignInDialog(navigator.context, core, email: email);
   }
 
@@ -750,7 +751,12 @@ class _WindscribeBrowserSignInPageState
         setState(() => _windows = c);
       } else {
         if (proxy != null) {
-          _viewProxySet = await _setViewProxy(proxy);
+          final set = await _setViewProxy(proxy);
+          if (!mounted) {
+            if (set) _setViewProxy(null).ignore();
+            return;
+          }
+          _viewProxySet = set;
         }
         late final wf.WebViewController c;
         c = wf.WebViewController()

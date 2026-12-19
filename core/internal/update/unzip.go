@@ -91,9 +91,14 @@ func unzipFile(f *zip.File, dest string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	n, err := io.Copy(out, io.LimitReader(in, 4*maxPackageSize+1))
+	if err != nil {
 		out.Close()
 		return err
+	}
+	if n > 4*maxPackageSize {
+		out.Close()
+		return errors.New("too large")
 	}
 	return out.Close()
 }

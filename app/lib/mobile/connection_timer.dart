@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_settings.dart';
+import '../core/android_core.dart';
 import '../core/core_controller.dart';
 import 'mobile_strings.dart';
 import 'mobile_theme.dart';
@@ -10,6 +12,24 @@ import 'mobile_theme.dart';
 /// Manages and displays the temporary connection timer.
 class ConnectionTimerManager {
   static Timer? _activeTimer;
+
+  static Future<void> _expire(AppSettings settings, CoreController core) async {
+    settings.update(connectionTimerEndMillis: 0, homeDnsEnabled: false);
+    if (Platform.isAndroid) {
+      try {
+        if (await AndroidCore.isDnsOnly()) {
+          await AndroidCore.setDnsOn(false);
+        }
+      } catch (_) {}
+    } else if (core.status?.systemDns?.active == true) {
+      try {
+        await core.setSystemDns(active: false);
+      } catch (_) {}
+    }
+    try {
+      await core.setOn(false);
+    } catch (_) {}
+  }
 
   static void schedule(AppSettings settings, CoreController core) {
     _activeTimer?.cancel();
@@ -24,14 +44,12 @@ class ConnectionTimerManager {
 
     if (diff <= 0) {
       // Already expired: turn off connection cleanly
-      settings.update(connectionTimerEndMillis: 0, homeDnsEnabled: false);
-      unawaited(core.setOn(false).catchError((_) {}));
+      unawaited(_expire(settings, core));
       return;
     }
 
     _activeTimer = Timer(Duration(milliseconds: diff), () {
-      settings.update(connectionTimerEndMillis: 0, homeDnsEnabled: false);
-      unawaited(core.setOn(false).catchError((_) {}));
+      unawaited(_expire(settings, core));
     });
   }
 

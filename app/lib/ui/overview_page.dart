@@ -2393,7 +2393,7 @@ class _PhoneHome extends StatelessWidget {
                           child: _HomePill(
                             palette: p,
                             child: Text(
-                              '${l.modeProxyOnly} ${ltr(status.engineMode == 'tg_proxy' ? (status.telegramProxy!.listenAddr.isNotEmpty ? status.telegramProxy!.listenAddr : '127.0.0.1:1443') : '127.0.0.1:${portOf(proxy!.listen) ?? 10810}')}',
+                              '${l.modeProxyOnly} ${ltr(status.engineMode == 'tg_proxy' && status.telegramProxy != null ? (status.telegramProxy!.listenAddr.isNotEmpty ? status.telegramProxy!.listenAddr : '127.0.0.1:1443') : '127.0.0.1:${portOf(proxy?.listen ?? '') ?? 10810}')}',
                               style: theme.textTheme.labelLarge?.copyWith(
                                 color: p.muted,
                               ),

@@ -1205,18 +1205,7 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 				return
 			}
 			s.bytesUp.Add(int64(len(handshake)))
-			done := make(chan struct{}, 2)
-			go func() {
-				n, _ := io.Copy(out, conn)
-				s.bytesUp.Add(n)
-				done <- struct{}{}
-			}()
-			go func() {
-				n, _ := io.Copy(conn, out)
-				s.bytesDown.Add(n)
-				done <- struct{}{}
-			}()
-			<-done
+			s.relayTCPPair(conn, out)
 			return
 		}
 	}
@@ -1239,18 +1228,30 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 		return
 	}
 
-	done := make(chan struct{}, 2)
+	s.relayTCPPair(conn, out)
+}
+
+func (s *Server) relayTCPPair(client, upstream net.Conn) {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	closeWrite := func(c net.Conn) {
+		if cw, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+	}
 	go func() {
-		n, _ := io.Copy(out, conn)
+		defer wg.Done()
+		n, _ := io.Copy(upstream, client)
 		s.bytesUp.Add(n)
-		done <- struct{}{}
+		closeWrite(upstream)
 	}()
 	go func() {
-		n, _ := io.Copy(conn, out)
+		defer wg.Done()
+		n, _ := io.Copy(client, upstream)
 		s.bytesDown.Add(n)
-		done <- struct{}{}
+		closeWrite(client)
 	}()
-	<-done
+	wg.Wait()
 }
 
 func (s *Server) dialWorkerRelay(workerBase, host string, port int) (*WSConn, error) {

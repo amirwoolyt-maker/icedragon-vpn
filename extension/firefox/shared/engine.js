@@ -66,7 +66,8 @@ export class Engine {
         const res = await this.a.proxy.isControlled();
         return Boolean(res?.controlled && res?.mode !== "direct" && res?.mode !== "system");
       } catch {
-        return false;
+        // Fail-safe: if proxy state cannot be read, assume controlled rather than silently clearing state.
+        return true;
       }
     }
     return false;
@@ -91,7 +92,7 @@ export class Engine {
     if (!controlled) {
       throw new EngineError("Browser refused or cleared the proxy setting.", "proxy_not_controlled");
     }
-    this._lastEndpoint = `${host}:${port}`;
+    this.s.conn.endpoint = `${host}:${port}`;
     await this._syncPrivacy(true).catch(() => {});
     return res;
   }
@@ -102,7 +103,7 @@ export class Engine {
       res?.controlled && res?.mode !== "direct" && res?.mode !== "system"
     );
     this.s.conn.browserControlled = stillProxied;
-    if (!stillProxied) this._lastEndpoint = "";
+    if (!stillProxied) this.s.conn.endpoint = "";
     await this._syncPrivacy(false).catch(() => {});
     return res;
   }
@@ -185,7 +186,7 @@ export class Engine {
         return "";
       }
     })();
-    const endpointChanged = Boolean(this._lastEndpoint && desiredEndpoint && this._lastEndpoint !== desiredEndpoint);
+    const endpointChanged = Boolean(this.s.conn.endpoint && desiredEndpoint && this.s.conn.endpoint !== desiredEndpoint);
     if (core.browserProxyArmed) {
       const seq = Number(core.browserProxySeq || 0);
       const suppressed = seq > 0 && seq === this.s.conn.suppressedSeq;
@@ -235,10 +236,22 @@ export class Engine {
         this.s.conn.since = 0;
         changed = true;
       } else if (this.s.conn.desired) {
-        if (!browserActive && typeof this.a.proxy?.isControlled === "function") {
-          await this._applyProxy().catch(() => {});
-        }
-        if (this.s.conn.status !== "connected") {
+        if ((!browserActive && typeof this.a.proxy?.isControlled === "function") || endpointChanged) {
+          try {
+            await this._applyProxy();
+            this.s.conn.status = "connected";
+            this.s.conn.since = this.s.conn.since || Date.now();
+            this.s.conn.error = "";
+            this.s.conn.errorCode = "";
+          } catch (e) {
+            this.s.conn.desired = false;
+            this.s.conn.status = "error";
+            this.s.conn.since = 0;
+            this.s.conn.error = String(e?.message || e);
+            this.s.conn.errorCode = e?.code || "proxy_apply_failed";
+          }
+          changed = true;
+        } else if (this.s.conn.status !== "connected") {
           this.s.conn.status = "connected";
           this.s.conn.since = this.s.conn.since || Date.now();
           changed = true;
@@ -306,10 +319,18 @@ export class Engine {
           this.s.conn.browserControlled = await this._isBrowserProxyControlled();
           this.s.conn.desired = false;
           this.s.conn.appArmed = false;
+          if (liveCore.kind !== "ready") this.s.conn.suppressedSeq = 0;
           this.s.conn.status = this.s.conn.browserControlled ? "error" : "disconnected";
           this.s.conn.since = 0;
         } else {
-          await this._applyProxy().catch(() => {});
+          try {
+            await this._applyProxy();
+          } catch (e) {
+            this.s.conn.desired = false;
+            this.s.conn.status = "error";
+            this.s.conn.error = String(e?.message || e);
+            this.s.conn.errorCode = e?.code || "proxy_apply_failed";
+          }
         }
         changed = true;
       }
@@ -371,6 +392,12 @@ export class Engine {
     return this._run(async () => {
       if (this.s.core?.browserProxySeq) {
         this.s.conn.suppressedSeq = Number(this.s.core.browserProxySeq);
+      } else {
+        const live = await fetchCore(CORE.statusUrl, this.fetchImpl).catch(() => null);
+        if (live?.browserProxySeq) {
+          this.s.core = live;
+          this.s.conn.suppressedSeq = Number(live.browserProxySeq);
+        }
       }
       let clearErr = null;
       try {

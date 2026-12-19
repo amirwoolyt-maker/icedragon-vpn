@@ -50,6 +50,9 @@ func activeWindowsAdapters() ([]winInterfaceDNS, error) {
 		if !errors.Is(err, windows.ERROR_BUFFER_OVERFLOW) {
 			return nil, fmt.Errorf("GetAdaptersAddresses: %w", err)
 		}
+		if size == 0 {
+			return nil, errors.New("GetAdaptersAddresses returned zero buffer size")
+		}
 		buf = make([]byte, size)
 	}
 

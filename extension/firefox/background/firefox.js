@@ -128,7 +128,15 @@ async function ensureEventStream() {
   try {
     while (true) {
       const ctrl = new AbortController();
+      let idleTimer = null;
+      const resetIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          try { ctrl.abort(); } catch {}
+        }, 45000);
+      };
       try {
+        resetIdle();
         const res = await fetch(EVENTS_URL, {
           cache: "no-store",
           credentials: "omit",
@@ -143,39 +151,29 @@ async function ensureEventStream() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = "";
-        let idleTimer = null;
-        const resetIdle = () => {
-          if (idleTimer) clearTimeout(idleTimer);
-          idleTimer = setTimeout(() => {
-            try { ctrl.abort(); } catch {}
-          }, 45000);
-        };
-        resetIdle();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            resetIdle();
-            buf += decoder.decode(value, { stream: true });
-            const frames = buf.split(/\r?\n\r?\n/);
-            buf = frames.pop() || "";
-            for (const frame of frames) {
-              for (const line of frame.split(/\r?\n/)) {
-                if (line.startsWith("data: ")) {
-                  try {
-                    const json = JSON.parse(line.slice(6));
-                    await engine.applyCoreSnapshot(json);
-                  } catch {}
-                }
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          resetIdle();
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split(/\r?\n\r?\n/);
+          buf = frames.pop() || "";
+          for (const frame of frames) {
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith("data: ")) {
+                try {
+                  const json = JSON.parse(line.slice(6));
+                  await engine.applyCoreSnapshot(json);
+                } catch {}
               }
             }
           }
-        } finally {
-          if (idleTimer) clearTimeout(idleTimer);
         }
         await engine.refresh();
       } catch {
         await engine.refresh();
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
       }
       await new Promise((r) => setTimeout(r, sseRetryDelay));
       sseRetryDelay = Math.min(sseRetryDelay * 2, 15000);

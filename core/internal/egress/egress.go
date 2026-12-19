@@ -73,7 +73,7 @@ func Control(network, address string, c syscall.RawConn) error {
 	if dst.IsLoopback() || local(dst) {
 		return nil
 	}
-	v6 := dst.Is6() || (!dst.IsValid() && network[len(network)-1] == '6')
+	v6 := dst.Is6() || (!dst.IsValid() && len(network) > 0 && network[len(network)-1] == '6')
 	index, ok := physical(v6, st)
 	if !ok {
 		return ErrNoNetwork

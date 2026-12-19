@@ -64,7 +64,8 @@ type tunSync struct {
 	conn    *tunapi.Conn
 	// events are the service's messages while the TUN runs; closed when
 	// the connection ends.
-	events   chan tunapi.Message
+	events     chan tunapi.Message
+	eventsDone chan struct{}
 	retryAt  time.Time
 	failures int
 	// updated holds the service versions an update was asked of, so a
@@ -188,7 +189,10 @@ func (t *tunSync) syncPrograms() {
 		return
 	}
 	// A failed send ends the connection, and the events say so.
-	if t.conn.Send(tunapi.Message{Type: tunapi.TypePrograms, Programs: programs}) == nil {
+	_ = t.conn.Raw().SetWriteDeadline(time.Now().Add(5 * time.Second))
+	err := t.conn.Send(tunapi.Message{Type: tunapi.TypePrograms, Programs: programs})
+	_ = t.conn.Raw().SetWriteDeadline(time.Time{})
+	if err == nil {
 		t.programs = programs
 		logx.Info("TUN: programs that skip the VPN updated count=%d", len(programs))
 	}
@@ -267,6 +271,7 @@ func (t *tunSync) start(ctx context.Context) {
 		return
 	}
 	events := make(chan tunapi.Message, 4)
+	done := make(chan struct{})
 	go func() {
 		defer close(events)
 		for {
@@ -274,10 +279,14 @@ func (t *tunSync) start(ctx context.Context) {
 			if err != nil {
 				return
 			}
-			events <- m
+			select {
+			case events <- m:
+			case <-done:
+				return
+			}
 		}
 	}()
-	t.conn, t.events = conn, events
+	t.conn, t.events, t.eventsDone = conn, events, done
 	t.protocol, t.programs = tunapi.Common(peer.Protocol, peer.MinProtocol), programs
 	t.failures, t.retryAt = 0, time.Time{}
 	logx.Info("TUN on adapter=%q index=%d", iface.Name, iface.Index)
@@ -407,8 +416,11 @@ func (t *tunSync) ask(conn *tunapi.Conn, m tunapi.Message) (tunapi.Message, erro
 // stop closes the TUN, then lets the core's connections use the routes
 // again: the service removed them first.
 func (t *tunSync) stop() {
-	conn, events := t.conn, t.events
-	t.conn, t.events = nil, nil
+	conn, events, done := t.conn, t.events, t.eventsDone
+	t.conn, t.events, t.eventsDone = nil, nil, nil
+	if done != nil {
+		close(done)
+	}
 	_ = conn.Raw().SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if conn.Send(tunapi.Message{Type: tunapi.TypeClose}) == nil {
 		deadline := time.After(10 * time.Second)
@@ -436,8 +448,11 @@ func (t *tunSync) stop() {
 // lost ends a TUN that stopped by itself (m, when ok, says why) and
 // schedules another start.
 func (t *tunSync) lost(m tunapi.Message, ok bool) {
-	conn := t.conn
-	t.conn, t.events = nil, nil
+	conn, done := t.conn, t.eventsDone
+	t.conn, t.events, t.eventsDone = nil, nil, nil
+	if done != nil {
+		close(done)
+	}
 	conn.Close()
 	clearTun()
 	t.host.CloseTunListener()

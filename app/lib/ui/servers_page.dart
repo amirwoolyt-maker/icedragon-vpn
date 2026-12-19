@@ -590,7 +590,19 @@ class _ServersPageState extends State<ServersPage> {
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline_rounded, size: 18),
             onPressed: () async {
-              await runShowingErrors(context, () => _core.deleteProfile(p.id));
+              final ok = await runShowingErrors(
+                context,
+                () => _core.deleteProfile(p.id),
+              );
+              if (ok && widget.settings.stagedProfileId == p.id) {
+                widget.settings.update(
+                  stagedProfileId: '',
+                  stagedProfileName: '',
+                  stagedProfileProtocol: '',
+                  stagedProfileCountryCode: '',
+                  stagedProfileLatencyMs: 0,
+                );
+              }
               await _refreshProfilesOnly();
             },
           ),
@@ -658,7 +670,7 @@ class _ServersPageState extends State<ServersPage> {
                 icon: Icons.cloud_done_rounded,
                 label: ms.serversTabWarp,
                 count: (_profileList?.profiles ?? const [])
-                    .where(_isWarpFamily)
+                    .where((p) => _isWarpFamily(p) && !_isWindscribe(p))
                     .length,
                 selected: _tab == _ServerSectionTab.warp,
                 onTap: () => setState(() => _tab = _ServerSectionTab.warp),

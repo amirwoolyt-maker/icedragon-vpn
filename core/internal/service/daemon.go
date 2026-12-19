@@ -126,7 +126,10 @@ type Daemon struct {
 	// avoided across wakes and settings changes; a new process starts from
 	// the persisted choice, which the switch updated.
 	failover *proxy.ServerFailover
-	signins  *signInRegistry
+	// cfgMu serializes config read-modify-save cycles inside updateSettings
+	// and persistProfileMASQUE so concurrent edits never overwrite each other.
+	cfgMu   sync.Mutex
+	signins *signInRegistry
 	// signInProxy is the browser sign-in's proxy (signin_proxy.go).
 	signInProxy signInProxy
 	restart     chan struct{}
@@ -795,6 +798,10 @@ func (d *Daemon) config() config.Config {
 	defer d.mu.Unlock()
 	cfg := d.cfg
 	cfg.Accounts.Order = append([]config.AccountRef(nil), d.cfg.Accounts.Order...)
+	cfg.DNS.Servers = append([]string(nil), d.cfg.DNS.Servers...)
+	cfg.Routing.Direct = append([]string(nil), d.cfg.Routing.Direct...)
+	cfg.Routing.Block = append([]string(nil), d.cfg.Routing.Block...)
+	cfg.Tun.Programs = append([]config.TunProgram(nil), d.cfg.Tun.Programs...)
 	cfg.Profiles = append([]profiles.Profile(nil), d.cfg.Profiles...)
 	cfg.Subscriptions = append([]profiles.Subscription(nil), d.cfg.Subscriptions...)
 	cfg.WindscribeAccounts = append([]windscribe.Account(nil), d.cfg.WindscribeAccounts...)
@@ -1024,6 +1031,8 @@ type settingsChange struct {
 // change live, and reports what needs a restart. The account order is not
 // changed here.
 func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settingsChange, error) {
+	d.cfgMu.Lock()
+	defer d.cfgMu.Unlock()
 	d.mu.Lock()
 	prev := d.cfg
 	d.mu.Unlock()
@@ -1133,6 +1142,9 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		}
 	}
 
+	if nextMode == config.EngineModeTGProxy {
+		d.SetBrowserProxyArmed(false)
+	}
 	change := settingsChange{
 		restartEngine:    proxyChanged || next.Network != prev.Network || prevMode != nextMode || activeProfileChanged || tgChanged,
 		restartDashboard: next.Dashboard.Listen != prev.Dashboard.Listen,

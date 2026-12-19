@@ -243,7 +243,7 @@ func readCIDR(data []byte) (netip.Prefix, error) {
 		}
 	}
 	addr, ok := netip.AddrFromSlice(ip)
-	if !ok || int(bits) > addr.BitLen() {
+	if !ok || bits > uint64(addr.BitLen()) {
 		return netip.Prefix{}, fmt.Errorf("invalid CIDR %x/%d", ip, bits)
 	}
 	if addr.Is4In6() {

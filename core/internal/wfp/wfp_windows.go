@@ -47,8 +47,10 @@ func Start(r Rules) (s *Session, err error) {
 	}
 	var engine windows.Handle
 	if err := call(procFwpmEngineOpen0, 0, rpcCAuthnWinNT, 0, uintptr(unsafe.Pointer(&session)), uintptr(unsafe.Pointer(&engine))); err != nil {
+		runtime.KeepAlive(name)
 		return nil, fmt.Errorf("opening the filtering engine: %w", err)
 	}
+	runtime.KeepAlive(name)
 	defer func() {
 		if err != nil {
 			_ = call(procFwpmEngineClose0, uintptr(engine))
@@ -90,8 +92,12 @@ func addFilters(engine windows.Handle, r Rules) error {
 		weight:      0xffff,
 	}
 	if err := call(procFwpmSubLayerAdd0, uintptr(engine), uintptr(unsafe.Pointer(&sublayer)), 0); err != nil {
+		runtime.KeepAlive(name)
+		runtime.KeepAlive(description)
 		return fmt.Errorf("adding the filter sublayer: %w", err)
 	}
+	runtime.KeepAlive(name)
+	runtime.KeepAlive(description)
 	both := []windows.GUID{fwpmLayerALEAuthConnectV4, fwpmLayerALEAuthConnectV6}
 	addTo := func(layers []windows.GUID, what string, weight uint8, action uint32, flags uint32, conditions []fwpmFilterCondition0) error {
 		for _, layer := range layers {
@@ -110,6 +116,7 @@ func addFilters(engine windows.Handle, r Rules) error {
 			}
 			var id uint64
 			err := call(procFwpmFilterAdd0, uintptr(engine), uintptr(unsafe.Pointer(&f)), 0, uintptr(unsafe.Pointer(&id)))
+			runtime.KeepAlive(filterName)
 			runtime.KeepAlive(conditions)
 			if err != nil {
 				return fmt.Errorf("adding the filter %q: %w", what, err)
@@ -174,8 +181,10 @@ func appID(path string) (*fwpByteBlob, error) {
 	}
 	var blob *fwpByteBlob
 	if err := call(procFwpmGetAppIdFromFileName0, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&blob))); err != nil {
+		runtime.KeepAlive(p)
 		return nil, err
 	}
+	runtime.KeepAlive(p)
 	return blob, nil
 }
 
