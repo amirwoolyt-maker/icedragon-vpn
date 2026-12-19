@@ -683,10 +683,10 @@ class FakeApi implements CoreApi {
       'node_name': 'Norway · Oslo',
       'node_hostname': 'osl-169.windscribe.com',
       'best_protocol': 'ikev2',
-      'best_port': 4500,
+      'best_port': 500,
       'best_ms': 42,
       'results': [
-        {'protocol': 'ikev2', 'port': 4500, 'ok': true, 'latency_ms': 42},
+        {'protocol': 'ikev2', 'port': 500, 'ok': true, 'latency_ms': 42},
         {'protocol': 'openvpn_tcp', 'port': 443, 'ok': true, 'latency_ms': 115},
       ],
     });

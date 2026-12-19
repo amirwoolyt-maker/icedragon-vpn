@@ -153,11 +153,11 @@ void main() {
     // Tap "Find Best Protocol & Port" and apply ranked chip.
     await tester.tap(find.byKey(const Key('ws_probe_protocols_btn')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('ws_probe_chip_ikev2_4500')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('ws_probe_chip_ikev2_4500')));
+    expect(find.byKey(const Key('ws_probe_chip_ikev2_500')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ws_probe_chip_ikev2_500')));
     await tester.pumpAndSettle();
     expect(api.windscribeProtocol, 'ikev2');
-    expect(api.windscribePort, 4500);
+    expect(api.windscribePort, 500);
 
     // Verify CAPTCHA renders inside LTR Directionality with calm notice even in Persian locale.
     await tester.tap(find.byKey(const Key('windscribe_add_account_btn')));

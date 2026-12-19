@@ -40,7 +40,7 @@ const (
 	clientAuthSecret      = "952b4412f002315aa50751032fcaab03"
 	captchaSignatureToken = "if_you_copy_this_you_might_die_a_painful_death"
 	clientPlatform        = "windows"
-	clientAppVersion      = "2.25.8"
+	clientAppVersion      = "2.26.8"
 	clientUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Windscribe/" + clientAppVersion
 	desktopSessionTypeID  = "3"
 	ProfileSourceTag      = "windscribe"
@@ -131,7 +131,7 @@ func DefaultPortForProtocol(proto string) int {
 func ValidPortsForProtocol(proto string) []int {
 	switch NormalizeProtocol(proto) {
 	case ProtocolIKEv2:
-		return []int{500, 4500}
+		return []int{500}
 	case ProtocolWireGuard:
 		return []int{443, 80, 53, 123, 1194, 65142}
 	case ProtocolOpenVPNUDP:
@@ -139,7 +139,7 @@ func ValidPortsForProtocol(proto string) []int {
 	case ProtocolOpenVPNTCP:
 		return []int{443, 1194, 80, 123, 587, 8080, 54783}
 	default:
-		return []int{500, 4500}
+		return []int{500}
 	}
 }
 
@@ -207,6 +207,7 @@ type ServerNode struct {
 	IP3         string `json:"ip3,omitempty"`
 	Group       string `json:"group,omitempty"`
 	City        string `json:"city,omitempty"`
+	Nick        string `json:"nick,omitempty"`
 	Country     string `json:"country_code"`
 	Location    string `json:"location"`
 	ProOnly     bool   `json:"pro_only,omitempty"`
@@ -1009,6 +1010,7 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 			DNSHostname string   `json:"dns_hostname"`
 			Groups      []struct {
 				City        string   `json:"city"`
+				Nick        string   `json:"nick"`
 				Status      *int     `json:"status"`
 				Pro         flexBool `json:"pro"`
 				PremiumOnly flexBool `json:"premium_only"`
@@ -1070,6 +1072,7 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 					IP2:         node.IP2,
 					IP3:         node.IP3,
 					City:        grp.City,
+					Nick:        grp.Nick,
 					Location:    loc.Name,
 					Country:     strings.ToUpper(strings.TrimSpace(loc.CountryCode)),
 					ProOnly:     nodePro,
@@ -1177,10 +1180,11 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 		if !acc.IsPremium && node.ProOnly {
 			continue
 		}
-		title := strings.TrimSpace(strings.TrimSpace(node.Location) + " · " + strings.TrimSpace(node.City))
-		title = strings.Trim(title, " ·")
+		city := strings.TrimSpace(node.City)
+		nick := strings.TrimSpace(node.Nick)
+		title := strings.TrimSpace(city + " " + nick)
 		if title == "" {
-			title = fallbackStr(node.Hostname, node.IP2)
+			title = fallbackStr(node.Location, fallbackStr(node.Hostname, node.IP2))
 		}
 		nodeKey := sanitizeID(fallbackStr(node.Hostname, fallbackStr(node.IP2, node.IP)))
 
@@ -1320,8 +1324,8 @@ func accountNote(acc Account) string {
 	return fmt.Sprintf("Windscribe %s · %s", tier, acc.DisplayName())
 }
 
-func formatNodeName(acc Account, location string) string {
-	return fmt.Sprintf("Windscribe · %s (%s)", location, acc.DisplayName())
+func formatNodeName(_ Account, location string) string {
+	return strings.TrimSpace(location)
 }
 
 func generateWGKeypair() (privB64, pubB64 string, err error) {

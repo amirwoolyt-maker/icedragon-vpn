@@ -492,15 +492,15 @@ class _WindscribeProtocolBar extends StatelessWidget {
     final options = <(String id, String label, int defaultPort)>[
       ('ikev2', 'IKEv2 (500)', 500),
       ('wireguard', 'WireGuard (443)', 443),
-      ('openvpn_udp', 'OpenVPN UDP', 443),
-      ('openvpn_tcp', 'OpenVPN TCP', 443),
+      ('openvpn_udp', 'UDP (443)', 443),
+      ('openvpn_tcp', 'TCP (443)', 443),
     ];
     final portChoices = switch (protocol) {
-      'ikev2' => const [500, 4500],
+      'ikev2' => const [500],
       'wireguard' => const [443, 80, 53, 123, 1194, 65142],
       'openvpn_udp' => const [443, 1194, 80, 53, 123, 54783],
       'openvpn_tcp' => const [443, 1194, 80, 123, 587, 8080, 54783],
-      _ => const [500, 4500],
+      _ => const [500],
     };
     final okResults = (probeReport?.results ?? const <WindscribeProbeResult>[])
         .where((r) => r.ok)

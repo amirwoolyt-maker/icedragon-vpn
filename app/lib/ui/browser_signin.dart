@@ -731,6 +731,7 @@ class _WindscribeBrowserSignInPageState
               setState(() => _loading = false);
             }
           });
+          await c.clearCookies();
           await c.loadUrl(_loginUrl);
         } catch (_) {
           await _messages?.cancel();
@@ -787,6 +788,8 @@ class _WindscribeBrowserSignInPageState
               },
             ),
           );
+        await wf.WebViewCookieManager().clearCookies();
+        await c.clearCache();
         await c.loadRequest(Uri.parse(_loginUrl));
         if (!mounted) return;
         setState(() => _view = c);

@@ -379,8 +379,8 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 	if got := NormalizePortForProtocol(ProtocolIKEv2, 443); got != 500 {
 		t.Fatalf("ikev2 port 443 should normalize to 500, got %d", got)
 	}
-	if got := NormalizePortForProtocol(ProtocolIKEv2, 4500); got != 4500 {
-		t.Fatalf("ikev2 port 4500 should be valid, got %d", got)
+	if got := NormalizePortForProtocol(ProtocolIKEv2, 4500); got != 500 {
+		t.Fatalf("ikev2 port 4500 should normalize to 500, got %d", got)
 	}
 	if got := NormalizePortForProtocol(ProtocolWireGuard, 65142); got != 65142 {
 		t.Fatalf("wireguard port 65142 should be valid, got %d", got)
@@ -421,7 +421,7 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 
 	// ProbeProtocols ranks fastest reachable (protocol, port) first.
 	report := ProbeProtocols(context.Background(), freeAcc, withDNS, func(_ context.Context, p profiles.Profile) int {
-		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 4500 {
+		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 500 {
 			return 42
 		}
 		if p.Protocol == profiles.ProtoOpenVPN && p.OpenVPN != nil && p.OpenVPN.Network == "tcp" && p.Port == 443 {
@@ -429,7 +429,7 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 		}
 		return -1
 	})
-	if report.BestProtocol != ProtocolIKEv2 || report.BestPort != 4500 || report.BestMs != 42 {
+	if report.BestProtocol != ProtocolIKEv2 || report.BestPort != 500 || report.BestMs != 42 {
 		t.Fatalf("unexpected probe report best: %+v", report)
 	}
 }

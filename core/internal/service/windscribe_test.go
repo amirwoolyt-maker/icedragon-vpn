@@ -253,7 +253,7 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	// 7. Probe best protocol & port endpoint
 	origProbe := windscribeProtocolProbeFn
 	windscribeProtocolProbeFn = func(_ context.Context, p profiles.Profile) int {
-		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 4500 {
+		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 500 {
 			return 35
 		}
 		return -1
@@ -268,7 +268,7 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	if err := json.Unmarshal(wProbe.Body.Bytes(), &probeResp); err != nil {
 		t.Fatalf("decode probe-protocols: %v", err)
 	}
-	if probeResp.BestProtocol != "ikev2" || probeResp.BestPort != 4500 || probeResp.BestMs != 35 {
+	if probeResp.BestProtocol != "ikev2" || probeResp.BestPort != 500 || probeResp.BestMs != 35 {
 		t.Fatalf("unexpected probe-protocols report: %+v", probeResp)
 	}
 }
