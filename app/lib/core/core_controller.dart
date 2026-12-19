@@ -638,6 +638,14 @@ class CoreController extends ChangeNotifier {
     return st;
   }
 
+  Future<WindscribeProbeReport> probeWindscribeProtocols({
+    String profileId = '',
+    String hostname = '',
+  }) => _require().probeWindscribeProtocols(
+    profileId: profileId,
+    hostname: hostname,
+  );
+
   Future<WindscribeState> windscribeImportConfig({
     required String label,
     String username = '',

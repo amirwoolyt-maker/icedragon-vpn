@@ -152,13 +152,10 @@ func (c Config) EffectiveWindscribeProtocol() string {
 	return windscribe.NormalizeProtocol(c.WindscribeProtocol)
 }
 
-// EffectiveWindscribePort returns the configured Windscribe port or the
-// canonical default port for the active protocol (500 for IKEv2, 443 otherwise).
+// EffectiveWindscribePort returns the configured Windscribe port normalized to
+// Windscribe's official supported port list for the active protocol.
 func (c Config) EffectiveWindscribePort() int {
-	if c.WindscribePort > 0 {
-		return c.WindscribePort
-	}
-	return windscribe.DefaultPortForProtocol(c.EffectiveWindscribeProtocol())
+	return windscribe.NormalizePortForProtocol(c.EffectiveWindscribeProtocol(), c.WindscribePort)
 }
 
 // Tun is the TUN mode's own settings (system_proxy.mode "tun").

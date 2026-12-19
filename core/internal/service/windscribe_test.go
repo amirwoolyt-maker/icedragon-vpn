@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
 )
 
@@ -234,5 +236,39 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 	_ = json.Unmarshal(wProto.Body.Bytes(), &protoResp)
 	if protoResp.Protocol != "wireguard" || protoResp.Port != 443 || len(protoResp.Profiles) == 0 || protoResp.Profiles[0].Protocol != "wireguard" {
 		t.Fatalf("unexpected protocol state after switch: %+v", protoResp)
+	}
+
+	// 6. Invalid port must normalize to protocol's official default port
+	wBadPort := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/protocol", map[string]any{
+		"protocol": "ikev2", "port": 12345,
+	})
+	if wBadPort.Code != http.StatusOK {
+		t.Fatalf("bad port protocol call failed: %d %s", wBadPort.Code, wBadPort.Body.String())
+	}
+	_ = json.Unmarshal(wBadPort.Body.Bytes(), &protoResp)
+	if protoResp.Protocol != "ikev2" || protoResp.Port != 500 {
+		t.Fatalf("expected invalid ikev2 port 12345 to normalize to 500, got %+v", protoResp)
+	}
+
+	// 7. Probe best protocol & port endpoint
+	origProbe := windscribeProtocolProbeFn
+	windscribeProtocolProbeFn = func(_ context.Context, p profiles.Profile) int {
+		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 4500 {
+			return 35
+		}
+		return -1
+	}
+	defer func() { windscribeProtocolProbeFn = origProbe }()
+
+	wProbe := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/probe-protocols", map[string]any{})
+	if wProbe.Code != http.StatusOK {
+		t.Fatalf("probe-protocols failed: %d %s", wProbe.Code, wProbe.Body.String())
+	}
+	var probeResp windscribe.ProtocolProbeReport
+	if err := json.Unmarshal(wProbe.Body.Bytes(), &probeResp); err != nil {
+		t.Fatalf("decode probe-protocols: %v", err)
+	}
+	if probeResp.BestProtocol != "ikev2" || probeResp.BestPort != 4500 || probeResp.BestMs != 35 {
+		t.Fatalf("unexpected probe-protocols report: %+v", probeResp)
 	}
 }

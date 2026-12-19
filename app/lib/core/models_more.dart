@@ -539,3 +539,36 @@ class WindscribeState {
   final List<WindscribeAccountInfo> accounts;
   final List<VpnProfile> profiles;
 }
+
+class WindscribeProbeResult {
+  WindscribeProbeResult.fromJson(Map<String, Object?> j)
+    : protocol = _str(j['protocol']),
+      port = _int(j['port']),
+      ok = _bool(j['ok']),
+      latencyMs = _int(j['latency_ms']);
+
+  final String protocol;
+  final int port;
+  final bool ok;
+  final int latencyMs;
+}
+
+class WindscribeProbeReport {
+  WindscribeProbeReport.fromJson(Map<String, Object?> j)
+    : nodeName = _str(j['node_name']),
+      nodeHostname = _str(j['node_hostname']),
+      bestProtocol = _str(j['best_protocol']),
+      bestPort = _int(j['best_port']),
+      bestMs = _int(j['best_ms']),
+      results = [
+        for (final r in (j['results'] as List<Object?>? ?? const []))
+          WindscribeProbeResult.fromJson(_map(r)),
+      ];
+
+  final String nodeName;
+  final String nodeHostname;
+  final String bestProtocol;
+  final int bestPort;
+  final int bestMs;
+  final List<WindscribeProbeResult> results;
+}

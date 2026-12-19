@@ -719,6 +719,16 @@ class CoreApi {
     }),
   );
 
+  Future<WindscribeProbeReport> probeWindscribeProtocols({
+    String profileId = '',
+    String hostname = '',
+  }) async => WindscribeProbeReport.fromJson(
+    await _json('POST', '/api/windscribe/probe-protocols', {
+      if (profileId.isNotEmpty) 'profile_id': profileId,
+      if (hostname.isNotEmpty) 'hostname': hostname,
+    }, _slowest),
+  );
+
   Future<WindscribeState> windscribeImportConfig({
     required String label,
     String username = '',

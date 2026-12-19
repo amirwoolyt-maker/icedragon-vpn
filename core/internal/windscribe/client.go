@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,22 +126,143 @@ func DefaultPortForProtocol(proto string) int {
 	}
 }
 
+// ValidPortsForProtocol returns Windscribe's official supported port list for
+// the given protocol mode.
+func ValidPortsForProtocol(proto string) []int {
+	switch NormalizeProtocol(proto) {
+	case ProtocolIKEv2:
+		return []int{500, 4500}
+	case ProtocolWireGuard:
+		return []int{443, 80, 53, 123, 1194, 65142}
+	case ProtocolOpenVPNUDP:
+		return []int{443, 1194, 80, 53, 123, 54783}
+	case ProtocolOpenVPNTCP:
+		return []int{443, 1194, 80, 123, 587, 8080, 54783}
+	default:
+		return []int{500, 4500}
+	}
+}
+
+// NormalizePortForProtocol validates port against Windscribe's official port
+// list for proto, falling back to DefaultPortForProtocol(proto) if invalid.
+func NormalizePortForProtocol(proto string, port int) int {
+	for _, valid := range ValidPortsForProtocol(proto) {
+		if port == valid {
+			return port
+		}
+	}
+	return DefaultPortForProtocol(proto)
+}
+
+// flexBool unmarshals JSON flags that Windscribe may encode as 0/1, bool, or "0"/"1"/"true".
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*b = false
+		return nil
+	}
+	if s == "true" {
+		*b = true
+		return nil
+	}
+	if s == "false" {
+		*b = false
+		return nil
+	}
+	if strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) {
+		unq, err := strconv.Unquote(s)
+		if err != nil {
+			*b = false
+			return nil
+		}
+		switch strings.ToLower(strings.TrimSpace(unq)) {
+		case "1", "true", "yes":
+			*b = true
+		default:
+			*b = false
+		}
+		return nil
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		*b = n != 0
+		return nil
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		*b = f != 0
+		return nil
+	}
+	return nil
+}
+
 // ServerNode describes a Windscribe datacenter host returned by /serverlist/mob-v2.
 type ServerNode struct {
-	Hostname   string `json:"hostname"`
-	WGEndpoint string `json:"wg_endpoint,omitempty"`
-	OVPNX509   string `json:"ovpn_x509,omitempty"`
-	IP         string `json:"ip,omitempty"`
-	IP2        string `json:"ip2,omitempty"`
-	IP3        string `json:"ip3,omitempty"`
-	Group      string `json:"group,omitempty"`
-	City       string `json:"city,omitempty"`
-	Country    string `json:"country_code"`
-	Location   string `json:"location"`
-	ProOnly    bool   `json:"pro_only,omitempty"`
-	P2P        bool   `json:"p2p,omitempty"`
-	WGPubKey   string `json:"wg_pubkey,omitempty"`
-	WGPort     int    `json:"wg_port,omitempty"`
+	Hostname    string `json:"hostname"`
+	DNSHostname string `json:"dns_hostname,omitempty"`
+	WGEndpoint  string `json:"wg_endpoint,omitempty"`
+	OVPNX509    string `json:"ovpn_x509,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	IP2         string `json:"ip2,omitempty"`
+	IP3         string `json:"ip3,omitempty"`
+	Group       string `json:"group,omitempty"`
+	City        string `json:"city,omitempty"`
+	Country     string `json:"country_code"`
+	Location    string `json:"location"`
+	ProOnly     bool   `json:"pro_only,omitempty"`
+	P2P         bool   `json:"p2p,omitempty"`
+	WGPubKey    string `json:"wg_pubkey,omitempty"`
+	WGPort      int    `json:"wg_port,omitempty"`
+}
+
+// ikeRemoteHostname returns a certificate-matching DNS hostname for Windscribe
+// IKEv2 responders. Windscribe IKEv2 certs list `<loc>.windscribe.com`
+// (loc.dns_hostname, e.g. `no-016.windscribe.com`) and `<node>-ike.windscribe.com`
+// (e.g. `osl-169-ike.windscribe.com`) — NOT the plain OpenVPN CN (`osl-169.windscribe.com`).
+func ikeRemoteHostname(node ServerNode) string {
+	if dns := strings.TrimSpace(node.DNSHostname); dns != "" {
+		return dns
+	}
+	host := strings.TrimSpace(node.Hostname)
+	if host == "" {
+		host = strings.TrimSpace(node.OVPNX509)
+	}
+	if host == "" {
+		return ""
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return host
+	}
+	if dot := strings.IndexByte(host, '.'); dot > 0 {
+		label := host[:dot]
+		rest := host[dot:]
+		lowerLabel := strings.ToLower(label)
+		if !strings.HasSuffix(lowerLabel, "-ike") && isCityNodeLabel(lowerLabel) {
+			return label + "-ike" + rest
+		}
+	}
+	return host
+}
+
+// isCityNodeLabel matches Windscribe node labels such as "osl-169" or "fra-12"
+// (3 ASCII letters, '-', digits), distinguishing them from location DNS labels
+// such as "no-016" or "us-central".
+func isCityNodeLabel(label string) bool {
+	dash := strings.IndexByte(label, '-')
+	if dash != 3 || dash+1 >= len(label) {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if label[i] < 'a' || label[i] > 'z' {
+			return false
+		}
+	}
+	for i := dash + 1; i < len(label); i++ {
+		if label[i] < '0' || label[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Account holds a user's saved Windscribe account synced via official Windscribe API.
@@ -446,15 +568,15 @@ func (c *Client) requestLoginAuthToken(ctx context.Context, username string) (st
 }
 
 type sessionData struct {
-	SessionAuthHash string `json:"session_auth_hash"`
-	Username        string `json:"username"`
-	IsPremium       int    `json:"is_premium"`
-	Status          int    `json:"status"`
-	TrafficUsed     int64  `json:"traffic_used"`
-	TrafficMax      int64  `json:"traffic_max"`
-	LastReset       string `json:"last_reset"`
-	LocHash         string `json:"loc_hash"`
-	OurIP           int    `json:"our_ip"`
+	SessionAuthHash string   `json:"session_auth_hash"`
+	Username        string   `json:"username"`
+	IsPremium       flexBool `json:"is_premium"`
+	Status          int      `json:"status"`
+	TrafficUsed     int64    `json:"traffic_used"`
+	TrafficMax      int64    `json:"traffic_max"`
+	LastReset       string   `json:"last_reset"`
+	LocHash         string   `json:"loc_hash"`
+	OurIP           int      `json:"our_ip"`
 }
 
 // Login authenticates an existing Windscribe account, refreshes its WireGuard/OVPN/IKEv2
@@ -561,7 +683,7 @@ func (c *Client) LoginWithOptions(ctx context.Context, in LoginInput) (Account, 
 		Username:        fallbackStr(sd.Username, u),
 		Label:           strings.TrimSpace(in.Label),
 		SessionAuthHash: sd.SessionAuthHash,
-		IsPremium:       sd.IsPremium == 1,
+		IsPremium:       bool(sd.IsPremium),
 		Status:          sd.Status,
 		TrafficUsed:     sd.TrafficUsed,
 		TrafficMax:      sd.TrafficMax,
@@ -598,7 +720,7 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 			acc.SessionAuthHash = strings.TrimSpace(sd.SessionAuthHash)
 		}
 		acc.Username = fallbackStr(sd.Username, acc.Username)
-		acc.IsPremium = sd.IsPremium == 1
+		acc.IsPremium = bool(sd.IsPremium)
 		acc.Status = sd.Status
 		acc.TrafficUsed = sd.TrafficUsed
 		acc.TrafficMax = sd.TrafficMax
@@ -614,6 +736,15 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 		acc.Nodes = nodes
 	} else if locErr != nil && firstSubErr == "" {
 		firstSubErr = locErr.Error()
+	}
+	if !acc.IsPremium && len(acc.Nodes) > 0 {
+		filtered := make([]ServerNode, 0, len(acc.Nodes))
+		for _, n := range acc.Nodes {
+			if !n.ProOnly {
+				filtered = append(filtered, n)
+			}
+		}
+		acc.Nodes = filtered
 	}
 	if wgErr := c.EnsureWireGuardConfig(ctx, acc); wgErr != nil && firstSubErr == "" {
 		firstSubErr = wgErr.Error()
@@ -869,23 +1000,31 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 	}
 	var env struct {
 		Data []struct {
-			Name        string `json:"name"`
-			CountryCode string `json:"country_code"`
-			Status      *int   `json:"status"`
-			PremiumOnly int    `json:"premium_only"`
-			P2P         int    `json:"p2p"`
-			DNSHostname string `json:"dns_hostname"`
+			Name        string   `json:"name"`
+			CountryCode string   `json:"country_code"`
+			Status      *int     `json:"status"`
+			PremiumOnly flexBool `json:"premium_only"`
+			Pro         flexBool `json:"pro"`
+			P2P         flexBool `json:"p2p"`
+			DNSHostname string   `json:"dns_hostname"`
 			Groups      []struct {
-				City       string `json:"city"`
-				Pro        int    `json:"pro"`
-				WGPubKey   string `json:"wg_pubkey"`
-				WGEndpoint string `json:"wg_endpoint"`
-				OVPNX509   string `json:"ovpn_x509"`
-				Nodes      []struct {
-					Hostname string `json:"hostname"`
-					IP       string `json:"ip"`
-					IP2      string `json:"ip2"`
-					IP3      string `json:"ip3"`
+				City        string   `json:"city"`
+				Status      *int     `json:"status"`
+				Pro         flexBool `json:"pro"`
+				PremiumOnly flexBool `json:"premium_only"`
+				DNSHostname string   `json:"dns_hostname"`
+				WGPubKey    string   `json:"wg_pubkey"`
+				WGEndpoint  string   `json:"wg_endpoint"`
+				OVPNX509    string   `json:"ovpn_x509"`
+				Nodes       []struct {
+					Hostname        string   `json:"hostname"`
+					IP              string   `json:"ip"`
+					IP2             string   `json:"ip2"`
+					IP3             string   `json:"ip3"`
+					Status          *int     `json:"status"`
+					ForceDisconnect flexBool `json:"force_disconnect"`
+					Pro             flexBool `json:"pro"`
+					PremiumOnly     flexBool `json:"premium_only"`
 				} `json:"nodes"`
 			} `json:"groups"`
 		} `json:"data"`
@@ -898,29 +1037,45 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 		if loc.Status != nil && *loc.Status != 1 {
 			continue
 		}
+		locPro := bool(loc.PremiumOnly) || bool(loc.Pro)
 		for _, grp := range loc.Groups {
-			proOnly := loc.PremiumOnly == 1 || grp.Pro == 1
-			if !isPremium && (proOnly || len(grp.Nodes) == 0) {
+			if grp.Status != nil && *grp.Status != 1 {
 				continue
 			}
+			grpPro := locPro || bool(grp.Pro) || bool(grp.PremiumOnly)
+			if !isPremium && (grpPro || len(grp.Nodes) == 0) {
+				continue
+			}
+			dnsHost := fallbackStr(grp.DNSHostname, loc.DNSHostname)
 			for _, node := range grp.Nodes {
+				if node.Status != nil && *node.Status != 1 {
+					continue
+				}
+				if bool(node.ForceDisconnect) {
+					continue
+				}
+				nodePro := grpPro || bool(node.Pro) || bool(node.PremiumOnly)
+				if !isPremium && nodePro {
+					continue
+				}
 				if node.Hostname == "" && node.IP2 == "" && node.IP == "" && grp.WGEndpoint == "" {
 					continue
 				}
 				out = append(out, ServerNode{
-					Hostname:   fallbackStr(node.Hostname, loc.DNSHostname),
-					WGEndpoint: grp.WGEndpoint,
-					OVPNX509:   fallbackStr(grp.OVPNX509, node.Hostname),
-					IP:         node.IP,
-					IP2:        node.IP2,
-					IP3:        node.IP3,
-					City:       grp.City,
-					Location:   loc.Name,
-					Country:    strings.ToUpper(strings.TrimSpace(loc.CountryCode)),
-					ProOnly:    proOnly,
-					P2P:        loc.P2P == 1,
-					WGPubKey:   grp.WGPubKey,
-					WGPort:     443,
+					Hostname:    fallbackStr(node.Hostname, dnsHost),
+					DNSHostname: dnsHost,
+					WGEndpoint:  grp.WGEndpoint,
+					OVPNX509:    fallbackStr(grp.OVPNX509, node.Hostname),
+					IP:          node.IP,
+					IP2:         node.IP2,
+					IP3:         node.IP3,
+					City:        grp.City,
+					Location:    loc.Name,
+					Country:     strings.ToUpper(strings.TrimSpace(loc.CountryCode)),
+					ProOnly:     nodePro,
+					P2P:         bool(loc.P2P),
+					WGPubKey:    grp.WGPubKey,
+					WGPort:      443,
 				})
 				break // one primary healthy gateway per city group keeps server list clean and fast
 			}
@@ -1012,16 +1167,16 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 		return []profiles.Profile{cp}
 	}
 	proto := NormalizeProtocol(rawProto)
-	port := rawPort
-	if port <= 0 {
-		port = DefaultPortForProtocol(proto)
-	}
+	port := NormalizePortForProtocol(proto, rawPort)
 	localAddrs := acc.WGAllowedIPs
 	if len(localAddrs) == 0 {
 		localAddrs = []string{"100.64.0.2/32"}
 	}
 	var out []profiles.Profile
 	for _, node := range acc.Nodes {
+		if !acc.IsPremium && node.ProOnly {
+			continue
+		}
 		title := strings.TrimSpace(strings.TrimSpace(node.Location) + " · " + strings.TrimSpace(node.City))
 		title = strings.Trim(title, " ·")
 		if title == "" {
@@ -1031,7 +1186,7 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 
 		switch proto {
 		case ProtocolIKEv2:
-			remoteHost := fallbackStr(node.OVPNX509, node.Hostname)
+			remoteHost := ikeRemoteHostname(node)
 			remoteIP := fallbackStr(node.IP, fallbackStr(node.IP2, node.Hostname))
 			if remoteHost == "" && remoteIP == "" {
 				continue
@@ -1209,4 +1364,150 @@ func fallbackStr(primary, secondary string) string {
 		return strings.TrimSpace(primary)
 	}
 	return strings.TrimSpace(secondary)
+}
+
+// ProtocolProbeResult captures the reachability and latency of one official
+// Windscribe (protocol, port) candidate on a target server node.
+type ProtocolProbeResult struct {
+	Protocol  string `json:"protocol"`
+	Port      int    `json:"port"`
+	OK        bool   `json:"ok"`
+	LatencyMs int    `json:"latency_ms"`
+}
+
+// ProtocolProbeReport summarizes a live Windscribe protocol/port scan.
+type ProtocolProbeReport struct {
+	NodeName     string                `json:"node_name"`
+	NodeHostname string                `json:"node_hostname"`
+	BestProtocol string                `json:"best_protocol,omitempty"`
+	BestPort     int                   `json:"best_port,omitempty"`
+	BestMs       int                   `json:"best_ms,omitempty"`
+	Results      []ProtocolProbeResult `json:"results"`
+}
+
+// SelectProbeNode picks the first unlocked node (or the node matching profileID/hostname)
+// for probing Windscribe protocols and ports.
+func SelectProbeNode(acc Account, targetHint string) (ServerNode, bool) {
+	hint := strings.TrimSpace(targetHint)
+	var fallback *ServerNode
+	for i := range acc.Nodes {
+		n := &acc.Nodes[i]
+		if !acc.IsPremium && n.ProOnly {
+			continue
+		}
+		if fallback == nil {
+			fallback = n
+		}
+		if hint != "" {
+			key := sanitizeID(fallbackStr(n.Hostname, fallbackStr(n.IP2, n.IP)))
+			if strings.EqualFold(n.Hostname, hint) ||
+				strings.EqualFold(n.DNSHostname, hint) ||
+				strings.Contains(strings.ToLower(hint), key) {
+				return *n, true
+			}
+		}
+	}
+	if fallback != nil {
+		return *fallback, true
+	}
+	return ServerNode{}, false
+}
+
+// ProbeProtocols tests Windscribe's official (protocol, port) combinations
+// against the selected unlocked node using probeFn (bounded concurrency) and
+// returns ranked results with the fastest working combination first.
+func ProbeProtocols(
+	ctx context.Context,
+	acc Account,
+	node ServerNode,
+	probeFn func(context.Context, profiles.Profile) int,
+) ProtocolProbeReport {
+	title := strings.TrimSpace(strings.TrimSpace(node.Location) + " · " + strings.TrimSpace(node.City))
+	title = strings.Trim(title, " ·")
+	if title == "" {
+		title = fallbackStr(node.Hostname, node.IP2)
+	}
+	report := ProtocolProbeReport{
+		NodeName:     title,
+		NodeHostname: fallbackStr(node.Hostname, node.DNSHostname),
+	}
+	if probeFn == nil {
+		return report
+	}
+
+	singleAcc := acc
+	singleAcc.Nodes = []ServerNode{node}
+
+	type candidate struct {
+		proto string
+		port  int
+		prof  profiles.Profile
+	}
+	var cands []candidate
+	for _, proto := range []string{ProtocolIKEv2, ProtocolOpenVPNTCP, ProtocolWireGuard, ProtocolOpenVPNUDP} {
+		for _, port := range ValidPortsForProtocol(proto) {
+			built := BuildProfilesForProtocol(singleAcc, proto, port)
+			if len(built) == 0 {
+				continue
+			}
+			cands = append(cands, candidate{
+				proto: proto,
+				port:  port,
+				prof:  built[0],
+			})
+		}
+	}
+	if len(cands) == 0 {
+		return report
+	}
+
+	results := make([]ProtocolProbeResult, len(cands))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, c := range cands {
+		wg.Add(1)
+		go func(idx int, cand candidate) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				results[idx] = ProtocolProbeResult{Protocol: cand.proto, Port: cand.port, OK: false, LatencyMs: -1}
+				return
+			}
+			perTimeout := 3500 * time.Millisecond
+			if cand.proto == ProtocolWireGuard {
+				perTimeout = 5 * time.Second
+			} else if cand.proto == ProtocolOpenVPNUDP {
+				perTimeout = 5500 * time.Millisecond
+			}
+			pctx, cancel := context.WithTimeout(ctx, perTimeout)
+			rtt := probeFn(pctx, cand.prof)
+			cancel()
+			results[idx] = ProtocolProbeResult{
+				Protocol:  cand.proto,
+				Port:      cand.port,
+				OK:        rtt > 0,
+				LatencyMs: rtt,
+			}
+		}(i, c)
+	}
+	wg.Wait()
+
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].OK != results[j].OK {
+			return results[i].OK
+		}
+		if results[i].OK && results[j].OK && results[i].LatencyMs != results[j].LatencyMs {
+			return results[i].LatencyMs < results[j].LatencyMs
+		}
+		return false
+	})
+	report.Results = results
+	if len(results) > 0 && results[0].OK {
+		report.BestProtocol = results[0].Protocol
+		report.BestPort = results[0].Port
+		report.BestMs = results[0].LatencyMs
+	}
+	return report
 }

@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
 )
 
@@ -255,10 +258,7 @@ func (s *dashboardServer) handleWindscribeProtocol(w http.ResponseWriter, r *htt
 		return
 	}
 	proto := windscribe.NormalizeProtocol(in.Protocol)
-	port := in.Port
-	if port <= 0 {
-		port = windscribe.DefaultPortForProtocol(proto)
-	}
+	port := windscribe.NormalizePortForProtocol(proto, in.Port)
 	cfg := s.d.config()
 	cfg.WindscribeProtocol = proto
 	cfg.WindscribePort = port
@@ -351,4 +351,51 @@ func (s *dashboardServer) handleWindscribeDelete(w http.ResponseWriter, r *http.
 		return
 	}
 	s.writeWindscribeState(w, cfg, added)
+}
+
+var windscribeProtocolProbeFn = func(ctx context.Context, prof profiles.Profile) int {
+	return profiles.PingProfile(ctx, prof, "")
+}
+
+func (s *dashboardServer) handleWindscribeProbeProtocols(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProfileID string `json:"profile_id"`
+		Hostname  string `json:"hostname"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if !readJSON(w, r, &in) {
+			return
+		}
+	}
+	cfg := s.d.config()
+	var active *windscribe.Account
+	if cfg.ActiveWindscribeID != "" {
+		active = findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID)
+	}
+	if active == nil && len(cfg.WindscribeAccounts) > 0 {
+		active = &cfg.WindscribeAccounts[0]
+	}
+	if active == nil {
+		writeError(w, http.StatusBadRequest, "no active windscribe account")
+		return
+	}
+	hint := strings.TrimSpace(in.Hostname)
+	if hint == "" {
+		hint = strings.TrimSpace(in.ProfileID)
+	}
+	node, ok := windscribe.SelectProbeNode(*active, hint)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "no unlocked windscribe servers available")
+		return
+	}
+	// Register WG public key once on the target node before probing WG ports.
+	if active.SessionAuthHash != "" && active.WGPublicKey != "" && node.Hostname != "" {
+		wgCtx, wgCancel := context.WithTimeout(r.Context(), 4*time.Second)
+		_ = s.windscribeClient().ConnectWireGuardNode(wgCtx, *active, node.Hostname, active.ID)
+		wgCancel()
+	}
+	probeCtx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
+	defer cancel()
+	report := windscribe.ProbeProtocols(probeCtx, *active, node, windscribeProtocolProbeFn)
+	writeJSON(w, http.StatusOK, report)
 }

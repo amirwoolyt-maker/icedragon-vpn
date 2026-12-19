@@ -131,6 +131,7 @@ func TestLoginServerListAndMultiAccountSwitch(t *testing.T) {
 						"country_code": "DE",
 						"status":       status1,
 						"premium_only": 0,
+						"dns_hostname": "de-001.windscribe.com",
 						"groups": []map[string]any{
 							{
 								"city":        "Frankfurt",
@@ -139,7 +140,7 @@ func TestLoginServerListAndMultiAccountSwitch(t *testing.T) {
 								"wg_endpoint": "fra-wg.whiskergalaxy.com",
 								"ovpn_x509":   "fra.windscribe.com",
 								"nodes": []map[string]any{
-									{"hostname": "de-fra.windscribe.com", "ip": "198.51.100.9", "ip2": "198.51.100.10"},
+									{"hostname": "fra-12.windscribe.com", "ip": "198.51.100.9", "ip2": "198.51.100.10"},
 								},
 							},
 						},
@@ -231,9 +232,9 @@ func TestLoginServerListAndMultiAccountSwitch(t *testing.T) {
 		t.Fatalf("expected decoded IKEv2 creds, got user=%q pass=%q", freeAcc.IKEv2Username, freeAcc.IKEv2Password)
 	}
 
-	// Protocol switching (IKEv2-500, WireGuard-443, OpenVPN UDP/TCP)
+	// Protocol switching (IKEv2-500 must use dns_hostname SAN, never raw ovpn_x509)
 	ikeProfs := BuildProfilesForProtocol(freeAcc, ProtocolIKEv2, 500)
-	if len(ikeProfs) != 1 || ikeProfs[0].Protocol != profiles.ProtoIKEv2 || ikeProfs[0].Port != 500 || ikeProfs[0].Server != "fra.windscribe.com" {
+	if len(ikeProfs) != 1 || ikeProfs[0].Protocol != profiles.ProtoIKEv2 || ikeProfs[0].Port != 500 || ikeProfs[0].Server != "de-001.windscribe.com" {
 		t.Fatalf("unexpected IKEv2 profiles: %+v", ikeProfs)
 	}
 	ovProfs := BuildProfilesForProtocol(freeAcc, ProtocolOpenVPNTCP, 443)
@@ -334,5 +335,101 @@ func TestWindscribeVersionAndSessionHashSanitization(t *testing.T) {
 	}
 	if gotServerConfigHash != "clean:hash123" {
 		t.Fatalf("ServerConfigs session_auth_hash = %q, want clean:hash123", gotServerConfigHash)
+	}
+}
+
+func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
+	// Legacy cached node without DNSHostname must derive -ike SAN from city node hostname,
+	// never using raw ovpn_x509 (which caused x509 SAN mismatch on Android).
+	legacy := ServerNode{
+		Hostname: "osl-169.windscribe.com",
+		OVPNX509: "osl-169.windscribe.com",
+		IP:       "198.51.100.5",
+		Country:  "NO",
+		Location: "Norway",
+		City:     "Oslo",
+	}
+	if got := ikeRemoteHostname(legacy); got != "osl-169-ike.windscribe.com" {
+		t.Fatalf("ikeRemoteHostname(legacy) = %q, want osl-169-ike.windscribe.com", got)
+	}
+	withDNS := legacy
+	withDNS.DNSHostname = "no-016.windscribe.com"
+	if got := ikeRemoteHostname(withDNS); got != "no-016.windscribe.com" {
+		t.Fatalf("ikeRemoteHostname(withDNS) = %q, want no-016.windscribe.com", got)
+	}
+
+	// BuildProfilesForProtocol must strictly exclude ProOnly cached nodes on Free accounts.
+	freeAcc := Account{
+		ID:            "acc1",
+		Username:      "free",
+		IsPremium:     false,
+		IKEv2Username: "u",
+		IKEv2Password: "p",
+		Nodes: []ServerNode{
+			withDNS,
+			{Hostname: "tyo-01.windscribe.com", DNSHostname: "jp-001.windscribe.com", IP: "198.51.100.20", Country: "JP", Location: "Japan", ProOnly: true},
+		},
+	}
+	profs := BuildProfilesForProtocol(freeAcc, ProtocolIKEv2, 9999)
+	if len(profs) != 1 || profs[0].CountryCode != "NO" || profs[0].Port != 500 || profs[0].Server != "no-016.windscribe.com" {
+		t.Fatalf("expected only unlocked NO node normalized to IKEv2:500, got %+v", profs)
+	}
+
+	// Official port normalization checks.
+	if got := NormalizePortForProtocol(ProtocolIKEv2, 443); got != 500 {
+		t.Fatalf("ikev2 port 443 should normalize to 500, got %d", got)
+	}
+	if got := NormalizePortForProtocol(ProtocolIKEv2, 4500); got != 4500 {
+		t.Fatalf("ikev2 port 4500 should be valid, got %d", got)
+	}
+	if got := NormalizePortForProtocol(ProtocolWireGuard, 65142); got != 65142 {
+		t.Fatalf("wireguard port 65142 should be valid, got %d", got)
+	}
+	if got := NormalizePortForProtocol(ProtocolOpenVPNUDP, 54783); got != 54783 {
+		t.Fatalf("openvpn_udp port 54783 should be valid, got %d", got)
+	}
+	if got := NormalizePortForProtocol(ProtocolOpenVPNTCP, 8080); got != 8080 {
+		t.Fatalf("openvpn_tcp port 8080 should be valid, got %d", got)
+	}
+	if got := NormalizePortForProtocol(ProtocolOpenVPNTCP, 53); got != 443 {
+		t.Fatalf("openvpn_tcp port 53 should normalize to 443, got %d", got)
+	}
+
+	// FlexBool parsing in FetchLocations (string "1", bool true, group status != 1, force_disconnect).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"name":"FreeOk","country_code":"NO","status":1,"premium_only":0,"dns_hostname":"no-016.windscribe.com","groups":[
+				{"city":"Oslo","status":1,"pro":0,"nodes":[{"hostname":"osl-169.windscribe.com","ip":"198.51.100.1"}]},
+				{"city":"DownCity","status":2,"pro":0,"nodes":[{"hostname":"osl-170.windscribe.com","ip":"198.51.100.2"}]},
+				{"city":"ProCity","status":1,"pro":true,"nodes":[{"hostname":"osl-171.windscribe.com","ip":"198.51.100.3"}]},
+				{"city":"ForceDisc","status":1,"pro":0,"nodes":[{"hostname":"osl-172.windscribe.com","ip":"198.51.100.4","force_disconnect":"1"}]}
+			]},
+			{"name":"ProStr","country_code":"CH","status":1,"premium_only":"1","groups":[
+				{"city":"Zurich","status":1,"pro":0,"nodes":[{"hostname":"zrh-01.windscribe.com","ip":"198.51.100.5"}]}
+			]}
+		]}`))
+	}))
+	defer srv.Close()
+	cl := &Client{AssetsBase: srv.URL, HTTP: srv.Client()}
+	nodes, err := cl.FetchLocations(context.Background(), "h", false)
+	if err != nil {
+		t.Fatalf("FetchLocations failed: %v", err)
+	}
+	if len(nodes) != 1 || nodes[0].City != "Oslo" || nodes[0].DNSHostname != "no-016.windscribe.com" {
+		t.Fatalf("expected only unlocked healthy Oslo node, got %+v", nodes)
+	}
+
+	// ProbeProtocols ranks fastest reachable (protocol, port) first.
+	report := ProbeProtocols(context.Background(), freeAcc, withDNS, func(_ context.Context, p profiles.Profile) int {
+		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 4500 {
+			return 42
+		}
+		if p.Protocol == profiles.ProtoOpenVPN && p.OpenVPN != nil && p.OpenVPN.Network == "tcp" && p.Port == 443 {
+			return 115
+		}
+		return -1
+	})
+	if report.BestProtocol != ProtocolIKEv2 || report.BestPort != 4500 || report.BestMs != 42 {
+		t.Fatalf("unexpected probe report best: %+v", report)
 	}
 }

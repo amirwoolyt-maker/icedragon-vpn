@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"strings"
 )
 
 var (
@@ -290,6 +291,29 @@ func verifyCertificateChain(certificates []*x509.Certificate, roots *x509.CertPo
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	if err != nil {
+		var hostErr x509.HostnameError
+		if errors.As(err, &hostErr) {
+			var sample []string
+			for _, name := range hostErr.Certificate.DNSNames {
+				if strings.HasSuffix(strings.ToLower(name), ".windscribe.com") {
+					sample = append(sample, name)
+					if len(sample) >= 2 {
+						break
+					}
+				}
+			}
+			if len(sample) == 0 && len(hostErr.Certificate.DNSNames) > 0 {
+				limit := len(hostErr.Certificate.DNSNames)
+				if limit > 2 {
+					limit = 2
+				}
+				sample = append(sample, hostErr.Certificate.DNSNames[:limit]...)
+			}
+			if len(sample) > 0 {
+				return fmt.Errorf("responder certificate verification failed: hostname %q does not match certificate (expected e.g. %s)", hostErr.Host, strings.Join(sample, ", "))
+			}
+			return fmt.Errorf("responder certificate verification failed: hostname %q does not match certificate", hostErr.Host)
+		}
 		return fmt.Errorf("responder certificate verification failed: %w", err)
 	}
 	return nil

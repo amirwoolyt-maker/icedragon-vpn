@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -39,8 +40,10 @@ class WindscribeAccountsSection extends StatefulWidget {
 
 class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
   WindscribeState? _state;
+  WindscribeProbeReport? _probeReport;
   bool _loading = true;
   bool _busy = false;
+  bool _probing = false;
   String? _busyId;
 
   @override
@@ -177,6 +180,43 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
       }
     }
   }
+
+  Future<void> _probeProtocols() async {
+    if (_busy || _probing) return;
+    setState(() => _probing = true);
+    try {
+      final report = await widget.core.probeWindscribeProtocols(
+        profileId: widget.settings.stagedProfileId.startsWith('ws_')
+            ? widget.settings.stagedProfileId
+            : '',
+      );
+      if (!mounted) return;
+      setState(() => _probeReport = report);
+      final isFa = Localizations.localeOf(context).languageCode == 'fa';
+      final msg = report.bestProtocol.isNotEmpty
+          ? (isFa
+                ? 'بهترین نتیجه روی ${report.nodeName}: ${_protoLabel(report.bestProtocol)} · ${report.bestPort} (${report.bestMs} ms)'
+                : 'Best on ${report.nodeName}: ${_protoLabel(report.bestProtocol)} · ${report.bestPort} (${report.bestMs} ms)')
+          : (isFa
+                ? 'هیچ پروتکل/پورتی روی این اینترنت پاسخ نداد.'
+                : 'No Windscribe protocol/port responded on this network.');
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(msg)));
+    } on Exception catch (e) {
+      if (mounted) showError(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  static String _protoLabel(String id) => switch (id) {
+    'ikev2' => 'IKEv2',
+    'wireguard' => 'WireGuard',
+    'openvpn_udp' => 'OpenVPN UDP',
+    'openvpn_tcp' => 'OpenVPN TCP',
+    _ => id.toUpperCase(),
+  };
 
   Future<void> _selectProtocol(String protocol, int port) async {
     if (_busy) return;
@@ -357,8 +397,12 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
                 protocol: currentProto,
                 port: currentPort,
                 busy: _busy && _busyId == 'proto',
+                probing: _probing,
+                canProbe: accounts.isNotEmpty,
+                probeReport: _probeReport,
                 isFa: isFa,
                 onSelect: _selectProtocol,
+                onProbe: _probeProtocols,
               ),
             ],
             const SizedBox(height: 12),
@@ -415,15 +459,31 @@ class _WindscribeProtocolBar extends StatelessWidget {
     required this.protocol,
     required this.port,
     required this.busy,
+    required this.probing,
+    required this.canProbe,
+    required this.probeReport,
     required this.isFa,
     required this.onSelect,
+    required this.onProbe,
   });
 
   final String protocol;
   final int port;
   final bool busy;
+  final bool probing;
+  final bool canProbe;
+  final WindscribeProbeReport? probeReport;
   final bool isFa;
   final void Function(String protocol, int port) onSelect;
+  final VoidCallback onProbe;
+
+  static String _shortProto(String id) => switch (id) {
+    'ikev2' => 'IKEv2',
+    'wireguard' => 'WG',
+    'openvpn_udp' => 'OVPN UDP',
+    'openvpn_tcp' => 'OVPN TCP',
+    _ => id.toUpperCase(),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -437,11 +497,14 @@ class _WindscribeProtocolBar extends StatelessWidget {
     ];
     final portChoices = switch (protocol) {
       'ikev2' => const [500, 4500],
-      'wireguard' => const [443, 53, 1194, 80],
-      'openvpn_udp' => const [443, 1194, 53],
-      'openvpn_tcp' => const [443, 1194],
-      _ => const [500],
+      'wireguard' => const [443, 80, 53, 123, 1194, 65142],
+      'openvpn_udp' => const [443, 1194, 80, 53, 123, 54783],
+      'openvpn_tcp' => const [443, 1194, 80, 123, 587, 8080, 54783],
+      _ => const [500, 4500],
     };
+    final okResults = (probeReport?.results ?? const <WindscribeProbeResult>[])
+        .where((r) => r.ok)
+        .toList();
 
     return Container(
       key: const Key('windscribe_protocol_selector'),
@@ -510,12 +573,75 @@ class _WindscribeProtocolBar extends StatelessWidget {
                 ),
             ],
           ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('ws_probe_protocols_btn'),
+            onPressed: (!canProbe || busy || probing) ? null : onProbe,
+            icon: probing
+                ? const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.speed_rounded, size: 16),
+            label: Text(
+              probing
+                  ? (isFa
+                        ? 'در حال تست پروتکل‌ها و پورت‌ها…'
+                        : 'Testing protocols & ports…')
+                  : (isFa
+                        ? 'تست بهترین پروتکل و پورت'
+                        : 'Find Best Protocol & Port'),
+            ),
+          ),
+          if (probeReport != null) ...[
+            const SizedBox(height: 6),
+            if (okResults.isEmpty)
+              Text(
+                isFa
+                    ? 'روی سرور ${probeReport!.nodeName} هیچ پورتی پاسخ نداد.'
+                    : 'No protocol/port responded on ${probeReport!.nodeName}.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  color: scheme.onSurfaceVariant,
+                ),
+              )
+            else ...[
+              Text(
+                isFa
+                    ? 'نتایج روی ${probeReport!.nodeName} (برای انتخاب بزنید):'
+                    : 'Reachable on ${probeReport!.nodeName} (tap to select):',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final r in okResults.take(8))
+                    ActionChip(
+                      key: Key('ws_probe_chip_${r.protocol}_${r.port}'),
+                      avatar: r.protocol == probeReport!.bestProtocol &&
+                              r.port == probeReport!.bestPort
+                          ? Icon(Icons.bolt_rounded, size: 14, color: scheme.primary)
+                          : null,
+                      label: Text(
+                        '${_shortProto(r.protocol)} · ${r.port} (${r.latencyMs}ms)',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onPressed: busy ? null : () => onSelect(r.protocol, r.port),
+                    ),
+                ],
+              ),
+            ],
+          ],
           if (protocol == 'ikev2') ...[
             const SizedBox(height: 6),
             Text(
               isFa
-                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500 یا 4500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500/4500 بسته بود، به WireGuard (443) یا OpenVPN تغییر دهید.'
-                  : 'Default IKEv2 (UDP 500/4500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500/4500, switch to WireGuard (443) or OpenVPN.',
+                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500 یا 4500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500/4500 بسته بود، از دکمه «تست بهترین پروتکل و پورت» کمک بگیرید.'
+                  : 'Default IKEv2 (UDP 500/4500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500/4500, use Find Best Protocol & Port.',
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
                 color: scheme.onSurfaceVariant,
@@ -730,18 +856,51 @@ Future<WindscribeState?> showWindscribeAddAccountDialog(
   );
 }
 
+/// Reads pixel dimensions synchronously from a PNG IHDR chunk, falling back
+/// to [fallback] if bytes are not a valid PNG header.
+@visibleForTesting
+Size readWindscribePngSize(Uint8List bytes, Size fallback) {
+  if (bytes.length >= 24 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A &&
+      bytes[12] == 0x49 && // I
+      bytes[13] == 0x48 && // H
+      bytes[14] == 0x44 && // D
+      bytes[15] == 0x52) { // R
+    final data = ByteData.sublistView(bytes, 16, 24);
+    final w = data.getUint32(0, Endian.big);
+    final h = data.getUint32(4, Endian.big);
+    if (w > 0 && h > 0) {
+      return Size(w.toDouble(), h.toDouble());
+    }
+  }
+  return fallback;
+}
+
 class _WindscribeCaptchaData {
   _WindscribeCaptchaData({
     required this.token,
     required this.backgroundBytes,
     required this.sliderBytes,
     required this.top,
+    required this.bgSize,
+    required this.sliderSize,
   });
 
   final String token;
   final Uint8List backgroundBytes;
   final Uint8List sliderBytes;
   final int top;
+  final Size bgSize;
+  final Size sliderSize;
+
+  double get maxSlidePx => math.max(0.0, bgSize.width - sliderSize.width);
 }
 
 class _WindscribeAddDialog extends StatefulWidget {
@@ -763,6 +922,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
   bool _need2Fa = false;
   bool _busy = false;
   String? _err;
+  bool _errIsNotice = false;
 
   // Interactive human CAPTCHA state when Windscribe asks for slider verification
   _WindscribeCaptchaData? _captcha;
@@ -795,15 +955,16 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
           sessionAuthHash: _sessionCtrl.text.trim(),
         );
       } else {
-        final solX = withCaptcha && _captcha != null
-            ? (_sliderNorm * (274 - 44)).round().toString()
+        final cap = _captcha;
+        final solX = withCaptcha && cap != null
+            ? (_sliderNorm * cap.maxSlidePx).round().toString()
             : '';
         st = await widget.core.windscribeLogin(
           username: _userCtrl.text.trim(),
           password: _passCtrl.text,
           twoFa: _twoFaCtrl.text.trim(),
           label: _labelCtrl.text.trim(),
-          captchaToken: withCaptcha ? (_captcha?.token ?? '') : '',
+          captchaToken: withCaptcha ? (cap?.token ?? '') : '',
           captchaSolution: solX,
           captchaTrailX: withCaptcha ? List<double>.from(_trailX) : const [],
           captchaTrailY: withCaptcha ? List<double>.from(_trailY) : const [],
@@ -823,17 +984,22 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
             try {
               final bgBytes = base64Decode(bgStr);
               final slBytes = base64Decode(slStr);
+              final bgSize = readWindscribePngSize(bgBytes, const Size(274, 150));
+              final slSize = readWindscribePngSize(slBytes, const Size(44, 44));
               setState(() {
                 _captcha = _WindscribeCaptchaData(
                   token: tok,
                   backgroundBytes: bgBytes,
                   sliderBytes: slBytes,
                   top: top,
+                  bgSize: bgSize,
+                  sliderSize: slSize,
                 );
                 _sliderNorm = 0;
                 _trailX.clear();
                 _trailY.clear();
                 _err = e.message;
+                _errIsNotice = true;
               });
               return;
             } on FormatException {
@@ -849,10 +1015,16 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
           }
           _captcha = null;
           _err = e.message;
+          _errIsNotice = false;
         });
       }
     } on Exception catch (e) {
-      if (mounted) setState(() => _err = e.toString());
+      if (mounted) {
+        setState(() {
+          _err = e.toString();
+          _errIsNotice = false;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -962,54 +1134,80 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                 ],
                 if (cap != null) ...[
                   const SizedBox(height: 12),
-                  LayoutBuilder(
-                    builder: (context, box) {
-                      final w = math.min(274.0, box.maxWidth);
-                      final sliderX = _sliderNorm * (w - 44);
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: SizedBox(
-                              width: w,
-                              child: Stack(
-                                children: [
-                                  Image.memory(
-                                    cap.backgroundBytes,
-                                    width: w,
-                                    fit: BoxFit.fitWidth,
-                                  ),
-                                  Positioned(
-                                    left: sliderX,
-                                    top: (cap.top * (w / 274.0)).clamp(0.0, 180.0),
-                                    child: Image.memory(
-                                      cap.sliderBytes,
-                                      width: 44 * (w / 274.0),
+                  Directionality(
+                    key: const Key('windscribe_captcha_ltr'),
+                    textDirection: TextDirection.ltr,
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final availW = box.maxWidth.isFinite
+                            ? box.maxWidth
+                            : cap.bgSize.width;
+                        final displayW = math.min(cap.bgSize.width, availW);
+                        final scale = displayW / cap.bgSize.width;
+                        final displayH = cap.bgSize.height * scale;
+                        final slW = cap.sliderSize.width * scale;
+                        final slH = cap.sliderSize.height * scale;
+                        final maxLeft = math.max(0.0, displayW - slW);
+                        final maxTop = math.max(0.0, displayH - slH);
+                        final sliderX = _sliderNorm * maxLeft;
+                        final sliderTop = (cap.top * scale).clamp(0.0, maxTop);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: SizedBox(
+                                width: displayW,
+                                height: displayH,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Positioned.fill(
+                                      child: Image.memory(
+                                        cap.backgroundBytes,
+                                        fit: BoxFit.fill,
+                                        gaplessPlayback: true,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                    Positioned(
+                                      key: const Key('windscribe_captcha_piece'),
+                                      left: sliderX,
+                                      top: sliderTop,
+                                      width: slW,
+                                      height: slH,
+                                      child: Image.memory(
+                                        cap.sliderBytes,
+                                        fit: BoxFit.fill,
+                                        gaplessPlayback: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                          Slider(
-                            value: _sliderNorm,
-                            onChanged: _busy
-                                ? null
-                                : (v) {
-                                    setState(() => _sliderNorm = v);
-                                    if (_trailX.length < 50) {
-                                      _trailX.add(v * (274.0 - 44.0));
-                                      _trailY.add(cap.top.toDouble());
-                                    }
-                                  },
-                            onChangeEnd: _busy
-                                ? null
-                                : (_) => _submit(withCaptcha: true),
-                          ),
-                        ],
-                      );
-                    },
+                            SizedBox(
+                              width: displayW,
+                              child: Slider(
+                                key: const Key('windscribe_captcha_slider'),
+                                value: _sliderNorm,
+                                onChanged: _busy
+                                    ? null
+                                    : (v) {
+                                        setState(() => _sliderNorm = v);
+                                        if (_trailX.length < 50) {
+                                          _trailX.add(v * cap.maxSlidePx);
+                                          _trailY.add(cap.top.toDouble());
+                                        }
+                                      },
+                                onChangeEnd: _busy
+                                    ? null
+                                    : (_) => _submit(withCaptcha: true),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ],
               ] else ...[
@@ -1027,10 +1225,33 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
               ],
               if (_err != null) ...[
                 const SizedBox(height: 10),
-                Text(
-                  _err!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                if (_errIsNotice)
+                  Container(
+                    key: const Key('windscribe_captcha_notice'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _err!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    _err!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
               ],
             ],
           ),
