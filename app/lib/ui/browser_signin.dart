@@ -629,22 +629,16 @@ class _WindscribeBrowserSignInPageState
       if (m && m[1]) emit(m[1]);
     } catch (_) {}
   }
-  function scanEnv() {
-    try { scanText(document.cookie || ''); } catch (_) {}
-    try {
-      for (var i = 0; i < localStorage.length; i++) {
-        var k = localStorage.key(i) || '';
-        if (k.indexOf('session') !== -1 || k.indexOf('auth') !== -1) {
-          scanText(k + '=' + (localStorage.getItem(k) || ''));
-        }
-      }
-    } catch (_) {}
-  }
   var origFetch = window.fetch;
   if (origFetch) {
     window.fetch = function() {
       return origFetch.apply(this, arguments).then(function(res) {
-        try { res.clone().text().then(scanText); } catch (_) {}
+        try {
+          var u = String((res && res.url) || '');
+          if (u.indexOf('/login') !== -1 || u.indexOf('/Session') !== -1 || u.indexOf('/AuthToken') !== -1) {
+            res.clone().text().then(scanText);
+          }
+        } catch (_) {}
         return res;
       });
     };
@@ -652,13 +646,23 @@ class _WindscribeBrowserSignInPageState
   var origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function() {
     this.addEventListener('load', function() {
-      try { scanText(this.responseText || ''); } catch (_) {}
+      try {
+        var u = String(this.responseURL || '');
+        if (u.indexOf('/login') !== -1 || u.indexOf('/Session') !== -1 || u.indexOf('/AuthToken') !== -1) {
+          scanText(this.responseText || '');
+        }
+      } catch (_) {}
     });
     return origSend.apply(this, arguments);
   };
-  setInterval(scanEnv, 1200);
 })();
 ''';
+
+  static const String _clearStorageJs =
+      '(function(){'
+      'try{localStorage.clear();}catch(_){}'
+      'try{sessionStorage.clear();}catch(_){}'
+      '})();';
 
   @override
   void initState() {
@@ -732,6 +736,7 @@ class _WindscribeBrowserSignInPageState
             }
           });
           await c.clearCookies();
+          await c.executeScript(_clearStorageJs);
           await c.loadUrl(_loginUrl);
         } catch (_) {
           await _messages?.cancel();
@@ -790,6 +795,7 @@ class _WindscribeBrowserSignInPageState
           );
         await wf.WebViewCookieManager().clearCookies();
         await c.clearCache();
+        await c.clearLocalStorage();
         await c.loadRequest(Uri.parse(_loginUrl));
         if (!mounted) return;
         setState(() => _view = c);
@@ -819,6 +825,38 @@ class _WindscribeBrowserSignInPageState
         });
       }
     }
+  }
+
+  Future<void> _switchAccount() async {
+    if (_completing) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      if (Platform.isWindows && _windows != null) {
+        await _windows!.executeScript(_clearStorageJs);
+        await _windows!.clearCookies();
+        await _windows!.loadUrl('https://windscribe.com/logout');
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+        if (!mounted || _windows == null) return;
+        await _windows!.clearCookies();
+        await _windows!.loadUrl(_loginUrl);
+      } else if (_view != null) {
+        await _view!.runJavaScript(_clearStorageJs);
+        await wf.WebViewCookieManager().clearCookies();
+        await _view!.clearCache();
+        await _view!.clearLocalStorage();
+        await _view!.loadRequest(Uri.parse('https://windscribe.com/logout'));
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+        if (!mounted || _view == null) return;
+        await wf.WebViewCookieManager().clearCookies();
+        await _view!.loadRequest(Uri.parse(_loginUrl));
+      }
+    } catch (_) {
+      // Best-effort clear; still reload login URL below.
+    }
+    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _probeManualSession() async {
@@ -866,6 +904,12 @@ class _WindscribeBrowserSignInPageState
           isFa ? 'ورود با وب (ویندسکرایب)' : 'Windscribe Web Sign-in',
         ),
         actions: [
+          IconButton(
+            key: const Key('windscribe_web_logout_btn'),
+            tooltip: isFa ? 'خروج / ورود با اکانت دیگر' : 'Switch account',
+            onPressed: _completing ? null : _switchAccount,
+            icon: const Icon(Icons.logout_rounded, size: 19),
+          ),
           TextButton.icon(
             onPressed: _completing ? null : _probeManualSession,
             icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
