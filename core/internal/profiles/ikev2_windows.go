@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !with_gvisor
 
 package profiles
 
@@ -8,6 +8,7 @@ import (
 	"net"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
@@ -73,17 +74,22 @@ Add-VpnConnection -Name $name -ServerAddress $srv -TunnelType IKEv2 -Authenticat
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	// Disconnect any stale previous session cleanly first.
-	_ = exec.CommandContext(dialCtx, "rasdial", windowsIKEv2ConnName, "/DISCONNECT").Run()
+	hideCmd := func(c *exec.Cmd) *exec.Cmd {
+		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		return c
+	}
 
-	cmd := exec.CommandContext(dialCtx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	// Disconnect any stale previous session cleanly first.
+	_ = hideCmd(exec.CommandContext(dialCtx, "rasdial", windowsIKEv2ConnName, "/DISCONNECT")).Run()
+
+	cmd := hideCmd(exec.CommandContext(dialCtx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("profiles: Windows IKEv2 setup failed (%v: %s) — switch Windscribe protocol to WireGuard or OpenVPN if IKEv2 is restricted", err, strings.TrimSpace(string(out)))
 	}
 
-	dialOut, err := exec.CommandContext(dialCtx, "rasdial", windowsIKEv2ConnName, p.IKEv2.Username, p.IKEv2.Password).CombinedOutput()
+	dialOut, err := hideCmd(exec.CommandContext(dialCtx, "rasdial", windowsIKEv2ConnName, p.IKEv2.Username, p.IKEv2.Password)).CombinedOutput()
 	if err != nil {
-		_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "Remove-VpnConnection -Name 'IceDragon-Windscribe-IKEv2' -Force -ErrorAction SilentlyContinue").Run()
+		_ = hideCmd(exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "Remove-VpnConnection -Name 'IceDragon-Windscribe-IKEv2' -Force -ErrorAction SilentlyContinue")).Run()
 		return nil, fmt.Errorf("profiles: Windscribe IKEv2 (UDP 500) dial failed (%s) — switch Windscribe protocol to WireGuard (443) or OpenVPN", strings.TrimSpace(string(dialOut)))
 	}
 
@@ -96,8 +102,8 @@ Add-VpnConnection -Name $name -ServerAddress $srv -TunnelType IKEv2 -Authenticat
 		dialer:  &osDirectDialer{},
 		timeout: timeout,
 		closeFn: func() error {
-			_ = exec.Command("rasdial", windowsIKEv2ConnName, "/DISCONNECT").Run()
-			_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "Remove-VpnConnection -Name 'IceDragon-Windscribe-IKEv2' -Force -ErrorAction SilentlyContinue").Run()
+			_ = hideCmd(exec.Command("rasdial", windowsIKEv2ConnName, "/DISCONNECT")).Run()
+			_ = hideCmd(exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", "Remove-VpnConnection -Name 'IceDragon-Windscribe-IKEv2' -Force -ErrorAction SilentlyContinue")).Run()
 			return nil
 		},
 	}, nil

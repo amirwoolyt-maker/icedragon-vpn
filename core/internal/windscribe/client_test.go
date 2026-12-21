@@ -1,6 +1,8 @@
 package windscribe
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -431,5 +433,48 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 	})
 	if report.BestProtocol != ProtocolIKEv2 || report.BestPort != 500 || report.BestMs != 42 {
 		t.Fatalf("unexpected probe report best: %+v", report)
+	}
+}
+
+func TestExtractOVPNTemplateFormats(t *testing.T) {
+	sampleOVPN := "cipher AES-256-GCM\nauth SHA512\n<ca>\n-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n</ca>\n"
+
+	// 1. Raw template without remote/dev/proto
+	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleOVPN))
+	}))
+	defer rawSrv.Close()
+	acc := Account{SessionAuthHash: "h"}
+	if err := (&Client{APIBase: rawSrv.URL, HTTP: rawSrv.Client()}).fetchOVPNTemplate(context.Background(), &acc); err != nil {
+		t.Fatalf("raw template failed: %v", err)
+	}
+	if !strings.Contains(acc.OVPNCA, "FAKE") {
+		t.Fatalf("expected CA extracted from raw template, got %q", acc.OVPNCA)
+	}
+
+	// 2. JSON envelope with base64-encoded config
+	b64 := base64.StdEncoding.EncodeToString([]byte(sampleOVPN))
+	jsonText, err := extractOVPNTemplateText([]byte(`{"data":{"config":"` + b64 + `"}}`))
+	if err != nil || !strings.Contains(jsonText, "<ca>") {
+		t.Fatalf("JSON base64 unwrap failed: err=%v text=%q", err, jsonText)
+	}
+
+	// 3. JSON API error must surface clearly (not "no recognized proxy/VPN configuration found")
+	if _, err := extractOVPNTemplateText([]byte(`{"errorCode":700,"errorMessage":"Invalid session"}`)); err == nil || !strings.Contains(err.Error(), "Invalid session") {
+		t.Fatalf("expected clear JSON API error, got %v", err)
+	}
+
+	// 4. ZIP archive containing an .ovpn template
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	fw, err := zw.Create("windscribe.ovpn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte(sampleOVPN))
+	_ = zw.Close()
+	zipText, err := extractOVPNTemplateText(zb.Bytes())
+	if err != nil || !strings.Contains(zipText, "<ca>") {
+		t.Fatalf("ZIP unwrap failed: err=%v text=%q", err, zipText)
 	}
 }

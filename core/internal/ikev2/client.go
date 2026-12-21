@@ -37,7 +37,12 @@ func (client *Client) Start(ctx context.Context) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	var conn *net.UDPConn
+	if client.Config.ListenUDP != nil {
+		conn, err = client.Config.ListenUDP(routeTarget)
+	} else {
+		conn, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ikev2: bind UDP: %w", err)
 	}

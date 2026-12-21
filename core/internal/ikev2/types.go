@@ -30,6 +30,9 @@ type Config struct {
 	NATTPort    int
 	DirectNATT  bool
 	ResolveIPv4 func(ctx context.Context, host string) (net.IP, error)
+	// ListenUDP optionally binds the initiator UDP socket (e.g. via egress.ListenUDP
+	// so Android VpnService.protect / Windows IP_UNICAST_IF bypass the TUN interface).
+	ListenUDP func(dst *net.UDPAddr) (*net.UDPConn, error)
 
 	// LocalID is sent in IDi. RemoteID is the expected responder identity.
 	LocalID  string

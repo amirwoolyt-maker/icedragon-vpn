@@ -41,6 +41,8 @@ import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -369,6 +371,22 @@ class MainActivity : FlutterActivity() {
                             onMain,
                             done,
                         )
+                    }
+                }
+                // Clears all WebView cookies and DOM/WebStorage (localStorage,
+                // IndexedDB, WebSQL) so multi-account web sign-ins start fresh.
+                "clearWebViewData" -> {
+                    main.post {
+                        runCatching { WebStorage.getInstance().deleteAllData() }
+                        runCatching {
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies {
+                                runCatching { cm.flush() }
+                                result.success(true)
+                            }
+                        }.onFailure {
+                            result.success(false)
+                        }
                     }
                 }
                 // Saves a file (a backup) where the user picks, with the

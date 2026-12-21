@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/ikev2"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/resolver"
 	"github.com/sagernet/gvisor/pkg/buffer"
@@ -55,6 +56,14 @@ func buildIKEv2ClientConfig(p Profile, opts EngineOptions) (ikev2.Config, error)
 		IKEPort:    ikePort,
 		NATTPort:   nattPort,
 		DirectNATT: directNATT,
+		ListenUDP: func(dst *net.UDPAddr) (*net.UDPConn, error) {
+			if dst != nil {
+				if addr, ok := netip.AddrFromSlice(dst.IP); ok {
+					return egress.ListenUDP(addr.Unmap())
+				}
+			}
+			return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+		},
 		ResolveIPv4: func(rctx context.Context, host string) (net.IP, error) {
 			addrs, err := resolver.LookupNetIP(rctx, host)
 			if err != nil {

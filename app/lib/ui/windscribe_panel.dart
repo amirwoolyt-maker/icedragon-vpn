@@ -10,6 +10,7 @@ import '../core/core_api.dart';
 import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../l10n/app_localizations.dart';
+import '../platform.dart';
 import 'achaemenid_symbols.dart';
 import 'browser_signin.dart';
 import 'persian_theme_widgets.dart';
@@ -1220,6 +1221,19 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                         : 'Windscribe session_auth_hash',
                     hintText: 'e.g. a1b2c3d4:...',
                     border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => openUrl('https://windscribe.com/myaccount'),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: Text(
+                      isFa
+                          ? 'باز کردن حساب ویندسکرایب در مرورگر'
+                          : 'Open Windscribe account in browser',
+                    ),
                   ),
                 ),
               ],

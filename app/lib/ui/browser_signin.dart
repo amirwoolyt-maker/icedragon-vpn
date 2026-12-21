@@ -793,6 +793,9 @@ class _WindscribeBrowserSignInPageState
               },
             ),
           );
+        if (Platform.isAndroid) {
+          await AndroidCore.clearWebViewData();
+        }
         await wf.WebViewCookieManager().clearCookies();
         await c.clearCache();
         await c.clearLocalStorage();
@@ -844,12 +847,18 @@ class _WindscribeBrowserSignInPageState
         await _windows!.loadUrl(_loginUrl);
       } else if (_view != null) {
         await _view!.runJavaScript(_clearStorageJs);
+        if (Platform.isAndroid) {
+          await AndroidCore.clearWebViewData();
+        }
         await wf.WebViewCookieManager().clearCookies();
         await _view!.clearCache();
         await _view!.clearLocalStorage();
         await _view!.loadRequest(Uri.parse('https://windscribe.com/logout'));
         await Future<void>.delayed(const Duration(milliseconds: 900));
         if (!mounted || _view == null) return;
+        if (Platform.isAndroid) {
+          await AndroidCore.clearWebViewData();
+        }
         await wf.WebViewCookieManager().clearCookies();
         await _view!.loadRequest(Uri.parse(_loginUrl));
       }

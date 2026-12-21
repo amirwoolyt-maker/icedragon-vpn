@@ -340,6 +340,18 @@ class AndroidCore {
       }) ??
       false;
 
+  /// Clears Android WebView cookies and origin storage (localStorage, IndexedDB)
+  /// so multi-account web sign-ins always start logged out.
+  static Future<void> clearWebViewData() async {
+    try {
+      await _channel.invokeMethod<bool>('clearWebViewData');
+    } on PlatformException {
+      // Best-effort clear.
+    } on MissingPluginException {
+      // Non-Android / unit test environment.
+    }
+  }
+
   /// Saves [bytes] as a file where the user picks, with the system's
   /// dialog; the file's name, or null when the user backed out.
   static Future<String?> saveFile(

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -122,11 +123,18 @@ func readWindowsAdapterStaticDNS(guid, stack string) (wasDHCP bool, servers []st
 
 func runNetsh(args ...string) error {
 	cmd := exec.Command("netsh", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("netsh %v: %w (%s)", args, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func runFlushDNS() {
+	cmd := exec.Command("ipconfig", "/flushdns")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	_ = cmd.Run()
 }
 
 func applyOSSystemDNS(servers []string) error {
@@ -222,7 +230,7 @@ func applyOSSystemDNS(servers []string) error {
 	if applied == 0 && firstErr != nil {
 		return firstErr
 	}
-	_ = exec.Command("ipconfig", "/flushdns").Run()
+	runFlushDNS()
 	return nil
 }
 
@@ -274,7 +282,7 @@ func clearOSSystemDNS() error {
 			}
 		}
 	}
-	_ = exec.Command("ipconfig", "/flushdns").Run()
+	runFlushDNS()
 	if firstErr == nil {
 		_ = os.Remove(backupFile)
 	} else {

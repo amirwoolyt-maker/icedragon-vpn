@@ -4,6 +4,8 @@
 package windscribe
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -818,6 +820,93 @@ func (c *Client) fetchServerCreds(ctx context.Context, bearer, protoType string)
 	return decodeB64(resp.Username), decodeB64(resp.Password), nil
 }
 
+// extractOVPNTemplateText unwraps Windscribe /ServerConfigs responses whether
+// returned as raw .ovpn text, a template lacking `remote`/`dev`/`proto`,
+// base64-encoded text, a ZIP archive, or a JSON envelope (`data.config`, etc.).
+func extractOVPNTemplateText(raw []byte) (string, error) {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
+	if len(trimmed) == 0 {
+		return "", errors.New("windscribe: /ServerConfigs returned empty body")
+	}
+	// 1. ZIP archive (PK\x03\x04) containing .ovpn file(s).
+	if len(trimmed) >= 4 && bytes.Equal(trimmed[:4], []byte{'P', 'K', 0x03, 0x04}) {
+		zr, err := zip.NewReader(bytes.NewReader(trimmed), int64(len(trimmed)))
+		if err != nil {
+			return "", fmt.Errorf("windscribe: invalid /ServerConfigs zip: %w", err)
+		}
+		for _, f := range zr.File {
+			if f.FileInfo().IsDir() {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				continue
+			}
+			data, rerr := io.ReadAll(io.LimitReader(rc, 2*1024*1024))
+			_ = rc.Close()
+			if rerr == nil && len(bytes.TrimSpace(data)) > 0 {
+				if strings.HasSuffix(strings.ToLower(f.Name), ".ovpn") || bytes.Contains(bytes.ToLower(data), []byte("<ca>")) {
+					return string(data), nil
+				}
+			}
+		}
+		return "", errors.New("windscribe: /ServerConfigs zip contained no OpenVPN template")
+	}
+	// 2. JSON envelope (`{"data": {"config": ...}}`, `{"data": "..."}`, or API error).
+	if trimmed[0] == '{' {
+		var env apiEnvelope
+		if err := json.Unmarshal(trimmed, &env); err == nil {
+			if env.ErrorCode != 0 || strings.TrimSpace(env.ErrorMessage) != "" {
+				msg := fallbackStr(env.ErrorMessage, env.ErrorDescription)
+				if msg == "" {
+					msg = fmt.Sprintf("error %d", env.ErrorCode)
+				}
+				return "", fmt.Errorf("windscribe: /ServerConfigs: %s", msg)
+			}
+			var strData string
+			if len(env.Data) > 0 && json.Unmarshal(env.Data, &strData) == nil && strings.TrimSpace(strData) != "" {
+				return unwrapBase64IfNeeded(strings.TrimSpace(strData)), nil
+			}
+			var objData struct {
+				Config string `json:"config"`
+				OVPN   string `json:"ovpn"`
+				Data   string `json:"data"`
+			}
+			if len(env.Data) > 0 && json.Unmarshal(env.Data, &objData) == nil {
+				for _, cand := range []string{objData.Config, objData.OVPN, objData.Data} {
+					if s := strings.TrimSpace(cand); s != "" {
+						return unwrapBase64IfNeeded(s), nil
+					}
+				}
+			}
+		}
+	}
+	// 3. Plain or base64-encoded OpenVPN text.
+	return unwrapBase64IfNeeded(string(trimmed)), nil
+}
+
+func unwrapBase64IfNeeded(s string) string {
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "<ca>") || strings.Contains(lower, "-----begin certificate-----") || strings.Contains(lower, "dev tun") || strings.Contains(lower, "remote ") {
+		return s
+	}
+	compact := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+			return -1
+		}
+		return r
+	}, s)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(compact); err == nil && len(b) > 0 {
+			dl := strings.ToLower(string(b))
+			if strings.Contains(dl, "<ca>") || strings.Contains(dl, "-----begin certificate-----") || strings.Contains(dl, "dev tun") || strings.Contains(dl, "remote ") {
+				return string(b)
+			}
+		}
+	}
+	return s
+}
+
 func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 	q := authParams(c.now().Unix())
 	q.Set("session_auth_hash", acc.SessionAuthHash)
@@ -829,16 +918,22 @@ func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 	if statusCode >= 400 {
 		return fmt.Errorf("windscribe: /ServerConfigs returned HTTP %d", statusCode)
 	}
-	if len(raw) == 0 {
-		return errors.New("windscribe: /ServerConfigs returned empty body")
-	}
-	list, err := profiles.ParseInput(string(raw))
-	if err != nil {
-		// /ServerConfigs omits `remote` directive in template responses: prepend dummy remote cleanly to parse blocks.
-		list, err = profiles.ParseInput("remote windscribe.invalid 443 udp\n" + string(raw))
-	}
+	text, err := extractOVPNTemplateText(raw)
 	if err != nil {
 		return err
+	}
+	list, err := profiles.ParseInput(text)
+	if err != nil {
+		// /ServerConfigs omits `remote`, `dev`, or `proto` in template responses.
+		list, err = profiles.ParseInput("client\ndev tun\nproto udp\nremote windscribe.invalid 443 udp\n" + text)
+	}
+	if err != nil {
+		preview := strings.TrimSpace(text)
+		if len(preview) > 80 {
+			preview = preview[:80] + "..."
+		}
+		preview = strings.ReplaceAll(strings.ReplaceAll(preview, "\r", " "), "\n", " ")
+		return fmt.Errorf("windscribe: unrecognized /ServerConfigs template (len=%d, start=%q)", len(raw), preview)
 	}
 	if len(list) == 0 || list[0].OpenVPN == nil {
 		return errors.New("windscribe: /ServerConfigs did not contain an OpenVPN profile")

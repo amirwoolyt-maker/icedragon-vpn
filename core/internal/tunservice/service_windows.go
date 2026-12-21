@@ -341,7 +341,9 @@ func applyUpdate(self, path string) error {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	out, err := exec.CommandContext(ctx, next, "-version").Output()
+	verCmd := exec.CommandContext(ctx, next, "-version")
+	verCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := verCmd.Output()
 	cancel()
 	if err != nil {
 		os.Remove(next)
