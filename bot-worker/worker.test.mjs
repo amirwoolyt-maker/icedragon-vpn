@@ -247,4 +247,95 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     );
     assert.ok(offCalls.at(-1).body.text.includes("AI_API_KEY"));
   });
+
+  it("strips broken markdown, enforces 3/day per-user limit, and replies in groups", async () => {
+    const tgCalls = [];
+    const env = {
+      ...makeEnv(tgCalls),
+      AI_API_KEY: "sk-unit-test-secret-key-987654",
+      AI_API_BASE: "https://ai.example/v1",
+      AI_MODEL: "gpt-6.1-sol",
+    };
+    const mockFetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://ai.example/v1/chat/completions") {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "**تست بهترین پروتکل** و `IKEv2` روی **۵۰۰**\n* مورد اول",
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.endsWith("/getMe")) {
+        return new Response(
+          JSON.stringify({ ok: true, result: { id: 555000, username: "IceDragonVPN_BOT" } }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("api.telegram.org")) {
+        tgCalls.push({ method: u.split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 600 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    const userId = 12345;
+    // 1st message in group via mention -> strips ** and ` and replies to message_id
+    await runUpdate(
+      {
+        message: {
+          message_id: 42,
+          chat: { id: -10099, type: "supergroup" },
+          from: { id: userId },
+          text: "@IceDragonVPN_BOT چطور وصل شم؟",
+        },
+      },
+      env,
+      mockFetch
+    );
+    const groupReply = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === "-10099");
+    assert.ok(groupReply, "Expected bot to reply in group when mentioned");
+    assert.equal(groupReply.body.reply_to_message_id, 42);
+    assert.ok(!groupReply.body.text.includes("**"));
+    assert.ok(!groupReply.body.text.includes("`"));
+    assert.ok(groupReply.body.text.includes("تست بهترین پروتکل"));
+    assert.ok(groupReply.body.text.includes("2 پیام دیگر"));
+
+    // Clear cooldown to simulate 2 more messages same day (total 3 allowed)
+    await env.BOT_KV.delete(`ai_rl:${userId}`);
+    await runUpdate(
+      { message: { message_id: 43, chat: { id: -10099, type: "supergroup" }, from: { id: userId }, text: "/ai سلام" } },
+      env,
+      mockFetch
+    );
+    await env.BOT_KV.delete(`ai_rl:${userId}`);
+    await runUpdate(
+      {
+        message: {
+          message_id: 44,
+          chat: { id: -10099, type: "supergroup" },
+          from: { id: userId },
+          text: "سوال سوم",
+          reply_to_message: { from: { id: 555000, is_bot: true, username: "IceDragonVPN_BOT" } },
+        },
+      },
+      env,
+      mockFetch
+    );
+
+    // 4th message same day must hit 3/day limit
+    await env.BOT_KV.delete(`ai_rl:${userId}`);
+    await runUpdate(
+      { message: { message_id: 45, chat: { id: userId, type: "private" }, from: { id: userId }, text: "سوال چهارم" } },
+      env,
+      mockFetch
+    );
+    assert.ok(tgCalls.at(-1).body.text.includes("۳ پیام در روز"));
+  });
 });
