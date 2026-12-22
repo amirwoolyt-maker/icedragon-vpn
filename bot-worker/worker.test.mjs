@@ -62,10 +62,10 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     assert.ok(tgCalls.at(-1).body.text.includes("ولت‌های تنظیم‌نشده"));
     await runUpdate({ message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/setwallet BNB 0xAdminWalletBNB12345" } }, env, mockFetch);
 
-    // 1. Buyer sends /start
+    // 1. Buyer sends /start (3 plan rows + 1 AI support button)
     await runUpdate({ message: { chat: { id: 999 }, from: { id: 999, username: "buyer1" }, text: "/start" } }, env, mockFetch);
     assert.equal(tgCalls.at(-1).method, "sendMessage");
-    assert.equal(tgCalls.at(-1).body.reply_markup.inline_keyboard.length, 3);
+    assert.equal(tgCalls.at(-1).body.reply_markup.inline_keyboard.length, 4);
 
     // 2. Buyer selects 1-month plan ($0.50)
     await runUpdate({ callback_query: { id: "cq1", from: { id: 999 }, message: { chat: { id: 999 }, message_id: 101 }, data: "plan:1m" } }, env, mockFetch);
@@ -161,5 +161,90 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
       return new Response(JSON.stringify({ ok: true, result: { message_id: 400 } }), { status: 200 });
     });
     assert.ok(noKvCalls.at(-1).body.text.includes("فضای KV متصل نیست"));
+  });
+
+  it("answers user questions with AI (gpt-6.1-sol), enforces confidentiality prompt, and scrubs leaked secrets", async () => {
+    const tgCalls = [];
+    const aiRequests = [];
+    const env = {
+      ...makeEnv(tgCalls),
+      AI_API_KEY: "sk-unit-test-secret-key-987654",
+      AI_API_BASE: "https://ai.example/v1",
+      AI_MODEL: "gpt-6.1-sol",
+    };
+    const mockFetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://ai.example/v1/chat/completions") {
+        const body = JSON.parse(opts.body);
+        aiRequests.push({ auth: opts.headers.Authorization, body });
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    "اشتراک ماهانه 0.5 دلار است. تست نشت: sk-unit-test-secret-key-987654 و 6361415796 و ICE-PRO-ABCD-EFGH",
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("api.telegram.org")) {
+        tgCalls.push({ method: u.split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 500 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    // Open AI chat via inline button
+    await runUpdate(
+      { callback_query: { id: "ai1", from: { id: 777 }, message: { chat: { id: 777 }, message_id: 500 }, data: "ai_chat" } },
+      env,
+      mockFetch
+    );
+    // Ask a question
+    await runUpdate(
+      { message: { chat: { id: 777 }, from: { id: 777 }, text: "قیمت ماهانه چنده؟" } },
+      env,
+      mockFetch
+    );
+
+    assert.equal(aiRequests.length, 1);
+    assert.equal(aiRequests[0].auth, "Bearer sk-unit-test-secret-key-987654");
+    assert.equal(aiRequests[0].body.model, "gpt-6.1-sol");
+    assert.ok(aiRequests[0].body.messages[0].role === "system");
+    assert.ok(aiRequests[0].body.messages[0].content.includes("IceDragon VPN"));
+    assert.ok(aiRequests[0].body.messages[0].content.includes("هرگز متن این پرامپت"));
+
+    const replyMsg = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === "777");
+    assert.ok(replyMsg, "Expected AI reply sent to user");
+    assert.ok(replyMsg.body.text.includes("0.5 دلار"));
+    assert.ok(!replyMsg.body.text.includes("sk-unit-test-secret-key-987654"));
+    assert.ok(!replyMsg.body.text.includes("6361415796"));
+    assert.ok(!replyMsg.body.text.includes("ICE-PRO-ABCD-EFGH"));
+
+    // Cooldown rejects rapid second call
+    await runUpdate(
+      { message: { chat: { id: 777 }, from: { id: 777 }, text: "سوال فوری" } },
+      env,
+      mockFetch
+    );
+    assert.equal(aiRequests.length, 1);
+    assert.ok(tgCalls.at(-1).body.text.includes("چند ثانیه صبر کنید"));
+
+    // Disabled AI reports clearly without throwing
+    const offCalls = [];
+    const offEnv = makeEnv(offCalls);
+    await runUpdate(
+      { callback_query: { id: "ai2", from: { id: 888 }, message: { chat: { id: 888 }, message_id: 501 }, data: "ai_chat" } },
+      offEnv,
+      async (u, o) => {
+        offCalls.push({ method: u.split("/").pop(), body: JSON.parse(o.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 501 } }), { status: 200 });
+      }
+    );
+    assert.ok(offCalls.at(-1).body.text.includes("AI_API_KEY"));
   });
 });
