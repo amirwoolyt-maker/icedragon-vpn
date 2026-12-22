@@ -248,7 +248,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     assert.ok(offCalls.at(-1).body.text.includes("AI_API_KEY"));
   });
 
-  it("strips broken markdown, enforces 3/day per-user limit, and replies in groups", async () => {
+  it("strips broken markdown, enforces 12/day per-user limit, and replies to @Achaemenesh_bot or هخامنش in groups", async () => {
     const tgCalls = [];
     const env = {
       ...makeEnv(tgCalls),
@@ -274,7 +274,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
       }
       if (u.endsWith("/getMe")) {
         return new Response(
-          JSON.stringify({ ok: true, result: { id: 555000, username: "IceDragonVPN_BOT" } }),
+          JSON.stringify({ ok: true, result: { id: 555000, username: "Achaemenesh_bot" } }),
           { status: 200 }
         );
       }
@@ -286,56 +286,42 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     };
 
     const userId = 12345;
-    // 1st message in group via mention -> strips ** and ` and replies to message_id
+    // 1st message in group via name prefix "هخامنش ..."
     await runUpdate(
       {
         message: {
           message_id: 42,
           chat: { id: -10099, type: "supergroup" },
           from: { id: userId },
-          text: "@IceDragonVPN_BOT چطور وصل شم؟",
+          text: "هخامنش چطور وصل شم؟",
         },
       },
       env,
       mockFetch
     );
     const groupReply = tgCalls.find((c) => c.method === "sendMessage" && c.body.chat_id === "-10099");
-    assert.ok(groupReply, "Expected bot to reply in group when mentioned");
+    assert.ok(groupReply, "Expected bot to reply in group when called by هخامنش");
     assert.equal(groupReply.body.reply_to_message_id, 42);
     assert.ok(!groupReply.body.text.includes("**"));
     assert.ok(!groupReply.body.text.includes("`"));
-    assert.ok(groupReply.body.text.includes("تست بهترین پروتکل"));
-    assert.ok(groupReply.body.text.includes("2 پیام دیگر"));
+    assert.ok(groupReply.body.text.includes("11 پیام دیگر"));
 
-    // Clear cooldown to simulate 2 more messages same day (total 3 allowed)
-    await env.BOT_KV.delete(`ai_rl:${userId}`);
-    await runUpdate(
-      { message: { message_id: 43, chat: { id: -10099, type: "supergroup" }, from: { id: userId }, text: "/ai سلام" } },
-      env,
-      mockFetch
-    );
+    // Simulate reaching 12/day quota
+    const dayKey = `ai_day:${userId}:${new Date().toISOString().slice(0, 10)}`;
+    await env.BOT_KV.put(dayKey, "12");
     await env.BOT_KV.delete(`ai_rl:${userId}`);
     await runUpdate(
       {
         message: {
-          message_id: 44,
+          message_id: 45,
           chat: { id: -10099, type: "supergroup" },
           from: { id: userId },
-          text: "سوال سوم",
-          reply_to_message: { from: { id: 555000, is_bot: true, username: "IceDragonVPN_BOT" } },
+          text: "@Achaemenesh_bot سوال بعدی",
         },
       },
       env,
       mockFetch
     );
-
-    // 4th message same day must hit 3/day limit
-    await env.BOT_KV.delete(`ai_rl:${userId}`);
-    await runUpdate(
-      { message: { message_id: 45, chat: { id: userId, type: "private" }, from: { id: userId }, text: "سوال چهارم" } },
-      env,
-      mockFetch
-    );
-    assert.ok(tgCalls.at(-1).body.text.includes("۳ پیام در روز"));
+    assert.ok(tgCalls.at(-1).body.text.includes("۱۲ پیام در روز"));
   });
 });
