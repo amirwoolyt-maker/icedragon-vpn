@@ -324,4 +324,65 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     );
     assert.ok(tgCalls.at(-1).body.text.includes("۱۲ پیام در روز"));
   });
+
+  it("manages multiple AI providers with automatic failover and updated 2s retry error text", async () => {
+    const tgCalls = [];
+    const env = makeEnv(tgCalls);
+    const mockFetch = async (url, opts) => {
+      const u = String(url);
+      if (u === "https://bad.example/v1/chat/completions") {
+        return new Response(JSON.stringify({ error: "quota_exceeded" }), { status: 429 });
+      }
+      if (u === "https://good.example/v1/chat/completions") {
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "پاسخ از سرور پشتیبان" } }] }),
+          { status: 200 }
+        );
+      }
+      if (u.includes("api.telegram.org")) {
+        tgCalls.push({ method: u.split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 700 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${u}`);
+    };
+
+    // Admin adds primary (will fail 429) and backup (will succeed)
+    await runUpdate(
+      { message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/addai Bad | https://bad.example/v1 | sk-bad-key-111111 | gpt-6.1-sol" } },
+      env,
+      mockFetch
+    );
+    await runUpdate(
+      { message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/addai Good | https://good.example/v1 | sk-good-key-222222 | gpt-6.1-sol" } },
+      env,
+      mockFetch
+    );
+
+    // User asks -> Bad returns 429 -> automatically fails over to Good and promotes Good!
+    await runUpdate(
+      { message: { chat: { id: 321 }, from: { id: 321 }, text: "سلام" } },
+      env,
+      mockFetch
+    );
+    assert.ok(tgCalls.at(-1).body.text.includes("پاسخ از سرور پشتیبان"));
+    const savedPool = JSON.parse(await env.BOT_KV.get("config:ai_providers"));
+    assert.equal(savedPool[0].active, false);
+    assert.equal(savedPool[0].last_error, "http_429");
+    assert.equal(savedPool[1].active, true);
+
+    // If ALL providers fail, user sees clean 2-second retry message
+    await env.BOT_KV.delete("ai_rl:321");
+    await runUpdate(
+      { message: { chat: { id: 321 }, from: { id: 321 }, text: "دوباره" } },
+      env,
+      async (u, o) => {
+        if (String(u).includes("/chat/completions")) {
+          return new Response("err", { status: 503 });
+        }
+        tgCalls.push({ method: String(u).split("/").pop(), body: JSON.parse(o.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 701 } }), { status: 200 });
+      }
+    );
+    assert.ok(tgCalls.at(-1).body.text.includes("۲ ثانیه صبر کنید"));
+  });
 });

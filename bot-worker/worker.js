@@ -535,16 +535,77 @@ async function handleSetupWebhook(url, env) {
 // AI Support Assistant (OpenAI-compatible /chat/completions)
 // ============================================================================
 
+function normalizeAIBaseUrl(raw) {
+  let u = String(raw || "").trim().replace(/\/+$/, "");
+  if (!u) return DEFAULT_AI_API_BASE;
+  u = u.replace(/\/chat\/completions$/i, "");
+  u = u.replace(/\/responses$/i, "");
+  if (!/\/v\d+$/i.test(u)) u += "/v1";
+  return u;
+}
+
+function maskSecret(s) {
+  const v = String(s || "").trim();
+  if (v.length <= 10) return v ? "****" : "";
+  return `${v.slice(0, 6)}...${v.slice(-4)}`;
+}
+
+async function getAIProviders(env) {
+  const saved = await kvGetJson(env, "config:ai_providers", null);
+  return Array.isArray(saved) ? saved : [];
+}
+
+async function saveAIProviders(env, list) {
+  await kvPutJson(env, "config:ai_providers", list);
+}
+
+async function getAICandidates(env) {
+  const pool = (await getAIProviders(env)).filter(
+    (p) => p && p.enabled !== false && String(p.api_key || "").trim() && String(p.base_url || "").trim()
+  );
+  // Active/primary provider first, then remaining enabled providers in order.
+  pool.sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
+  const out = pool.map((p) => ({
+    id: p.id,
+    label: p.label || p.base_url,
+    baseUrl: normalizeAIBaseUrl(p.base_url),
+    apiKey: String(p.api_key).trim(),
+    model: String(p.model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL,
+    fromPool: true,
+  }));
+  const envCfg = getAIConfig(env);
+  if (envCfg.enabled) {
+    const dup = out.some(
+      (c) => c.baseUrl === envCfg.baseUrl && c.apiKey === envCfg.apiKey && c.model === envCfg.model
+    );
+    if (!dup) {
+      out.push({
+        id: "__env__",
+        label: "کلید پیش‌فرض (Env)",
+        baseUrl: envCfg.baseUrl,
+        apiKey: envCfg.apiKey,
+        model: envCfg.model,
+        fromPool: false,
+      });
+    }
+  }
+  return out;
+}
+
+async function hasAnyAIProvider(env) {
+  if (getAIConfig(env).enabled) return true;
+  const pool = await getAIProviders(env);
+  return pool.some((p) => p && p.enabled !== false && String(p.api_key || "").trim());
+}
+
 function getAIConfig(env) {
   const apiKey = String(env?.AI_API_KEY || "").trim();
-  const baseUrl = String(env?.AI_API_BASE || DEFAULT_AI_API_BASE)
-    .trim()
-    .replace(/\/+$/, "");
+  const baseUrl = normalizeAIBaseUrl(env?.AI_API_BASE || DEFAULT_AI_API_BASE);
   const model = String(env?.AI_MODEL || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
   return { apiKey, baseUrl, model, enabled: Boolean(apiKey) };
 }
 
-function sanitizeAIReply(raw, env) {
+function sanitizeAIReply(raw, env, extraSecrets = []) {
   let out = String(raw || "").trim();
   if (!out) return "";
   // Strip raw Markdown markers so Persian+English Telegram messages stay clean.
@@ -563,7 +624,7 @@ function sanitizeAIReply(raw, env) {
   if (adminId && adminId.length >= 6) {
     out = out.split(adminId).join("[REDACTED]");
   }
-  const secretKeys = [env?.AI_API_KEY, env?.TG_BOT_TOKEN, env?.WEBHOOK_SECRET];
+  const secretKeys = [env?.AI_API_KEY, env?.TG_BOT_TOKEN, env?.WEBHOOK_SECRET, ...extraSecrets];
   for (const s of secretKeys) {
     const val = String(s || "").trim();
     if (val.length >= 8) {
@@ -592,8 +653,8 @@ async function getBotIdentity(env) {
 }
 
 async function askAIAssistant(env, userId, userQuestion, isAdmin = false) {
-  const cfg = getAIConfig(env);
-  if (!cfg.enabled) {
+  const candidates = await getAICandidates(env);
+  if (candidates.length === 0) {
     return { ok: false, reason: "disabled" };
   }
   const dayKey = `ai_day:${userId}:${todayKeyUTC()}`;
@@ -623,48 +684,90 @@ async function askAIAssistant(env, userId, userQuestion, isAdmin = false) {
     ...history,
     { role: "user", content: question },
   ];
+  const allSecrets = candidates.map((c) => c.apiKey);
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cfg.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: cfg.model,
-        messages,
-        max_tokens: 700,
-        temperature: 0.4,
-      }),
-      signal: ctrl.signal,
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      return { ok: false, reason: `http_${res.status}` };
+  let poolDirty = false;
+  let pool = null;
+  const markPoolStatus = async (id, errText, makeActive) => {
+    if (!id || id === "__env__") return;
+    if (!pool) pool = await getAIProviders(env);
+    for (const p of pool) {
+      if (makeActive) p.active = p.id === id;
+      if (p.id === id) {
+        p.last_error = errText || "";
+        p.last_used_at = new Date().toISOString();
+      }
     }
-    const rawReply = data?.choices?.[0]?.message?.content;
-    const reply = sanitizeAIReply(rawReply, env);
-    if (!reply) {
-      return { ok: false, reason: "empty" };
+    poolDirty = true;
+  };
+
+  let lastReason = "network";
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${cand.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cand.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: cand.model,
+          messages,
+          max_tokens: 700,
+          temperature: 0.4,
+        }),
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        lastReason = `http_${res.status}`;
+        await markPoolStatus(cand.id, lastReason, false);
+        continue;
+      }
+      const rawReply = data?.choices?.[0]?.message?.content;
+      const reply = sanitizeAIReply(rawReply, env, allSecrets);
+      if (!reply) {
+        lastReason = "empty";
+        await markPoolStatus(cand.id, lastReason, false);
+        continue;
+      }
+      if (cand.fromPool && (i > 0 || poolDirty)) {
+        await markPoolStatus(cand.id, "", true);
+      } else if (cand.fromPool) {
+        await markPoolStatus(cand.id, "", false);
+      }
+      if (poolDirty && pool) {
+        await saveAIProviders(env, pool);
+      }
+      if (!isAdmin) {
+        await kvPutJson(env, dayKey, usedToday + 1);
+      }
+      const nextHist = [
+        ...history,
+        { role: "user", content: question },
+        { role: "assistant", content: reply.slice(0, 1500) },
+      ].slice(-AI_MAX_HISTORY * 2);
+      await kvPutJson(env, histKey, nextHist);
+      return {
+        ok: true,
+        reply,
+        provider: cand.label,
+        remaining: isAdmin ? -1 : Math.max(0, AI_DAILY_LIMIT - (usedToday + 1)),
+      };
+    } catch {
+      lastReason = "network";
+      await markPoolStatus(cand.id, lastReason, false);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!isAdmin) {
-      await kvPutJson(env, dayKey, usedToday + 1);
-    }
-    const nextHist = [
-      ...history,
-      { role: "user", content: question },
-      { role: "assistant", content: reply.slice(0, 1500) },
-    ].slice(-AI_MAX_HISTORY * 2);
-    await kvPutJson(env, histKey, nextHist);
-    return { ok: true, reply, remaining: isAdmin ? -1 : Math.max(0, AI_DAILY_LIMIT - (usedToday + 1)) };
-  } catch {
-    return { ok: false, reason: "network" };
-  } finally {
-    clearTimeout(timer);
   }
+  if (poolDirty && pool) {
+    await saveAIProviders(env, pool);
+  }
+  return { ok: false, reason: lastReason };
 }
 
 async function handleAIQuestion(env, chatId, userId, question, opts = {}) {
@@ -712,7 +815,7 @@ async function handleAIQuestion(env, chatId, userId, question, opts = {}) {
     );
   }
   return sendOpts(
-    "⚠️ الان دستیار هوشمند پاسخ نداد. لطفاً لحظاتی دیگر دوباره تلاش کنید.",
+    "پاسخ‌دهی الان با خطا مواجه شد. ۲ ثانیه صبر کنید و سوال خود را دوباره بپرسید.",
     markup
   );
 }
@@ -739,7 +842,7 @@ async function handleMessage(msg, env) {
 
   // In groups/supergroups, only answer AI questions directed at the bot.
   if (chatType === "group" || chatType === "supergroup") {
-    if (!text || !getAIConfig(env).enabled) return;
+    if (!text || !(await hasAnyAIProvider(env))) return;
     const me = await getBotIdentity(env);
     const botTag = me.username ? `@${me.username}` : "";
     const lower = text.toLowerCase();
@@ -801,6 +904,11 @@ async function handleMessage(msg, env) {
     return sendWalletsMenu(env, chatId);
   }
 
+  if (cmd === "/addai" && isAdmin) {
+    const rawArgs = text.replace(/^\/addai(@[A-Za-z0-9_]+)?\s*/i, "").trim();
+    return handleAdminAddAIProvider(env, chatId, userId, rawArgs);
+  }
+
   if (cmd === "/setwallet" && isAdmin) {
     const parts = text.split(/\s+/);
     const coinCode = (parts[1] || "").toUpperCase();
@@ -834,6 +942,9 @@ async function handleMessage(msg, env) {
         return sendMessage(env, chatId, `❌ لایسنسی با کد ${text} پیدا نشد.`, adminBackKeyboard());
       }
       return sendLicenseDetails(env, chatId, null, lic);
+    }
+    if (state.step === "admin_add_ai") {
+      return handleAdminAddAIProvider(env, chatId, userId, text);
     }
     if (state.step === "admin_edit_wallet") {
       if (!text) {
@@ -884,7 +995,7 @@ async function handleMessage(msg, env) {
   }
 
   // AI support chat (explicit mode OR any free-text question when AI is configured)
-  if (text && !text.startsWith("/") && (state.step === "ai_chat" || getAIConfig(env).enabled)) {
+  if (text && !text.startsWith("/") && (state.step === "ai_chat" || (await hasAnyAIProvider(env)))) {
     return handleAIQuestion(env, chatId, userId, text, { isAdmin });
   }
 
@@ -1198,6 +1309,51 @@ async function handleCallback(cq, env) {
     await setUserState(env, userId, { step: "idle" });
     return sendWalletsMenu(env, chatId, messageId);
   }
+  if (data === "adm_ai") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendAIProvidersMenu(env, chatId, messageId);
+  }
+  if (data === "adm_ai_add") {
+    await setUserState(env, userId, { step: "admin_add_ai" });
+    return editMessage(
+      env,
+      chatId,
+      messageId,
+      "افزودن کلید جدید AI:\n\n" +
+        "اطلاعات را با خط عمودی | در یک پیام بفرست:\n" +
+        "نام | آدرس پایه | کلید API | مدل\n\n" +
+        "مثال:\n" +
+        "Hollow | https://hollow.kz.ci/v1 | sk-xxxx | gpt-6.1-sol\n\n" +
+        "یا کوتاه:\n" +
+        "https://hollow.kz.ci/v1 | sk-xxxx",
+      { inline_keyboard: [[{ text: "🔙 بازگشت به کلیدهای AI", callback_data: "adm_ai" }]] }
+    );
+  }
+  if (data.startsWith("adm_ai_act:")) {
+    const id = data.slice(11);
+    const pool = await getAIProviders(env);
+    for (const p of pool) {
+      p.active = p.id === id;
+      if (p.id === id) p.enabled = true;
+    }
+    await saveAIProviders(env, pool);
+    return sendAIProvidersMenu(env, chatId, messageId);
+  }
+  if (data.startsWith("adm_ai_tog:")) {
+    const id = data.slice(11);
+    const pool = await getAIProviders(env);
+    for (const p of pool) {
+      if (p.id === id) p.enabled = p.enabled === false;
+    }
+    await saveAIProviders(env, pool);
+    return sendAIProvidersMenu(env, chatId, messageId);
+  }
+  if (data.startsWith("adm_ai_del:")) {
+    const id = data.slice(11);
+    const pool = (await getAIProviders(env)).filter((p) => p.id !== id);
+    await saveAIProviders(env, pool);
+    return sendAIProvidersMenu(env, chatId, messageId);
+  }
   if (data.startsWith("adm_wedit:")) {
     const coin = data.slice(10);
     await setUserState(env, userId, { step: "admin_edit_wallet", coin });
@@ -1263,10 +1419,13 @@ async function sendAdminMenu(env, chatId, messageId = null) {
   const kvNotice = !persistent
     ? "\n⚠️ هشدار: فضای KV متصل نیست (تنظیمات پس از ریست ذخیره نمی‌ماند؛ در Cloudflare یک KV به نام BOT_KV متصل کنید)."
     : "";
+  const pool = await getAIProviders(env);
+  const enabledPool = pool.filter((p) => p && p.enabled !== false && p.api_key).length;
   const ai = getAIConfig(env);
-  const aiNotice = ai.enabled
-    ? `\n✅ هوش مصنوعی پشتیبانی فعال است (مدل: ${ai.model})`
-    : "\n⚠️ هوش مصنوعی غیرفعال است (متغیر محرمانه AI_API_KEY را در Cloudflare Worker تنظیم کنید).";
+  const aiNotice =
+    enabledPool > 0 || ai.enabled
+      ? `\n✅ هوش مصنوعی فعال است (${enabledPool} کلید در استخر${ai.enabled ? " + کلید Env" : ""})`
+      : "\n⚠️ هوش مصنوعی غیرفعال است (از دکمه «مدیریت کلیدهای AI» کلید اضافه کنید).";
   const text =
     "👑 پنل مدیریت مرکزی IceDragon VIP" +
     walletNotice +
@@ -1283,6 +1442,7 @@ async function sendAdminMenu(env, chatId, messageId = null) {
         { text: "🔍 جستجو و مدیریت لایسنس", callback_data: "adm_search" },
         { text: "⚙️ تنظیم / مدیریت ولت‌ها", callback_data: "adm_wallets" },
       ],
+      [{ text: "🤖 مدیریت کلیدهای AI (Failover)", callback_data: "adm_ai" }],
       [{ text: "❌ بستن پنل", callback_data: "adm_close" }],
     ],
   };
@@ -1430,4 +1590,106 @@ async function sendLicenseDetails(env, chatId, messageId, lic) {
   const markup = { inline_keyboard: rows };
   if (messageId) return editMessage(env, chatId, messageId, text, markup);
   return sendMessage(env, chatId, text, markup);
+}
+
+
+async function handleAdminAddAIProvider(env, chatId, userId, raw) {
+  const parts = String(raw || "")
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let label = "";
+  let baseUrl = "";
+  let apiKey = "";
+  let model = DEFAULT_AI_MODEL;
+
+  if (parts.length === 2) {
+    [baseUrl, apiKey] = parts;
+  } else if (parts.length === 3) {
+    if (/^https?:\/\//i.test(parts[0])) {
+      [baseUrl, apiKey, model] = parts;
+    } else {
+      [label, baseUrl, apiKey] = parts;
+    }
+  } else if (parts.length >= 4) {
+    [label, baseUrl, apiKey, model] = parts;
+  } else {
+    return sendMessage(
+      env,
+      chatId,
+      "فرمت اشتباه است. مثال:\nHollow | https://hollow.kz.ci/v1 | sk-xxxx | gpt-6.1-sol",
+      { inline_keyboard: [[{ text: "🔙 بازگشت به کلیدهای AI", callback_data: "adm_ai" }]] }
+    );
+  }
+  if (!/^https?:\/\//i.test(baseUrl) || apiKey.length < 8) {
+    return sendMessage(
+      env,
+      chatId,
+      "آدرس باید با https:// شروع شود و کلید API معتبر باشد.",
+      { inline_keyboard: [[{ text: "🔙 بازگشت به کلیدهای AI", callback_data: "adm_ai" }]] }
+    );
+  }
+  const normalizedBase = normalizeAIBaseUrl(baseUrl);
+  if (!label) {
+    try {
+      label = new URL(normalizedBase).hostname;
+    } catch {
+      label = normalizedBase;
+    }
+  }
+  const pool = await getAIProviders(env);
+  const entry = {
+    id: `ai_${randomChars(6).toLowerCase()}`,
+    label: label.slice(0, 40),
+    base_url: normalizedBase,
+    api_key: apiKey,
+    model: (model || DEFAULT_AI_MODEL).slice(0, 64),
+    enabled: true,
+    active: pool.length === 0,
+    last_error: "",
+    created_at: new Date().toISOString(),
+  };
+  pool.push(entry);
+  await saveAIProviders(env, pool);
+  await setUserState(env, userId, { step: "idle" });
+  await sendMessage(
+    env,
+    chatId,
+    `کلید جدید اضافه شد:\n• نام: ${entry.label}\n• آدرس: ${entry.base_url}\n• مدل: ${entry.model}\n• کلید: ${maskSecret(entry.api_key)}`
+  );
+  return sendAIProvidersMenu(env, chatId);
+}
+
+async function sendAIProvidersMenu(env, chatId, messageId = null) {
+  const pool = await getAIProviders(env);
+  const envCfg = getAIConfig(env);
+  const lines = ["🤖 مدیریت کلیدهای AI (سوییچ خودکار در صورت خطا یا تمام شدن اعتبار):"];
+  if (pool.length === 0) {
+    lines.push("\nهنوز کلیدی در لیست اضافه نشده.");
+  } else {
+    lines.push("");
+    for (const p of pool) {
+      const icon = p.enabled === false ? "⚪" : p.active ? "🟢" : "🔵";
+      const errTxt = p.last_error ? ` · خطا: ${p.last_error}` : "";
+      lines.push(
+        `${icon} ${p.label} (${p.model})\n   ${p.base_url} · ${maskSecret(p.api_key)}${errTxt}`
+      );
+    }
+  }
+  if (envCfg.enabled) {
+    lines.push(`\nپشتیبان Env: ${envCfg.baseUrl} (${envCfg.model})`);
+  }
+  const rows = [];
+  for (const p of pool) {
+    rows.push([
+      { text: `${p.active ? "🟢" : "⭐"} ${p.label}`, callback_data: `adm_ai_act:${p.id}` },
+      { text: p.enabled === false ? "فعال" : "خاموش", callback_data: `adm_ai_tog:${p.id}` },
+      { text: "حذف", callback_data: `adm_ai_del:${p.id}` },
+    ]);
+  }
+  rows.push([{ text: "➕ افزودن کلید جدید AI", callback_data: "adm_ai_add" }]);
+  rows.push([{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }]);
+  const markup = { inline_keyboard: rows };
+  if (messageId) return editMessage(env, chatId, messageId, lines.join("\n"), markup);
+  return sendMessage(env, chatId, lines.join("\n"), markup);
 }
