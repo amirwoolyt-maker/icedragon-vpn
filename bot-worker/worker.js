@@ -608,6 +608,9 @@ function getAIConfig(env) {
 function sanitizeAIReply(raw, env, extraSecrets = []) {
   let out = String(raw || "").trim();
   if (!out) return "";
+  // Strip reasoning/think blocks emitted by models like MiniMax-M2.7.
+  out = out.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  out = out.replace(/^[\s\S]*?<\/think>/i, "").trim();
   // Strip raw Markdown markers so Persian+English Telegram messages stay clean.
   out = out.replace(/\*\*(.+?)\*\*/gs, "$1");
   out = out.replace(/__(.+?)__/gs, "$1");
@@ -618,6 +621,9 @@ function sanitizeAIReply(raw, env, extraSecrets = []) {
   out = out.replace(/^\s*[\*\-]\s+/gm, "• ");
   // Defense-in-depth: scrub accidental leaks of secrets, tokens, or admin ID.
   out = out.replace(/sk-[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
+  out = out.replace(/thk_live_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
+  out = out.replace(/coa_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
+  out = out.replace(/dahl_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
   out = out.replace(/\b\d{8,12}:[A-Za-z0-9_-]{25,}\b/g, "[REDACTED]");
   out = out.replace(/ICE-PRO-[A-Z0-9]{4}-[A-Z0-9]{4}/gi, "[کد لایسنس پس از خرید صادر می‌شود]");
   const adminId = getAdminId(env);
