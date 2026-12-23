@@ -249,7 +249,16 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 		} `json:"profiles"`
 	}
 	_ = json.Unmarshal(wProto.Body.Bytes(), &protoResp)
-	if protoResp.Protocol != "wireguard" || protoResp.Port != 443 || len(protoResp.Profiles) == 0 || protoResp.Profiles[0].Protocol != "wireguard" {
+	hasWG := false
+	for _, pr := range protoResp.Profiles {
+		if pr.Protocol == "wireguard" {
+			hasWG = true
+		}
+		if pr.Protocol == "ikev2" {
+			t.Fatalf("expected old ikev2 profile to be replaced after switch: %+v", protoResp)
+		}
+	}
+	if protoResp.Protocol != "wireguard" || protoResp.Port != 443 || !hasWG {
 		t.Fatalf("unexpected protocol state after switch: %+v", protoResp)
 	}
 

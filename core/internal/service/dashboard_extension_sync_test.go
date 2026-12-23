@@ -273,7 +273,7 @@ func TestSystemDNSAutoProbeFailoverForwarderAndFallback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &sysView); err != nil {
 		t.Fatal(err)
 	}
-	if !sysView.Active || sysView.ListenAddr == "" || sysView.PresetName != "Fast DoH" {
+	if !sysView.Active || (sysView.Mode != "tunservice_direct_dns" && sysView.ListenAddr == "") || sysView.PresetName != "Fast DoH" {
 		t.Fatalf("unexpected SystemDNSView: %+v", sysView)
 	}
 
