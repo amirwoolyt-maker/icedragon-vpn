@@ -1,4 +1,4 @@
-//go:build with_gvisor
+//go:build !windows && with_gvisor
 
 package profiles
 
