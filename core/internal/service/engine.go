@@ -38,6 +38,8 @@ type proxyEngine struct {
 	// profileEng hosts an active V2Ray / WireGuard / WARP / OpenVPN / SSH
 	// sing-box engine when engine_mode == "profiles".
 	profileEng *profiles.Engine
+	// wgRenewCancel stops the Windscribe WireGuard TTL renewal loop (wg_ttl=3600).
+	wgRenewCancel context.CancelFunc
 	// tgSrv hosts the MTProto FakeTLS & TG SOCKS5 proxy when enabled.
 	tgSrv *tgproxy.Server
 	// cfg is the configuration the engine was started with.
@@ -105,17 +107,60 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		if !ok {
 			return nil, errNoActiveProfile
 		}
+		var wgRenewCancel context.CancelFunc
 		if strings.EqualFold(prof.Source, "windscribe") && prof.Protocol == profiles.ProtoWireGuard && prof.MetadataHost != "" {
-			if wsAcc := findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID); wsAcc != nil {
-				wgCtx, wgCancel := context.WithTimeout(context.Background(), 6*time.Second)
-				if wErr := newWindscribeClient().ConnectWireGuardNode(wgCtx, *wsAcc, prof.MetadataHost, cfg.ActiveWindscribeID); wErr != nil {
-					logx.Warn("windscribe WgConfigs/connect failed host=%s err=%s", prof.MetadataHost, logx.Err(wErr))
+			if wsAcc := findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID); wsAcc != nil && strings.TrimSpace(wsAcc.SessionAuthHash) != "" {
+				wsAccCopy := *wsAcc
+				if strings.TrimSpace(wsAccCopy.WGPublicKey) == "" {
+					return nil, fmt.Errorf("windscribe: missing WireGuard public key for %s", prof.MetadataHost)
 				}
+				wsHost := prof.MetadataHost
+				wsDevID := cfg.ActiveWindscribeID
+				wgCtx, wgCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				wErr := d.windscribeClient().ConnectWireGuardNode(wgCtx, wsAccCopy, wsHost, wsDevID)
 				wgCancel()
+				if wErr != nil {
+					logx.Warn("windscribe WgConfigs/connect failed host=%s err=%s", wsHost, logx.Err(wErr))
+					return nil, fmt.Errorf("windscribe: failed to register WireGuard key on %s: %w", wsHost, wErr)
+				}
+				// Windscribe sets wg_ttl=3600 (60m); renew every 45m while connected,
+				// retrying every 2m after a transient failure so the key does not expire.
+				renewCtx, cancelRenew := context.WithCancel(context.Background())
+				wgRenewCancel = cancelRenew
+				go func() {
+					const normalInterval = 45 * time.Minute
+					const retryInterval = 2 * time.Minute
+					timer := time.NewTimer(normalInterval)
+					defer timer.Stop()
+					for {
+						select {
+						case <-renewCtx.Done():
+							return
+						case <-timer.C:
+							rCtx, rCancel := context.WithTimeout(renewCtx, 12*time.Second)
+							rErr := d.windscribeClient().ConnectWireGuardNode(rCtx, wsAccCopy, wsHost, wsDevID)
+							rCancel()
+							if rErr != nil && d.proxyReady() && renewCtx.Err() == nil {
+								dCtx, dCancel := context.WithTimeout(renewCtx, 12*time.Second)
+								rErr = newWindscribeClient().ConnectWireGuardNode(dCtx, wsAccCopy, wsHost, wsDevID)
+								dCancel()
+							}
+							if rErr != nil {
+								logx.Warn("windscribe WireGuard TTL renewal failed host=%s err=%s", wsHost, logx.Err(rErr))
+								timer.Reset(retryInterval)
+							} else {
+								timer.Reset(normalInterval)
+							}
+						}
+					}
+				}()
 			}
 		}
 		ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
 		if err != nil {
+			if wgRenewCancel != nil {
+				wgRenewCancel()
+			}
 			return nil, err
 		}
 		useFrag := cfg.Network.HelloSplit != "" && cfg.Network.HelloSplit != hellosplit.Off
@@ -123,6 +168,9 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			TLSFragment: useFrag,
 		})
 		if err != nil {
+			if wgRenewCancel != nil {
+				wgRenewCancel()
+			}
 			_ = ln.Close()
 			return nil, err
 		}
@@ -133,6 +181,9 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		if cfg.TelegramProxy.Enabled {
 			tgSrv, err = startTGProxyServer(cfg)
 			if err != nil {
+				if wgRenewCancel != nil {
+					wgRenewCancel()
+				}
 				_ = profEng.Close()
 				_ = ln.Close()
 				return nil, err
@@ -141,6 +192,7 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		engine := &proxyEngine{
 			cfg:             cfg,
 			profileEng:      profEng,
+			wgRenewCancel:   wgRenewCancel,
 			tgSrv:           tgSrv,
 			statusFile:      d.paths.Status,
 			listener:        ln,
@@ -551,6 +603,9 @@ func (e *proxyEngine) stop() {
 	}
 	if e.tgSrv != nil {
 		e.tgSrv.Stop()
+	}
+	if e.wgRenewCancel != nil {
+		e.wgRenewCancel()
 	}
 	if e.profileEng != nil {
 		_ = e.profileEng.Close()

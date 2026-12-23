@@ -246,8 +246,14 @@ func (c *udpH2Conn) applySettings(f *http2.SettingsFrame) error {
 		case http2.SettingMaxConcurrentStreams:
 			c.maxStreams = s.Val
 		case http2.SettingMaxFrameSize:
+			if s.Val < 16384 || s.Val > 16777215 {
+				return fmt.Errorf("invalid SETTINGS_MAX_FRAME_SIZE %d", s.Val)
+			}
 			c.maxFrameSize = s.Val
 		case http2.SettingInitialWindowSize:
+			if int64(s.Val) > 0x7fffffff {
+				return fmt.Errorf("invalid SETTINGS_INITIAL_WINDOW_SIZE %d", s.Val)
+			}
 			delta := int64(s.Val) - c.streamWindow
 			c.streamWindow = int64(s.Val)
 			for _, stream := range c.streams {
@@ -388,6 +394,9 @@ func (c *udpH2Conn) writeCapsule(p udpH2Packet) error {
 	c.queued -= len(p.capsule)
 	maxFrame := int(c.maxFrameSize)
 	c.mu.Unlock()
+	if maxFrame < 16384 {
+		maxFrame = 16384
+	}
 	if p.stream.stopped.Load() || p.stream.isDone() {
 		c.mu.Lock()
 		c.sendWindow += int64(len(p.capsule))
@@ -556,14 +565,25 @@ func (c *udpH2Conn) gotData(f *http2.DataFrame) {
 }
 
 func (c *udpH2Conn) gotWindowUpdate(f *http2.WindowUpdateFrame) {
+	if f.Increment == 0 {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if f.StreamID == 0 {
-		c.sendWindow += int64(f.Increment)
+		if next := c.sendWindow + int64(f.Increment); next <= 0x7fffffff {
+			c.sendWindow = next
+		} else {
+			c.sendWindow = 0x7fffffff
+		}
 		return
 	}
 	if s := c.streams[f.StreamID]; s != nil {
-		s.sendWindow += int64(f.Increment)
+		if next := s.sendWindow + int64(f.Increment); next <= 0x7fffffff {
+			s.sendWindow = next
+		} else {
+			s.sendWindow = 0x7fffffff
+		}
 	}
 }
 

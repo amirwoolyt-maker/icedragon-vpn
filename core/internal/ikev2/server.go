@@ -12,8 +12,11 @@ import (
 
 // Server is a lightweight in-process IKEv2 responder for loopback integration tests.
 type Server struct {
-	Config    ServerConfig
+	Config       ServerConfig
 	ForceDHGroup uint16
+	ForceEncrID  uint16
+	ForcePRFID   uint16
+	ForceIntegID uint16
 }
 
 // ServerSession represents a running test IKEv2 responder.
@@ -66,6 +69,9 @@ func (server *Server) Start(ctx context.Context) (*ServerSession, error) {
 	tr := &serverTransport{
 		settings:     settings,
 		forceDHGroup: server.ForceDHGroup,
+		forceEncrID:  server.ForceEncrID,
+		forcePRFID:   server.ForcePRFID,
+		forceIntegID: server.ForceIntegID,
 		ikeConn:      ikeConn,
 		nattConn:     nattConn,
 		session:      sess,
@@ -126,6 +132,9 @@ func (pool *addressPool) release(address net.IP) {
 type serverTransport struct {
 	settings     serverSettings
 	forceDHGroup uint16
+	forceEncrID  uint16
+	forcePRFID   uint16
+	forceIntegID uint16
 	ikeConn      *net.UDPConn
 	nattConn     *net.UDPConn
 	session      *Session
@@ -299,6 +308,8 @@ type serverPeer struct {
 	address       *net.UDPAddr
 	natt          bool
 	ni, nr        []byte
+	ikeSuite      ikeSuite
+	espSuite      espSuite
 	keys          ikeKeys
 	message1      []byte
 	message2      []byte
@@ -389,11 +400,12 @@ func (peer *serverPeer) handleInit(raw []byte, header ikeHeader, address *net.UD
 		peer.respondInitError(header, address, receivedNATT, notifyInvalidKE, preferred)
 		return true
 	}
-	allowed := []uint16{dhECP256, dhMODP2048}
+	allowed := []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
 	if peer.server.settings.allowLegacyMODP1024 {
 		allowed = append(allowed, dhMODP1024)
 	}
-	if _, _, ok := selectProposal(sa.data, protocolIKE, group); !ok {
+	chosenSuite, ok := selectIKESuiteWithFilter(sa.data, peer.server.forceEncrID, peer.server.forcePRFID, peer.server.forceIntegID, group)
+	if !ok {
 		peer.respondInitError(header, address, receivedNATT, notifyNoProposalChosen, nil)
 		return true
 	}
@@ -432,13 +444,18 @@ func (peer *serverPeer) handleInit(raw []byte, header ikeHeader, address *net.UD
 	}
 	peer.ni = append([]byte(nil), nonce.data...)
 	peer.responderSPI = responderSPI
+	peer.ikeSuite = chosenSuite
 	shared, err := dh.secret(peerPublic)
 	if err != nil {
 		return true
 	}
-	peer.keys = deriveIKEKeys(peer.ni, peer.nr, shared, peer.initiatorSPI, responderSPI)
+	peer.keys = deriveIKEKeysWithSuite(chosenSuite, peer.ni, peer.nr, shared, peer.initiatorSPI, responderSPI)
+	natDestPort := peer.server.settings.ikePort
+	if receivedNATT {
+		natDestPort = peer.server.settings.nattPort
+	}
 	expectedSource := natDetectionHash(peer.initiatorSPI, header.responderSPI, address.IP, address.Port)
-	expectedDestination := natDetectionHash(peer.initiatorSPI, header.responderSPI, peer.server.settings.publicIP, peer.server.settings.ikePort)
+	expectedDestination := natDetectionHash(peer.initiatorSPI, header.responderSPI, peer.server.settings.publicIP, natDestPort)
 	peer.natt = peer.server.settings.forceEncapsulation || receivedNATT || detectsNAT(payloads, expectedSource, expectedDestination)
 	natSourcePort := peer.server.settings.ikePort
 	if receivedNATT {
@@ -454,7 +471,7 @@ func (peer *serverPeer) handleInit(raw []byte, header ikeHeader, address *net.UD
 		flags:        flagResponse,
 	}
 	response, err := marshalMessage(responseHeader, []payload{
-		ikeProposalsPayload(group),
+		ikeSelectedProposalPayload(chosenSuite),
 		keyExchangePayload(group, public),
 		{typeID: payloadNonce, data: peer.nr},
 		notifyPayload(notifyNATSource, natDetectionHash(peer.initiatorSPI, responderSPI, peer.server.settings.publicIP, natSourcePort)),
@@ -489,7 +506,7 @@ func (peer *serverPeer) respondInitError(header ikeHeader, address *net.UDPAddr,
 }
 
 func (peer *serverPeer) handleFirstAuth(raw []byte, requestHeader ikeHeader, address *net.UDPAddr, receivedNATT bool) bool {
-	header, inner, err := decryptMessage(raw, peer.keys, true)
+	header, inner, err := decryptMessageWithSuite(raw, peer.keys, peer.ikeSuite, true)
 	if err != nil || header.exchange != exchangeIKEAuth || header.messageID != requestHeader.messageID {
 		return false
 	}
@@ -518,7 +535,7 @@ func (peer *serverPeer) handlePSKAuth(raw []byte, messageID uint32, inner []payl
 		peer.respondAuthError(raw, address, receivedNATT, messageID, notifyAuthenticationFailed)
 		return false
 	}
-	expectedAuth := authenticationValue(psk, peer.message1, peer.nr, peer.keys.skPI, idPayload.data)
+	expectedAuth := authenticationValueWithPRF(peer.ikeSuite.prfID, psk, peer.message1, peer.nr, peer.keys.skPI, idPayload.data)
 	if !secretEqual(receivedAuth, expectedAuth) {
 		peer.respondAuthError(raw, address, receivedNATT, messageID, notifyAuthenticationFailed)
 		return false
@@ -531,7 +548,7 @@ func (peer *serverPeer) startEAP(raw []byte, messageID uint32, inner []payload, 
 		peer.respondAuthError(raw, address, receivedNATT, messageID, notifyAuthenticationFailed)
 		return false
 	}
-	if _, kind := validateChildRequest(inner); kind != 0 {
+	if _, _, kind := validateChildRequest(inner); kind != 0 {
 		peer.respondAuthError(raw, address, receivedNATT, messageID, kind)
 		return false
 	}
@@ -551,7 +568,7 @@ func (peer *serverPeer) startEAP(raw []byte, messageID uint32, inner []payload, 
 	peer.eapIdentifier = identifier
 	peer.eapMSCHAPID = identifier
 	serverIDBody := peer.server.settings.identity.body()
-	signed := signedOctets(peer.message2, peer.ni, peer.keys.skPR, serverIDBody)
+	signed := signedOctetsWithPRF(peer.ikeSuite.prfID, peer.message2, peer.ni, peer.keys.skPR, serverIDBody)
 
 	var authItem payload
 	if peer.server.settings.useDigitalSignatureAuth {
@@ -576,13 +593,13 @@ func (peer *serverPeer) startEAP(raw []byte, messageID uint32, inner []payload, 
 		authItem,
 		eapPayload(buildMSCHAPChallenge(identifier, peer.eapChallenge, "icedragon")),
 	)
-	pkts, err := encryptFragmentedPayloads(ikeHeader{
+	pkts, err := encryptFragmentedPayloadsWithSuite(ikeHeader{
 		initiatorSPI: peer.initiatorSPI,
 		responderSPI: peer.responderSPI,
 		exchange:     exchangeIKEAuth,
 		flags:        flagResponse,
 		messageID:    messageID,
-	}, responseInner, peer.keys, false, peer.server.settings.fragmentThreshold)
+	}, responseInner, peer.keys, peer.ikeSuite, false, peer.server.settings.fragmentThreshold)
 	if err != nil {
 		return true
 	}
@@ -602,7 +619,7 @@ func (peer *serverPeer) handleEAPAuth(raw []byte, requestHeader ikeHeader, addre
 	if requestHeader.messageID != peer.nextRequestID {
 		return false
 	}
-	header, inner, err := decryptMessage(raw, peer.keys, true)
+	header, inner, err := decryptMessageWithSuite(raw, peer.keys, peer.ikeSuite, true)
 	if err != nil || header.exchange != exchangeIKEAuth || header.messageID != requestHeader.messageID {
 		return false
 	}
@@ -657,7 +674,7 @@ func (peer *serverPeer) handleEAPAuth(raw []byte, requestHeader ikeHeader, addre
 			peer.respondAuthError(raw, address, receivedNATT, header.messageID, notifyAuthenticationFailed)
 			return false
 		}
-		expected := authenticationValue(peer.eapMSK, peer.message1, peer.nr, peer.keys.skPI, idPayload.data)
+		expected := authenticationValueWithPRF(peer.ikeSuite.prfID, peer.eapMSK, peer.message1, peer.nr, peer.keys.skPI, idPayload.data)
 		if !secretEqual(received, expected) {
 			peer.respondAuthError(raw, address, receivedNATT, header.messageID, notifyAuthenticationFailed)
 			return false
@@ -667,40 +684,40 @@ func (peer *serverPeer) handleEAPAuth(raw []byte, requestHeader ikeHeader, addre
 	return false
 }
 
-func validateChildRequest(inner []payload) (uint32, uint16) {
+func validateChildRequest(inner []payload) (uint32, espSuite, uint16) {
 	childSA, ok := firstPayload(inner, payloadSA)
 	if !ok {
-		return 0, notifyNoProposalChosen
+		return 0, espSuite{}, notifyNoProposalChosen
 	}
-	clientSPIBytes, _, ok := selectProposal(childSA.data, protocolESP)
+	clientSPIBytes, chosenESP, ok := selectESPSuite(childSA.data)
 	if !ok || len(clientSPIBytes) != 4 {
-		return 0, notifyNoProposalChosen
+		return 0, espSuite{}, notifyNoProposalChosen
 	}
 	clientSPI := binary.BigEndian.Uint32(clientSPIBytes)
 	tsi, hasTSi := firstPayload(inner, payloadTSi)
 	tsr, hasTSr := firstPayload(inner, payloadTSr)
 	if !hasTSi || !hasTSr {
-		return 0, notifyTSUnacceptable
+		return 0, espSuite{}, notifyTSUnacceptable
 	}
 	if _, err := parseIPv4Selectors(tsi.data); err != nil {
-		return 0, notifyTSUnacceptable
+		return 0, espSuite{}, notifyTSUnacceptable
 	}
 	if _, err := parseIPv4Selectors(tsr.data); err != nil {
-		return 0, notifyTSUnacceptable
+		return 0, espSuite{}, notifyTSUnacceptable
 	}
 	cp, ok := firstPayload(inner, payloadCP)
 	if !ok {
-		return 0, notifyInternalAddressFail
+		return 0, espSuite{}, notifyInternalAddressFail
 	}
 	kind, requested, err := parseConfig(cp.data)
 	if err != nil || kind != cfgRequest || !containsConfigAttribute(requested, cfgIPv4) {
-		return 0, notifyInternalAddressFail
+		return 0, espSuite{}, notifyInternalAddressFail
 	}
-	return clientSPI, 0
+	return clientSPI, chosenESP, 0
 }
 
 func (peer *serverPeer) establishChild(raw []byte, messageID uint32, inner []payload, authenticatedID string, secret []byte, includeID bool, address *net.UDPAddr, receivedNATT bool) bool {
-	clientSPI, kind := validateChildRequest(inner)
+	clientSPI, chosenESP, kind := validateChildRequest(inner)
 	if kind != 0 {
 		peer.respondAuthError(raw, address, receivedNATT, messageID, kind)
 		return false
@@ -716,7 +733,7 @@ func (peer *serverPeer) establishChild(raw []byte, messageID uint32, inner []pay
 		return true
 	}
 	serverIDBody := peer.server.settings.identity.body()
-	responseAuth := authenticationValue(secret, peer.message2, peer.ni, peer.keys.skPR, serverIDBody)
+	responseAuth := authenticationValueWithPRF(peer.ikeSuite.prfID, secret, peer.message2, peer.ni, peer.keys.skPR, serverIDBody)
 	mask := net.CIDRMask(peer.server.settings.network.Bits(), 32)
 	configAttributes := []configAttribute{
 		{typeID: cfgIPv4, value: assigned.To4()},
@@ -732,23 +749,24 @@ func (peer *serverPeer) establishChild(raw []byte, messageID uint32, inner []pay
 	responseInner = append(responseInner,
 		authPayload(responseAuth),
 		configPayload(cfgReply, configAttributes...),
-		espProposal(serverSPI),
+		espSelectedProposal(serverSPI, chosenESP),
 		trafficSelectorPayload(payloadTSi, assigned, assigned),
 		trafficSelectorPayload(payloadTSr, net.IPv4zero, net.IPv4bcast),
 	)
-	response, err := encryptMessage(ikeHeader{
+	response, err := encryptMessageWithSuite(ikeHeader{
 		initiatorSPI: peer.initiatorSPI,
 		responderSPI: peer.responderSPI,
 		exchange:     exchangeIKEAuth,
 		flags:        flagResponse,
 		messageID:    messageID,
-	}, responseInner, peer.keys, false)
+	}, responseInner, peer.keys, peer.ikeSuite, false)
 	if err != nil {
 		peer.server.pool.release(assigned)
 		return true
 	}
-	material := deriveESPKeys(peer.keys, peer.ni, peer.nr)
-	peer.esp = newResponderESP(clientSPI, serverSPI, material)
+	material := deriveESPKeysWithSuite(peer.keys, peer.ikeSuite.prfID, chosenESP, nil, peer.ni, peer.nr)
+	peer.espSuite = chosenESP
+	peer.esp = newResponderESPWithSuite(clientSPI, serverSPI, chosenESP, material)
 	peer.inboundSPI = serverSPI
 	peer.assigned = append(net.IP(nil), assigned...)
 	peer.address = cloneUDPAddress(address)
@@ -769,13 +787,13 @@ func (peer *serverPeer) establishChild(raw []byte, messageID uint32, inner []pay
 }
 
 func (peer *serverPeer) respondEAP(request []byte, messageID uint32, packet []byte, address *net.UDPAddr, natt bool) {
-	response, err := encryptMessage(ikeHeader{
+	response, err := encryptMessageWithSuite(ikeHeader{
 		initiatorSPI: peer.initiatorSPI,
 		responderSPI: peer.responderSPI,
 		exchange:     exchangeIKEAuth,
 		flags:        flagResponse,
 		messageID:    messageID,
-	}, []payload{eapPayload(packet)}, peer.keys, false)
+	}, []payload{eapPayload(packet)}, peer.keys, peer.ikeSuite, false)
 	if err == nil {
 		peer.natt = peer.natt || natt
 		peer.cache(request, [][]byte{response}, peer.natt)
@@ -784,13 +802,13 @@ func (peer *serverPeer) respondEAP(request []byte, messageID uint32, packet []by
 }
 
 func (peer *serverPeer) respondAuthError(request []byte, address *net.UDPAddr, natt bool, messageID uint32, kind uint16) {
-	response, err := encryptMessage(ikeHeader{
+	response, err := encryptMessageWithSuite(ikeHeader{
 		initiatorSPI: peer.initiatorSPI,
 		responderSPI: peer.responderSPI,
 		exchange:     exchangeIKEAuth,
 		flags:        flagResponse,
 		messageID:    messageID,
-	}, []payload{notifyPayload(kind, nil)}, peer.keys, false)
+	}, []payload{notifyPayload(kind, nil)}, peer.keys, peer.ikeSuite, false)
 	if err == nil {
 		peer.authRequest = append([]byte(nil), request...)
 		peer.authResponse = append([]byte(nil), response...)
@@ -812,7 +830,7 @@ func (peer *serverPeer) handleEstablished(raw []byte, header ikeHeader, address 
 	if header.messageID != peer.nextRequestID {
 		return false
 	}
-	decodedHeader, inner, err := decryptMessage(raw, peer.keys, true)
+	decodedHeader, inner, err := decryptMessageWithSuite(raw, peer.keys, peer.ikeSuite, true)
 	if err != nil || decodedHeader.messageID != header.messageID {
 		return false
 	}
@@ -824,13 +842,13 @@ func (peer *serverPeer) handleEstablished(raw []byte, header ikeHeader, address 
 	default:
 		return false
 	}
-	response, err := encryptMessage(ikeHeader{
+	response, err := encryptMessageWithSuite(ikeHeader{
 		initiatorSPI: peer.initiatorSPI,
 		responderSPI: peer.responderSPI,
 		exchange:     header.exchange,
 		flags:        flagResponse,
 		messageID:    header.messageID,
-	}, responseInner, peer.keys, false)
+	}, responseInner, peer.keys, peer.ikeSuite, false)
 	if err != nil {
 		return false
 	}

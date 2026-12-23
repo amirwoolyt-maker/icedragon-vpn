@@ -46,7 +46,7 @@ const (
 
 // allowedDomains are the domains whose hosts a sign-in on
 // accounts.firefox.com uses, the domain itself included.
-var allowedDomains = []string{"firefox.com", "mozilla.com", "mozilla.org", "mozilla.net", "windscribe.com", "totallyacdn.com"}
+var allowedDomains = []string{"firefox.com", "mozilla.com", "mozilla.org", "mozilla.net", "windscribe.com", "totallyacdn.com", "recaptcha.net"}
 
 // allowedHosts are the pages of the Google and Apple sign-ins that
 // accounts.firefox.com offers ("Continue with Google", "Continue with

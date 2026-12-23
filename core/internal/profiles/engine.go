@@ -177,17 +177,23 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 	if p.Protocol == ProtoMASQUE {
 		return startMASQUEEngine(ctx, p, opts)
 	}
+	var masqueFirstErr error
 	if p.Protocol == ProtoWARP && p.MASQUE != nil && !isLoopbackServer(p.Server) {
 		// Race MASQUE (HTTP/2 TCP + HTTP/3) first when enrolled on a WARP profile
 		// so UDP-blocked ISPs connect immediately over TCP/443 without hitting /reg.
-		if mEng, err := startMASQUEEngine(ctx, p, opts); err == nil {
+		mEng, err := startMASQUEEngine(ctx, p, opts)
+		if err == nil {
 			mEng.profile = p
 			return mEng, nil
 		}
+		masqueFirstErr = err
 	}
 	boxCtx := newBoxContext(ctx)
 	sbOpts, err := BuildSingBoxOptions(boxCtx, p, opts)
 	if err != nil {
+		if masqueFirstErr != nil {
+			return nil, fmt.Errorf("profiles: MASQUE connect failed (%w); WireGuard fallback failed: %v", masqueFirstErr, err)
+		}
 		return nil, err
 	}
 	b, err := box.New(box.Options{
@@ -195,10 +201,16 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 		Context: boxCtx,
 	})
 	if err != nil {
+		if masqueFirstErr != nil {
+			return nil, fmt.Errorf("profiles: MASQUE connect failed (%w); init sing-box engine: %v", masqueFirstErr, err)
+		}
 		return nil, fmt.Errorf("profiles: init sing-box engine: %w", err)
 	}
 	if err := b.Start(); err != nil {
 		_ = b.Close()
+		if masqueFirstErr != nil {
+			return nil, fmt.Errorf("profiles: MASQUE connect failed (%w); start sing-box engine: %v", masqueFirstErr, err)
+		}
 		return nil, fmt.Errorf("profiles: start sing-box engine: %w", err)
 	}
 
@@ -236,15 +248,18 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 			return eng, nil
 		}
 		if p.MASQUE != nil {
+			_ = eng.Close()
+			if masqueFirstErr != nil {
+				// Avoid dialing MASQUE a second time; report the preserved error alongside the WG probe error.
+				return nil, fmt.Errorf("profiles: MASQUE connect failed (%w) and WARP UDP blocked: %w", masqueFirstErr, probeErr)
+			}
 			dialCtx, cancelDial := context.WithTimeout(ctx, 12*time.Second)
 			mEng, mErr := startMASQUEEngine(dialCtx, p, opts)
 			cancelDial()
 			if mErr == nil {
-				_ = eng.Close()
 				mEng.profile = p
 				return mEng, nil
 			}
-			_ = eng.Close()
 			return nil, fmt.Errorf("profiles: WARP UDP blocked (%v) and MASQUE connect failed: %w", probeErr, mErr)
 		}
 		// WireGuard UDP is unreachable and legacy profile lacks MASQUE credentials ->
@@ -319,9 +334,18 @@ func (e *Engine) Close() error {
 // OpenTunnel opens a TCP connection through the active profile to authority ("host:port").
 func (e *Engine) OpenTunnel(authority string) (net.Conn, error) {
 	e.mu.RLock()
+	timeout := e.timeout
+	e.mu.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return e.OpenTunnelContext(ctx, authority)
+}
+
+// OpenTunnelContext opens a TCP connection through the active profile honoring ctx.
+func (e *Engine) OpenTunnelContext(ctx context.Context, authority string) (net.Conn, error) {
+	e.mu.RLock()
 	closed := e.closed
 	dialer := e.dialer
-	timeout := e.timeout
 	e.mu.RUnlock()
 	if closed || dialer == nil {
 		return nil, net.ErrClosed
@@ -330,9 +354,17 @@ func (e *Engine) OpenTunnel(authority string) (net.Conn, error) {
 	if !dst.IsValid() {
 		return nil, fmt.Errorf("profiles: invalid authority %q", authority)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	return dialer.DialContext(ctx, N.NetworkTCP, dst)
+}
+
+// ProbeTunnel verifies that the active profile actually passes TCP traffic to authority.
+func (e *Engine) ProbeTunnel(ctx context.Context, authority string) error {
+	conn, err := e.OpenTunnelContext(ctx, authority)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
 }
 
 // OpenUDP opens a connected UDP packet tunnel through the active profile.
@@ -416,8 +448,10 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 		},
 	}
 
-	// Raw sing-box outbound JSON imported directly
-	if p.Protocol == ProtoSingBoxJSON && len(p.RawOutbound) > 0 {
+	// Raw sing-box outbound JSON imported directly. Check RawOutbound regardless
+	// of display p.Protocol because parseSingBoxOutbounds preserves readable
+	// protocol labels (vless/vmess/trojan/ss/hysteria2/tuic/ssh).
+	if rawTrimmed := strings.TrimSpace(string(p.RawOutbound)); rawTrimmed != "" && rawTrimmed != "null" {
 		rawJSON := p.RawOutbound
 		var rawMap map[string]any
 		if json.Unmarshal(rawJSON, &rawMap) == nil {
@@ -520,21 +554,21 @@ func buildTLSOptions(p Profile, engineOpts EngineOptions) *option.OutboundTLSOpt
 	return tlsOpts
 }
 
-func buildV2RayTransport(p Profile) *option.V2RayTransportOptions {
-	switch p.Transport {
-	case "", "tcp", "none":
-		return nil
-	case "ws":
+func buildV2RayTransport(p Profile) (*option.V2RayTransportOptions, error) {
+	switch strings.ToLower(strings.TrimSpace(p.Transport)) {
+	case "", "tcp", "raw", "none":
+		return nil, nil
+	case "ws", "websocket":
 		wsOpts := option.V2RayWebsocketOptions{Path: p.Path}
 		if p.Host != "" {
 			wsOpts.Headers = badoption.HTTPHeader{"Host": {p.Host}}
 		}
-		return &option.V2RayTransportOptions{Type: "ws", WebsocketOptions: wsOpts}
+		return &option.V2RayTransportOptions{Type: "ws", WebsocketOptions: wsOpts}, nil
 	case "httpupgrade":
 		return &option.V2RayTransportOptions{
 			Type:               "httpupgrade",
 			HTTPUpgradeOptions: option.V2RayHTTPUpgradeOptions{Host: p.Host, Path: p.Path},
-		}
+		}, nil
 	case "grpc":
 		svc := p.ServiceName
 		if svc == "" {
@@ -543,7 +577,7 @@ func buildV2RayTransport(p Profile) *option.V2RayTransportOptions {
 		return &option.V2RayTransportOptions{
 			Type:        "grpc",
 			GRPCOptions: option.V2RayGRPCOptions{ServiceName: svc},
-		}
+		}, nil
 	case "http", "h2":
 		var hosts badoption.Listable[string]
 		if p.Host != "" {
@@ -552,16 +586,23 @@ func buildV2RayTransport(p Profile) *option.V2RayTransportOptions {
 		return &option.V2RayTransportOptions{
 			Type:        "http",
 			HTTPOptions: option.V2RayHTTPOptions{Host: hosts, Path: p.Path},
-		}
+		}, nil
 	default:
-		return nil
+		return nil, fmt.Errorf("profiles: unsupported transport %q (supported: tcp, ws, httpupgrade, grpc, http/h2)", p.Transport)
 	}
 }
 
 func buildOutbound(p Profile, engineOpts EngineOptions) (option.Outbound, error) {
 	srv := option.ServerOptions{Server: p.Server, ServerPort: uint16(p.Port)}
 	tlsCfg := buildTLSOptions(p, engineOpts)
-	tr := buildV2RayTransport(p)
+	var tr *option.V2RayTransportOptions
+	if p.Protocol == ProtoVLESS || p.Protocol == ProtoVMess || p.Protocol == ProtoTrojan {
+		var err error
+		tr, err = buildV2RayTransport(p)
+		if err != nil {
+			return option.Outbound{}, err
+		}
+	}
 	egressDialer := option.DialerOptions{Detour: tagEgressDirect}
 
 	switch p.Protocol {
@@ -734,7 +775,7 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 	}
 	ov := p.OpenVPN
 	var remotes []option.OpenVPNRemoteOptions
-	for _, hp := range ov.Servers {
+	for i, hp := range ov.Servers {
 		h, pStr, err := net.SplitHostPort(hp)
 		if err != nil {
 			continue
@@ -743,9 +784,13 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 		if pn <= 0 {
 			pn = 1194
 		}
+		netProto := ov.Network
+		if i < len(ov.ServerNetworks) && ov.ServerNetworks[i] != "" {
+			netProto = ov.ServerNetworks[i]
+		}
 		remotes = append(remotes, option.OpenVPNRemoteOptions{
 			ServerOptions: option.ServerOptions{Server: h, ServerPort: uint16(pn)},
-			Network:       ov.Network,
+			Network:       netProto,
 		})
 	}
 	if len(remotes) == 0 && p.Server != "" {
@@ -755,6 +800,14 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 		})
 	}
 	tlsOpts := &option.OpenVPNOutboundTLSOptions{}
+	if name := strings.TrimSpace(ov.VerifyX509Name); name != "" {
+		tlsOpts.ServerName = name
+		nameType := strings.TrimSpace(ov.VerifyX509NameType)
+		if nameType == "" {
+			nameType = "name"
+		}
+		tlsOpts.ServerNameType = nameType
+	}
 	if ov.CA != "" {
 		tlsOpts.Certificate = badoption.Listable[string]{ov.CA}
 	}
@@ -858,7 +911,7 @@ func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disabl
 		p.Protocol == ProtoWireGuard ||
 		p.Protocol == ProtoHysteria2 ||
 		p.Protocol == ProtoTUIC ||
-		(p.Protocol == ProtoOpenVPN && (p.OpenVPN == nil || !strings.Contains(strings.ToLower(p.OpenVPN.Network), "tcp")))
+		p.Protocol == ProtoOpenVPN
 
 	if probeURL == "" && !isUDPOnly {
 		// Real TCP handshake to the proxy server endpoint validates reachability quickly.
@@ -890,7 +943,7 @@ func pingProfileInternal(ctx context.Context, p Profile, probeURL string, disabl
 		// Lightweight TLS port reachability through the active UDP/WireGuard tunnel
 		// proves real tunnel handshake + routing without HTTP-only censorship sensitivity.
 		start := time.Now()
-		conn, err := eng.OpenTunnel("1.1.1.1:443")
+		conn, err := eng.OpenTunnelContext(pingCtx, "1.1.1.1:443")
 		if err != nil {
 			return -1
 		}

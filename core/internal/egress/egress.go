@@ -243,6 +243,27 @@ func ListenUDP(dst netip.Addr) (*net.UDPConn, error) {
 	return pc.(*net.UDPConn), nil
 }
 
+// LocalIPv4 resolves the physical outbound IPv4 address used to reach dst,
+// bypassing any active TUN interface via Control.
+func LocalIPv4(dst netip.Addr) (net.IP, error) {
+	dst = dst.Unmap()
+	if !dst.Is4() {
+		return nil, net.InvalidAddrError("egress: destination is not IPv4")
+	}
+	addr := netip.AddrPortFrom(dst, 500).String()
+	d := net.Dialer{Control: Control}
+	conn, err := d.Dial("udp4", addr)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || local.IP.To4() == nil {
+		return nil, net.InvalidAddrError("egress: cannot determine local IPv4 address")
+	}
+	return append(net.IP(nil), local.IP.To4()...), nil
+}
+
 // physicalResolver is Go's resolver asking the physical network's DNS
 // servers (also for TCP), over sockets bound outside the TUN; it reads the
 // hosts file like the system's.

@@ -219,6 +219,21 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 		t.Fatalf("expected active_id=%s after 1-click switch, got %s", firstID, listResp.ActiveID)
 	}
 
+	// 4b. Activate must switch ActiveProfileID to a Windscribe profile even when a non-WS profile was active.
+	cfgCheck := d.config()
+	cfgCheck.Profiles = append(cfgCheck.Profiles, profiles.Profile{ID: "non_ws_vless", Name: "VLESS", Source: "manual", Protocol: profiles.ProtoVLESS, Server: "1.2.3.4", Port: 443})
+	cfgCheck.ActiveProfileID = "non_ws_vless"
+	if _, err := d.updateSettings(cfgCheck, nil); err != nil {
+		t.Fatal(err)
+	}
+	wSwitch2 := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/accounts/"+firstID+"/activate", map[string]any{})
+	if wSwitch2.Code != http.StatusOK {
+		t.Fatalf("activate #1 from non-WS profile failed: %d %s", wSwitch2.Code, wSwitch2.Body.String())
+	}
+	if got := d.config().ActiveProfileID; !strings.HasPrefix(got, "ws_") {
+		t.Fatalf("expected ActiveProfileID switched to Windscribe profile on activate, got %q", got)
+	}
+
 	// 5. Switch Windscribe protocol from default IKEv2 (500) to WireGuard (443)
 	wProto := apiJSON(t, h, tok, http.MethodPost, "/api/windscribe/protocol", map[string]any{
 		"protocol": "wireguard", "port": 443,

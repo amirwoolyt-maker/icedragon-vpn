@@ -1,4 +1,4 @@
-import { CORE } from "./constants.js";
+import { CORE, statusUrlForPort } from "./constants.js";
 
 /**
  * Normalizes Core's `/api/status` or `/api/events` JSON snapshot into the
@@ -58,6 +58,35 @@ export function mapStatus(json) {
   };
 }
 
+export function buildStatusCandidates(preferredUrl = CORE.statusUrl, ports = CORE.apiPortCandidates) {
+  const seen = new Set();
+  const out = [];
+  const add = (u) => {
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    out.push(u);
+  };
+  add(preferredUrl);
+  for (const p of ports || []) add(statusUrlForPort(p));
+  return out;
+}
+
+export async function discoverCore(
+  fetchImpl = globalThis.fetch,
+  preferredUrl = CORE.statusUrl,
+  ports = CORE.apiPortCandidates,
+  timeoutMs = 1500,
+) {
+  const urls = buildStatusCandidates(preferredUrl, ports);
+  let last = { kind: "offline", code: "offline", statusUrl: preferredUrl, proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
+  for (const url of urls) {
+    const res = await fetchCore(url, fetchImpl, timeoutMs);
+    if (res.kind !== "offline") return res;
+    last = res;
+  }
+  return { ...last, statusUrl: preferredUrl };
+}
+
 export async function fetchCore(urlOrFetch = CORE.statusUrl, fetchImplArg = globalThis.fetch, timeoutMs = 3500) {
   let url = CORE.statusUrl;
   let fetchImpl = globalThis.fetch;
@@ -73,15 +102,24 @@ export async function fetchCore(urlOrFetch = CORE.statusUrl, fetchImplArg = glob
   try {
     const res = await fetchImpl(url, { cache: "no-store", credentials: "omit", signal: ctrl.signal });
     if (res.status === 401 || res.status === 403) {
-      return { kind: "login", code: "login", proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
+      return {
+        kind: "login",
+        code: "login",
+        statusUrl: url,
+        authRequired: true,
+        message: "Dashboard password is enabled; sign in or disable dashboard password for extension sync.",
+        proxyReady: false,
+        browserProxyArmed: false,
+        browserProxySeq: 0,
+      };
     }
     if (!res.ok) {
-      return { kind: "error", code: `http_${res.status}`, proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
+      return { kind: "error", code: `http_${res.status}`, statusUrl: url, proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
     }
-    return mapStatus(await res.json());
+    return { ...mapStatus(await res.json()), statusUrl: url };
   } catch (e) {
     const code = e?.name === "AbortError" ? "timeout" : "offline";
-    return { kind: "offline", code, proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
+    return { kind: "offline", code, statusUrl: url, proxyReady: false, browserProxyArmed: false, browserProxySeq: 0 };
   } finally {
     clearTimeout(t);
   }

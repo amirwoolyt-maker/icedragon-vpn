@@ -15,6 +15,7 @@ import '../mobile/mobile_strings.dart';
 import 'browser_signin.dart';
 import 'format.dart';
 import 'multi_engine_sections.dart';
+import 'persian_theme_widgets.dart';
 import 'pro_page.dart';
 import 'qr_code.dart';
 import 'widgets.dart';
@@ -1415,7 +1416,7 @@ class _ServerTabPill extends StatelessWidget {
                   child: Text(
                     '$count',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -1442,16 +1443,21 @@ class _CustomDelayPill extends StatelessWidget {
     final (text, color) = ms > 0
         ? (l.milliseconds(ms), delayColor(ms))
         : (l.noAnswer, muted);
+    final bg = Color.alphaBlend(
+      color.withValues(alpha: 0.12),
+      theme.colorScheme.surface,
+    );
+    final fg = PersianColors.ensureReadable(color, bg);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: bg,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         text,
         style: theme.textTheme.labelMedium?.copyWith(
-          color: color,
+          color: fg,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -1660,10 +1666,15 @@ class _Delay extends StatelessWidget {
         : loc.pingError.isNotEmpty
         ? (l.noAnswer, muted)
         : ('—', muted);
+    final bg = Color.alphaBlend(
+      color.withValues(alpha: 0.12),
+      theme.colorScheme.surface,
+    );
+    final fg = PersianColors.ensureReadable(color, bg);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: bg,
         borderRadius: BorderRadius.circular(999),
       ),
       child: testing
@@ -1674,7 +1685,7 @@ class _Delay extends StatelessWidget {
           : Text(
               text,
               style: theme.textTheme.labelMedium?.copyWith(
-                color: color,
+                color: fg,
                 fontWeight: FontWeight.w700,
               ),
             ),

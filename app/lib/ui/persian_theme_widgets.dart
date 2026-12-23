@@ -139,6 +139,91 @@ class PersianColors extends ThemeExtension<PersianColors> {
     PersianScrollTab.proxy => proxyScrollInk,
   };
 
+  /// High-contrast dark navy ink harmonizing with both IceDragon and Persian palettes.
+  static const Color darkInk = Color(0xFF0B1A2F);
+
+  /// Deepest midnight ink used when [darkInk] falls slightly below WCAG AA 4.5:1.
+  static const Color deepDarkInk = Color(0xFF071120);
+
+  /// Computes the WCAG 2.1 contrast ratio between two opaque colors (1.0–21.0).
+  static double contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final lighter = math.max(la, lb);
+    final darker = math.min(la, lb);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  /// Returns an accessible foreground color (dark ink or white) for text/icons
+  /// painted over [background], guaranteeing WCAG AA (≥ 4.5:1) whenever possible.
+  static Color contrastForeground(Color background) {
+    final whiteRatio = contrastRatio(Colors.white, background);
+    final darkRatio = contrastRatio(darkInk, background);
+    if (darkRatio >= 4.5 && darkRatio >= whiteRatio) return darkInk;
+    if (whiteRatio >= 4.5 && whiteRatio >= darkRatio) return Colors.white;
+    final deepRatio = contrastRatio(deepDarkInk, background);
+    if (deepRatio >= 4.5) return deepDarkInk;
+    final blackRatio = contrastRatio(Colors.black, background);
+    if (blackRatio >= 4.5) return Colors.black;
+    return darkRatio >= whiteRatio ? darkInk : Colors.white;
+  }
+
+  /// Picks an accessible foreground maximizing the worst-case contrast across
+  /// every color stop in a gradient.
+  static Color contrastForegroundForGradient(List<Color> stops) {
+    if (stops.isEmpty) return darkInk;
+    if (stops.length == 1) return contrastForeground(stops.first);
+    double minRatioFor(Color fg) =>
+        stops.map((s) => contrastRatio(fg, s)).reduce(math.min);
+    final candidates = [darkInk, Colors.white, deepDarkInk, Colors.black];
+    var best = darkInk;
+    var bestRatio = minRatioFor(best);
+    if (bestRatio >= 4.5 && bestRatio >= minRatioFor(Colors.white)) return best;
+    for (final c in candidates) {
+      final r = minRatioFor(c);
+      if (r > bestRatio) {
+        best = c;
+        bestRatio = r;
+      }
+    }
+    return best;
+  }
+
+  /// Ensures [foreground] reaches [minRatio] contrast against EVERY stop in
+  /// [stops] while preserving its hue as closely as possible.
+  static Color ensureReadableOnStops(
+    Color foreground,
+    List<Color> stops, {
+    double minRatio = 4.5,
+  }) {
+    if (stops.isEmpty) return foreground;
+    double minRatioFor(Color fg) =>
+        stops.map((s) => contrastRatio(fg, s)).reduce(math.min);
+    if (minRatioFor(foreground) >= minRatio) return foreground;
+    final target = contrastForegroundForGradient(stops);
+    for (var step = 1; step <= 12; step++) {
+      final candidate = Color.lerp(foreground, target, step / 12.0)!;
+      if (minRatioFor(candidate) >= minRatio) return candidate;
+    }
+    return target;
+  }
+
+  /// Shifts [foreground] toward high-contrast ink only as much as needed so it
+  /// reaches [minRatio] contrast against [background] while preserving its hue.
+  static Color ensureReadable(
+    Color foreground,
+    Color background, {
+    double minRatio = 4.5,
+  }) {
+    if (contrastRatio(foreground, background) >= minRatio) return foreground;
+    final target = contrastForeground(background);
+    for (var step = 1; step <= 12; step++) {
+      final candidate = Color.lerp(foreground, target, step / 12.0)!;
+      if (contrastRatio(candidate, background) >= minRatio) return candidate;
+    }
+    return target;
+  }
+
   @override
   PersianColors copyWith({
     Color? stoneCanvas,
@@ -540,13 +625,18 @@ class StageStateBadge extends StatelessWidget {
     if (!isConnected && !isStaged) return const SizedBox.shrink();
     final c = PersianColors.of(context);
     final color = isConnected ? c.emeraldActive : c.goldAccent;
+    final chipBg = Color.alphaBlend(
+      color.withValues(alpha: c.isDark ? 0.20 : 0.15),
+      c.stoneSurface,
+    );
+    final fg = PersianColors.ensureReadable(color, chipBg);
     final label = isConnected ? connectedLabel : stagedLabel;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: c.isDark ? 0.20 : 0.15),
+        color: chipBg,
         borderRadius: BorderRadius.circular(c.isAchaemenid ? 5 : 999),
-        border: Border.all(color: color.withValues(alpha: 0.68), width: 1),
+        border: Border.all(color: fg.withValues(alpha: 0.55), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -554,7 +644,7 @@ class StageStateBadge extends StatelessWidget {
           Icon(
             isConnected ? Icons.bolt_rounded : Icons.bookmark_added_outlined,
             size: 12,
-            color: color,
+            color: fg,
           ),
           const SizedBox(width: 4),
           Text(
@@ -563,7 +653,7 @@ class StageStateBadge extends StatelessWidget {
               fontSize: 10.5,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.5,
-              color: color,
+              color: fg,
             ),
           ),
         ],
@@ -920,7 +1010,7 @@ class _ConnectedScrollSegment extends StatelessWidget {
                         padding: const EdgeInsets.all(2.2),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: const Color(0xFF10213A),
+                          color: c.parchmentLight,
                           border: Border.all(
                             color: c.goldAccent.withValues(
                               alpha: selected ? 0.92 : 0.55,
@@ -931,7 +1021,7 @@ class _ConnectedScrollSegment extends StatelessWidget {
                         child: AchaemenidSymbolIcon(
                           symbol: symbol,
                           size: compact ? 16 : 18,
-                          color: inkColor.withValues(alpha: selected ? 1.0 : 0.80),
+                          color: inkColor.withValues(alpha: selected ? 1.0 : 0.85),
                           accentColor: c.bronzeAccent,
                           strokeWidth: 1.35,
                         ),

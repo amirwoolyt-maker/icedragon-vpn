@@ -83,7 +83,15 @@ func ParseInput(raw string) ([]Profile, error) {
 }
 
 func looksLikeNPVT(s string) bool {
-	if strings.Contains(s, "npvt") && !strings.Contains(s, "://") {
+	if looksLikeOpenVPN(s) || looksLikeWireGuardINI(s) {
+		return false
+	}
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if (strings.HasPrefix(lower, "npvt") || strings.Contains(lower, "npvtunnel")) && !strings.Contains(trimmed, "://") {
 		return true
 	}
 	// Heuristic for non-printable binary .npvt dump pasted or uploaded
@@ -577,7 +585,9 @@ func parseWireGuardURI(raw string) (Profile, error) {
 	}
 	priv := ""
 	if u.User != nil {
-		priv, _ = url.QueryUnescape(u.User.Username())
+		// u.User.Username() is already unescaped by net/url.Parse for RFC 3986
+		// userinfo; do not call url.QueryUnescape or raw '+' turns into ' '.
+		priv = u.User.Username()
 	}
 	q := u.Query()
 	pub := q.Get("publickey")
@@ -817,9 +827,11 @@ func parseOpenVPN(raw string) (Profile, error) {
 					port = fields[2]
 				}
 				ov.Servers = append(ov.Servers, net.JoinHostPort(fields[1], port))
+				remProto := ""
 				if len(fields) >= 4 {
-					ov.Network = normalizeOVPNProto(fields[3])
+					remProto = normalizeOVPNProto(fields[3])
 				}
+				ov.ServerNetworks = append(ov.ServerNetworks, remProto)
 			}
 		case "proto":
 			if len(fields) >= 2 {
@@ -836,6 +848,16 @@ func parseOpenVPN(raw string) (Profile, error) {
 		case "data-ciphers-fallback":
 			if len(fields) >= 2 {
 				ov.DataCiphersFallback = fields[1]
+			}
+		case "verify-x509-name":
+			if len(fields) >= 2 {
+				ov.VerifyX509Name = strings.Trim(fields[1], "\"'")
+				if len(fields) >= 3 {
+					t := strings.ToLower(strings.Trim(fields[2], "\"'"))
+					if t == "name" || t == "name-prefix" || t == "subject" {
+						ov.VerifyX509NameType = t
+					}
+				}
 			}
 		case "compress":
 			if len(fields) >= 2 {
@@ -866,6 +888,20 @@ func parseOpenVPN(raw string) (Profile, error) {
 
 	if len(ov.Servers) == 0 {
 		return Profile{}, errors.New("profiles: OpenVPN config missing remote directive")
+	}
+	// Keep ov.Network aligned with the first remote entry that specifies a
+	// protocol if present (never overwritten by later fallback remote lines).
+	hasExplicitRemoteProto := false
+	for _, rn := range ov.ServerNetworks {
+		if rn != "" {
+			hasExplicitRemoteProto = true
+			break
+		}
+	}
+	if !hasExplicitRemoteProto {
+		ov.ServerNetworks = nil
+	} else if len(ov.ServerNetworks) > 0 && ov.ServerNetworks[0] != "" {
+		ov.Network = ov.ServerNetworks[0]
 	}
 	host, portStr, err := net.SplitHostPort(ov.Servers[0])
 	if err != nil {

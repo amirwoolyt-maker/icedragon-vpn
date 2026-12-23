@@ -33,6 +33,9 @@ type Config struct {
 	// ListenUDP optionally binds the initiator UDP socket (e.g. via egress.ListenUDP
 	// so Android VpnService.protect / Windows IP_UNICAST_IF bypass the TUN interface).
 	ListenUDP func(dst *net.UDPAddr) (*net.UDPConn, error)
+	// LocalIPv4 optionally resolves the physical outbound IPv4 address for dst
+	// (bypassing any active TUN route) for NAT_DETECTION_SOURCE_IP.
+	LocalIPv4 func(dst *net.UDPAddr) (net.IP, error)
 
 	// LocalID is sent in IDi. RemoteID is the expected responder identity.
 	LocalID  string
@@ -50,6 +53,7 @@ type Config struct {
 	Timeout time.Duration
 	Logger  *log.Logger
 
+	ForceEncapsulation        bool
 	DisableForceEncapsulation bool
 	AllowLegacyMODP1024       bool
 }

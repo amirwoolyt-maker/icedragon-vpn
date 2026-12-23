@@ -27,6 +27,7 @@ var (
 	oidECDSAWithSHA256 = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}
 	oidECDSAWithSHA384 = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 3}
 	oidECDSAWithSHA512 = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 4}
+	oidSHA1Hash        = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
 	oidSHA256Hash      = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 	oidSHA384Hash      = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 2}
 	oidSHA512Hash      = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
@@ -211,16 +212,24 @@ func verifyResponderSignature(certificate *x509.Certificate, method uint8, signe
 		}
 		var params pssParameters
 		if len(alg.Parameters.FullBytes) > 0 {
-			_, _ = asn1.Unmarshal(alg.Parameters.FullBytes, &params)
+			rest, perr := asn1.Unmarshal(alg.Parameters.FullBytes, &params)
+			if perr != nil || len(rest) != 0 {
+				return errors.New("invalid RFC 7427 RSA-PSS parameters")
+			}
 		}
-		ch := crypto.SHA256
+		// Per RFC 8017 §A.2.3, omitted hashAlgorithm defaults to SHA-1.
+		ch := crypto.SHA1
 		switch {
+		case len(params.HashAlgorithm.Algorithm) == 0 || params.HashAlgorithm.Algorithm.Equal(oidSHA1Hash):
+			ch = crypto.SHA1
+		case params.HashAlgorithm.Algorithm.Equal(oidSHA256Hash):
+			ch = crypto.SHA256
 		case params.HashAlgorithm.Algorithm.Equal(oidSHA384Hash):
 			ch = crypto.SHA384
 		case params.HashAlgorithm.Algorithm.Equal(oidSHA512Hash):
 			ch = crypto.SHA512
-		case params.HashAlgorithm.Algorithm.Equal(oidSHA256Hash):
-			ch = crypto.SHA256
+		default:
+			return fmt.Errorf("unsupported RFC 7427 RSA-PSS hash OID %s", params.HashAlgorithm.Algorithm)
 		}
 		if err := rsa.VerifyPSS(pub, ch, digestHash(ch, signed), sig, nil); err != nil {
 			return errors.New("responder IKE AUTH RSA-PSS signature is invalid")

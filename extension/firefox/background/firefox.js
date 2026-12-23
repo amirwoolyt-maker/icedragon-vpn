@@ -7,7 +7,6 @@ import { decideRoute, hostOf } from "../shared/routing.js";
 import { CORE } from "../shared/constants.js";
 
 const api = browser;
-const EVENTS_URL = CORE.statusUrl.replace(/\/status$/, "/events");
 
 function setIcon(on) {
   const s = on ? "" : "-off";
@@ -124,9 +123,11 @@ let sseRetryDelay = 1500;
 
 async function ensureEventStream() {
   if (sseRunning) return;
+  if (engine.s.core?.kind === "login") return;
   sseRunning = true;
   try {
     while (true) {
+      if (engine.s.core?.kind === "login") return;
       const ctrl = new AbortController();
       let idleTimer = null;
       const resetIdle = () => {
@@ -137,14 +138,19 @@ async function ensureEventStream() {
       };
       try {
         resetIdle();
-        const res = await fetch(EVENTS_URL, {
+        const res = await fetch(engine.eventsUrl(), {
           cache: "no-store",
           credentials: "omit",
           headers: { Accept: "text/event-stream" },
           signal: ctrl.signal,
         });
+        if (res.status === 401 || res.status === 403) {
+          await engine.refresh();
+          return;
+        }
         if (!res.ok || !res.body) {
           await engine.refresh();
+          if (engine.s.core?.kind === "login") return;
           throw new Error(`sse status ${res.status}`);
         }
         sseRetryDelay = 1500;

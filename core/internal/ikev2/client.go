@@ -33,10 +33,6 @@ func (client *Client) Start(ctx context.Context) (*Session, error) {
 	if settings.directNATT {
 		routeTarget = settings.nattAddr
 	}
-	localIP, err := outboundIPv4(routeTarget)
-	if err != nil {
-		return nil, err
-	}
 	var conn *net.UDPConn
 	if client.Config.ListenUDP != nil {
 		conn, err = client.Config.ListenUDP(routeTarget)
@@ -46,10 +42,30 @@ func (client *Client) Start(ctx context.Context) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ikev2: bind UDP: %w", err)
 	}
+	var localIP net.IP
+	if client.Config.LocalIPv4 != nil {
+		localIP, err = client.Config.LocalIPv4(routeTarget)
+	} else if bound, ok := conn.LocalAddr().(*net.UDPAddr); ok && bound.IP.To4() != nil && !bound.IP.To4().IsUnspecified() {
+		localIP = append(net.IP(nil), bound.IP.To4()...)
+	} else {
+		localIP, err = outboundIPv4(routeTarget)
+	}
+	if err != nil {
+		if client.Config.ListenUDP != nil {
+			// When a custom egress socket (e.g. Android VpnService.protect) is used,
+			// fall back to 0.0.0.0 so NAT detection naturally enables UDP 4500 instead
+			// of aborting on a TUN-only routing error.
+			localIP = net.IPv4zero.To4()
+		} else {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
 	transport := &clientTransport{
 		settings: settings,
 		conn:     conn,
 		localIP:  localIP,
+		ikeSuite: defaultIKESuite(),
 		done:     make(chan error, 1),
 	}
 	closeOnError := true
@@ -91,8 +107,14 @@ type clientTransport struct {
 
 	initiatorSPI, responderSPI uint64
 	ni, nr                     []byte
+	ikeSuite                   ikeSuite
 	keys                       ikeKeys
+	espMu                      sync.RWMutex
 	esp                        *espSA
+	prevESP                    *espSA
+	hasLastRekey               bool
+	lastRekeyMsgID             uint32
+	lastRekeyResp              []payload
 	natt                       bool
 	assigned                   net.IP
 	remoteSelectors            [][2]net.IP
@@ -110,7 +132,7 @@ type clientTransport struct {
 func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []net.IP, error) {
 	groups := append([]uint16(nil), client.settings.proposedGroups...)
 	if len(groups) == 0 {
-		groups = []uint16{dhECP256, dhMODP2048}
+		groups = []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
 	}
 	activeGroup := groups[0]
 
@@ -202,15 +224,16 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 	if !ok {
 		return nil, 0, nil, errors.New("IKE_SA_INIT response omitted SA")
 	}
-	_, chosenGroup, ok := selectProposal(sa.data, protocolIKE, groups...)
+	chosenSuite, ok := selectIKESuite(sa.data, groups...)
 	if !ok {
 		return nil, 0, nil, errors.New("responder selected an unsupported IKE proposal")
 	}
+	client.ikeSuite = chosenSuite
 	ke, ok := firstPayload(payloads2, payloadKE)
 	if !ok {
 		return nil, 0, nil, errors.New("IKE_SA_INIT response omitted KE")
 	}
-	peerPublic, err := parseKeyExchange(ke.data, chosenGroup)
+	peerPublic, err := parseKeyExchange(ke.data, chosenSuite.dhGroup)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -223,7 +246,7 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	client.keys = deriveIKEKeys(client.ni, client.nr, shared, client.initiatorSPI, client.responderSPI)
+	client.keys = deriveIKEKeysWithSuite(chosenSuite, client.ni, client.nr, shared, client.initiatorSPI, client.responderSPI)
 	localPort := client.conn.LocalAddr().(*net.UDPAddr).Port
 	expectedSource := natDetectionHash(client.initiatorSPI, client.responderSPI, from.IP, from.Port)
 	expectedDestination := natDetectionHash(client.initiatorSPI, client.responderSPI, client.localIP, localPort)
@@ -242,7 +265,7 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 		return nil, 0, nil, err
 	}
 	idBody := client.settings.localID.body()
-	auth := authenticationValue(client.settings.psk, message1, client.nr, client.keys.skPI, idBody)
+	auth := authenticationValueWithPRF(client.ikeSuite.prfID, client.settings.psk, message1, client.nr, client.keys.skPI, idBody)
 	allStart, allEnd := net.IPv4zero, net.IPv4bcast
 	inner := []payload{
 		{typeID: payloadIDi, data: idBody},
@@ -279,7 +302,7 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	expectedAuth := authenticationValue(client.settings.psk, message2, client.ni, client.keys.skPR, idPayload.data)
+	expectedAuth := authenticationValueWithPRF(client.ikeSuite.prfID, client.settings.psk, message2, client.ni, client.keys.skPR, idPayload.data)
 	if !secretEqual(receivedAuth, expectedAuth) {
 		return nil, 0, nil, errors.New("responder authentication failed")
 	}
@@ -361,7 +384,7 @@ func (client *clientTransport) handshakeEAP(ctx context.Context, message1, messa
 	}
 
 	messageID++
-	initiatorAuth := authenticationValue(state.msk, message1, client.nr, client.keys.skPI, idBody)
+	initiatorAuth := authenticationValueWithPRF(client.ikeSuite.prfID, state.msk, message1, client.nr, client.keys.skPI, idBody)
 	_, finalInner, err := client.exchangeAuth(ctx, remote, messageID, []payload{authPayload(initiatorAuth)})
 	if err != nil {
 		return nil, 0, nil, err
@@ -377,7 +400,7 @@ func (client *clientTransport) handshakeEAP(ctx context.Context, message1, messa
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	expected := authenticationValue(state.msk, message2, client.ni, client.keys.skPR, serverID)
+	expected := authenticationValueWithPRF(client.ikeSuite.prfID, state.msk, message2, client.ni, client.keys.skPR, serverID)
 	if !secretEqual(responderAuth, expected) {
 		return nil, 0, nil, errors.New("final EAP responder authentication failed")
 	}
@@ -428,13 +451,13 @@ func (client *clientTransport) exchangeInit(ctx context.Context, request []byte,
 }
 
 func (client *clientTransport) exchangeAuth(ctx context.Context, remote *net.UDPAddr, messageID uint32, inner []payload) (ikeHeader, []payload, error) {
-	request, err := encryptMessage(ikeHeader{
+	request, err := encryptMessageWithSuite(ikeHeader{
 		initiatorSPI: client.initiatorSPI,
 		responderSPI: client.responderSPI,
 		exchange:     exchangeIKEAuth,
 		flags:        flagInitiator,
 		messageID:    messageID,
-	}, inner, client.keys, true)
+	}, inner, client.keys, client.ikeSuite, true)
 	if err != nil {
 		return ikeHeader{}, nil, err
 	}
@@ -470,7 +493,7 @@ func (client *clientTransport) exchangeAuth(ctx context.Context, remote *net.UDP
 			if len(pkt) >= 4 && binary.BigEndian.Uint32(pkt[:4]) == 0 {
 				pkt = pkt[4:]
 			}
-			h, innerNext, fragNum, fragTotal, plaintext, derr := decryptSKRaw(pkt, client.keys, false)
+			h, innerNext, fragNum, fragTotal, plaintext, derr := decryptSKRawWithSuite(pkt, client.keys, client.ikeSuite, false)
 			if derr != nil {
 				continue
 			}
@@ -530,7 +553,7 @@ func (client *clientTransport) authenticateEAPResponder(inner []payload, message
 	if err != nil {
 		return nil, err
 	}
-	signed := signedOctets(message2, client.ni, client.keys.skPR, idPayload.data)
+	signed := signedOctetsWithPRF(client.ikeSuite.prfID, message2, client.ni, client.keys.skPR, idPayload.data)
 	if err := verifyResponderSignature(certificates[0], method, signed, sigBody); err != nil {
 		return nil, err
 	}
@@ -561,7 +584,7 @@ func (client *clientTransport) completeChild(inner []payload, clientSPI uint32) 
 	if !ok {
 		return nil, 0, nil, errors.New("IKE_AUTH response omitted Child SA")
 	}
-	serverSPIBytes, _, ok := selectProposal(childSA.data, protocolESP)
+	serverSPIBytes, chosenESP, ok := selectESPSuite(childSA.data)
 	if !ok || len(serverSPIBytes) != 4 {
 		return nil, 0, nil, errors.New("responder selected an unsupported ESP proposal")
 	}
@@ -592,8 +615,11 @@ func (client *clientTransport) completeChild(inner []payload, clientSPI uint32) 
 	}
 	client.assigned = assigned
 	client.remoteSelectors = remoteSelectors
-	material := deriveESPKeys(client.keys, client.ni, client.nr)
-	client.esp = newInitiatorESP(serverSPI, clientSPI, material)
+	material := deriveESPKeysWithSuite(client.keys, client.ikeSuite.prfID, chosenESP, nil, client.ni, client.nr)
+	client.espMu.Lock()
+	client.esp = newInitiatorESPWithSuite(serverSPI, clientSPI, chosenESP, material)
+	client.prevESP = nil
+	client.espMu.Unlock()
 	_ = client.conn.SetReadDeadline(time.Time{})
 	return assigned, prefixBits, dnsServers, nil
 }
@@ -638,7 +664,7 @@ func (client *clientTransport) receiveLoop() {
 			client.handleIKE(pkt[4:], from, true)
 			continue
 		}
-		if from.Port == client.settings.ikeAddr.Port && !client.settings.directNATT {
+		if !client.natt && from.Port == client.settings.ikeAddr.Port {
 			client.handleIKE(pkt, from, false)
 			continue
 		}
@@ -647,7 +673,20 @@ func (client *clientTransport) receiveLoop() {
 }
 
 func (client *clientTransport) handleESP(value []byte) {
-	inner, err := client.esp.decapsulate(value)
+	if len(value) < 4 {
+		return
+	}
+	spi := binary.BigEndian.Uint32(value[:4])
+	client.espMu.RLock()
+	sa := client.esp
+	if sa != nil && sa.inbound.spi != spi && client.prevESP != nil && client.prevESP.inbound.spi == spi {
+		sa = client.prevESP
+	}
+	client.espMu.RUnlock()
+	if sa == nil {
+		return
+	}
+	inner, err := sa.decapsulate(value)
 	if err != nil || len(inner) < 20 || !net.IP(inner[16:20]).Equal(client.assigned) ||
 		!selectorsContain(client.remoteSelectors, net.IP(inner[12:16])) {
 		return
@@ -668,7 +707,13 @@ func (client *clientTransport) packetLoop() {
 			!selectorsContain(client.remoteSelectors, net.IP(inner[16:20])) {
 			continue
 		}
-		value, err := client.esp.encapsulate(inner)
+		client.espMu.RLock()
+		sa := client.esp
+		client.espMu.RUnlock()
+		if sa == nil {
+			continue
+		}
+		value, err := sa.encapsulate(inner)
 		if err != nil {
 			client.fail(err)
 			return
@@ -688,7 +733,7 @@ func (client *clientTransport) packetLoop() {
 }
 
 func (client *clientTransport) handleIKE(raw []byte, from *net.UDPAddr, natt bool) {
-	h, innerNext, fragNum, fragTotal, plaintext, err := decryptSKRaw(raw, client.keys, false)
+	h, innerNext, fragNum, fragTotal, plaintext, err := decryptSKRawWithSuite(raw, client.keys, client.ikeSuite, false)
 	if err != nil {
 		return
 	}
@@ -716,20 +761,191 @@ func (client *clientTransport) handleIKE(raw []byte, from *net.UDPAddr, natt boo
 		messageID:    h.messageID,
 	}
 	var response []payload
+	fatalDelete := false
 	switch h.exchange {
 	case exchangeInformation:
+		response, fatalDelete = client.handleDelete(inner)
 	case exchangeCreateChild:
-		response = []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+		if client.hasLastRekey && h.messageID == client.lastRekeyMsgID {
+			response = client.lastRekeyResp
+		} else {
+			response = client.handleRekeyChild(inner)
+			if _, ok := firstPayload(response, payloadSA); ok {
+				client.hasLastRekey = true
+				client.lastRekeyMsgID = h.messageID
+				client.lastRekeyResp = response
+			}
+		}
 	default:
 		return
 	}
-	message, err := encryptMessage(responseHeader, response, client.keys, true)
+	message, err := encryptMessageWithSuite(responseHeader, response, client.keys, client.ikeSuite, true)
 	if err == nil {
 		_ = client.send(message, from, natt)
 	}
-	if _, deleted := firstPayload(inner, payloadDelete); deleted {
+	if fatalDelete {
 		client.fail(nil)
 	}
+}
+
+// handleDelete processes RFC 7296 §1.4.1 DELETE payloads inside INFORMATIONAL
+// exchanges. Deleting a superseded ESP Child SA (prevESP) after rekeying must
+// acknowledge the paired inbound SPI without tearing down the active tunnel.
+func (client *clientTransport) handleDelete(inner []payload) ([]payload, bool) {
+	var resp []payload
+	fatal := false
+	for _, item := range inner {
+		if item.typeID != payloadDelete || len(item.data) < 4 {
+			continue
+		}
+		protoID := item.data[0]
+		spiSize := int(item.data[1])
+		numSPIs := int(binary.BigEndian.Uint16(item.data[2:4]))
+		if protoID == protocolIKE {
+			fatal = true
+			continue
+		}
+		if protoID != protocolESP || spiSize != 4 || len(item.data) < 4+numSPIs*4 {
+			continue
+		}
+		var ackSPIs []byte
+		client.espMu.Lock()
+		for i := 0; i < numSPIs; i++ {
+			off := 4 + i*4
+			peerSPI := binary.BigEndian.Uint32(item.data[off : off+4])
+			if client.prevESP != nil && peerSPI == client.prevESP.outbound.spi {
+				var buf [4]byte
+				binary.BigEndian.PutUint32(buf[:], client.prevESP.inbound.spi)
+				ackSPIs = append(ackSPIs, buf[:]...)
+				client.prevESP = nil
+				client.settings.logger.Printf("[ikev2] deleted superseded Child SA: old_out_spi=%#x", peerSPI)
+			} else if client.esp != nil && peerSPI == client.esp.outbound.spi {
+				fatal = true
+			}
+		}
+		client.espMu.Unlock()
+		if len(ackSPIs) > 0 {
+			hdr := make([]byte, 4+len(ackSPIs))
+			hdr[0] = protocolESP
+			hdr[1] = 4
+			binary.BigEndian.PutUint16(hdr[2:4], uint16(len(ackSPIs)/4))
+			copy(hdr[4:], ackSPIs)
+			resp = append(resp, payload{typeID: payloadDelete, data: hdr})
+		}
+	}
+	return resp, fatal
+}
+
+// handleRekeyChild processes responder-initiated CREATE_CHILD_SA Child SA rekey
+// requests (RFC 7296 §1.3.3 & §2.17) so long-lived StrongSwan tunnels survive
+// periodic ESP key rotation without dropping.
+func (client *clientTransport) handleRekeyChild(inner []payload) []payload {
+	client.espMu.RLock()
+	curESP := client.esp
+	prevESP := client.prevESP
+	client.espMu.RUnlock()
+	if curESP == nil {
+		return []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+	}
+	var rekeyMatch bool
+	for _, item := range inner {
+		kind, _, ok := notifyType(item)
+		if ok && kind == notifyRekeySA && item.data[0] == protocolESP && item.data[1] == 4 {
+			oldSPI := binary.BigEndian.Uint32(item.data[4:8])
+			if oldSPI == curESP.outbound.spi || (prevESP != nil && oldSPI == prevESP.outbound.spi) {
+				rekeyMatch = true
+				break
+			}
+		}
+	}
+	if !rekeyMatch {
+		return []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+	}
+	childSA, ok := firstPayload(inner, payloadSA)
+	if !ok {
+		return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+	}
+	peerSPIBytes, chosenESP, ok := selectESPSuite(childSA.data)
+	if !ok || len(peerSPIBytes) != 4 {
+		return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+	}
+	peerSPI := binary.BigEndian.Uint32(peerSPIBytes)
+	nonceItem, ok := firstPayload(inner, payloadNonce)
+	if !ok || len(nonceItem.data) < 16 {
+		return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+	}
+	var dhShared []byte
+	var keReply *payload
+	var pfsGroup uint16
+	if keItem, hasKE := firstPayload(inner, payloadKE); hasKE {
+		if len(keItem.data) < 4 {
+			return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+		}
+		group := binary.BigEndian.Uint16(keItem.data[:2])
+		if dhPublicSize(group) == 0 {
+			var pref [2]byte
+			binary.BigEndian.PutUint16(pref[:], client.ikeSuite.dhGroup)
+			return []payload{notifyPayload(notifyInvalidKE, pref[:])}
+		}
+		peerPub, perr := parseKeyExchange(keItem.data, group)
+		if perr != nil {
+			return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+		}
+		dh, ourPub, gerr := generateDHKey(group)
+		if gerr != nil {
+			return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+		}
+		dhShared, perr = dh.secret(peerPub)
+		if perr != nil {
+			return []payload{notifyPayload(notifyNoProposalChosen, nil)}
+		}
+		pfsGroup = group
+		kp := keyExchangePayload(group, ourPub)
+		keReply = &kp
+	}
+	tsi := trafficSelectorPayload(payloadTSi, net.IPv4zero, net.IPv4bcast)
+	if item, has := firstPayload(inner, payloadTSi); has {
+		if _, err := parseIPv4Selectors(item.data); err != nil {
+			return []payload{notifyPayload(notifyTSUnacceptable, nil)}
+		}
+		tsi = item
+	}
+	if client.assigned == nil {
+		return []payload{notifyPayload(notifyTSUnacceptable, nil)}
+	}
+	tsr := trafficSelectorPayload(payloadTSr, client.assigned, client.assigned)
+	if item, has := firstPayload(inner, payloadTSr); has {
+		if selectors, err := parseIPv4Selectors(item.data); err != nil || !selectorsContain(selectors, client.assigned) {
+			return []payload{notifyPayload(notifyTSUnacceptable, nil)}
+		}
+		tsr = item
+	}
+	ourSPI, err := randomUint32()
+	if err != nil {
+		return []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+	}
+	ourNonce, err := randomBytes(32)
+	if err != nil {
+		return []payload{notifyPayload(notifyNoAdditionalSAs, nil)}
+	}
+	// Peer initiated CREATE_CHILD_SA: peerNonce=Ni (i2r=inbound), ourNonce=Nr (r2i=outbound).
+	material := deriveESPKeysWithSuite(client.keys, client.ikeSuite.prfID, chosenESP, dhShared, nonceItem.data, ourNonce)
+	newSA := newResponderESPWithSuite(peerSPI, ourSPI, chosenESP, material)
+	client.espMu.Lock()
+	client.prevESP = client.esp
+	client.esp = newSA
+	client.espMu.Unlock()
+
+	resp := []payload{
+		espSelectedProposal(ourSPI, chosenESP, pfsGroup),
+		{typeID: payloadNonce, data: ourNonce},
+	}
+	if keReply != nil {
+		resp = append(resp, *keReply)
+	}
+	resp = append(resp, tsi, tsr)
+	client.settings.logger.Printf("[ikev2] rekeyed Child SA: new_out_spi=%#x new_in_spi=%#x pfs=%v aead=%v", peerSPI, ourSPI, keReply != nil, chosenESP.aead)
+	return resp
 }
 
 func (client *clientTransport) keepaliveLoop() {
@@ -762,7 +978,7 @@ func (client *clientTransport) Close() error {
 				flags:        flagInitiator,
 				messageID:    msgID,
 			}
-			if message, err := encryptMessage(header, []payload{deleteIKEPayload()}, client.keys, true); err == nil {
+			if message, err := encryptMessageWithSuite(header, []payload{deleteIKEPayload()}, client.keys, client.ikeSuite, true); err == nil {
 				remote := client.settings.ikeAddr
 				if client.natt {
 					remote = client.settings.nattAddr

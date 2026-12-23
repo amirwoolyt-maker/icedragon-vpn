@@ -762,7 +762,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: () => setState(() => _open = null),
                   ),
                   const SizedBox(width: 4),
-                  Text(title, style: theme.textTheme.headlineSmall),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  ),
                   if (open == SettingsSection.extension) ...[
                     const SizedBox(width: 8),
                     const _NewBadge(),
@@ -4287,28 +4294,51 @@ class _NewBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PersianColors.of(context);
+    if (p.isAchaemenid) {
+      final bg = Color.alphaBlend(
+        p.goldAccent.withValues(alpha: 0.22),
+        p.stoneSurface,
+      );
+      final fg = PersianColors.ensureReadable(p.goldAccent, bg);
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: fg.withValues(alpha: 0.6)),
+        ),
+        child: Text(
+          'NEW',
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w900,
+            color: fg,
+            letterSpacing: 0.6,
+            height: 1.1,
+          ),
+        ),
+      );
+    }
+
+    final start = p.goldAccent;
+    final fg = PersianColors.contrastForeground(start);
+    final end = PersianColors.ensureReadable(p.lapisAccent, fg, minRatio: 4.5);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: p.isAchaemenid ? p.goldAccent.withValues(alpha: 0.22) : null,
-        gradient: p.isAchaemenid
-            ? null
-            : LinearGradient(
-                colors: [p.goldAccent, p.lapisAccent],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-        borderRadius: BorderRadius.circular(p.isAchaemenid ? 5 : 6),
-        border: p.isAchaemenid
-            ? Border.all(color: p.goldAccent.withValues(alpha: 0.65))
-            : null,
+        gradient: LinearGradient(
+          colors: [start, end],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         'NEW',
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w900,
-          color: p.isAchaemenid ? p.goldAccent : Colors.white,
+          color: fg,
           letterSpacing: 0.6,
           height: 1.1,
         ),

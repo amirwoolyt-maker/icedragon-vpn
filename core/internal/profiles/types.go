@@ -51,6 +51,7 @@ type OpenVPNConfig struct {
 	Mode                string   `json:"mode,omitempty"`
 	Network             string   `json:"network,omitempty"`
 	Servers             []string `json:"servers,omitempty"`
+	ServerNetworks      []string `json:"server_networks,omitempty"`
 	CA                  string   `json:"ca,omitempty"`
 	Cert                string   `json:"cert,omitempty"`
 	Key                 string   `json:"key,omitempty"`
@@ -60,6 +61,8 @@ type OpenVPNConfig struct {
 	Cipher              string   `json:"cipher,omitempty"`
 	DataCiphers         []string `json:"data_ciphers,omitempty"`
 	DataCiphersFallback string   `json:"data_ciphers_fallback,omitempty"`
+	VerifyX509Name      string   `json:"verify_x509_name,omitempty"`
+	VerifyX509NameType  string   `json:"verify_x509_name_type,omitempty"`
 	Compression         string   `json:"compression,omitempty"`
 	CompressionLZO      string   `json:"compression_lzo,omitempty"`
 	Auth                string   `json:"auth,omitempty"`

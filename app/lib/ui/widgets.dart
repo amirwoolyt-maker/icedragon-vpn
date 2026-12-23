@@ -79,7 +79,11 @@ class PhaseLook {
       Phase.waiting when s.state.code == 'no_profile' => PhaseLook(
         l.stateWaiting,
         StatusColors.busy,
-        message.isNotEmpty ? message : 'Add a V2Ray or VPN profile in Settings',
+        message.isNotEmpty
+            ? message
+            : (l.localeName == 'fa'
+                  ? 'در بخش تنظیمات یک پروفایل V2Ray یا VPN اضافه کنید'
+                  : 'Add a V2Ray or VPN profile in Settings'),
       ),
       // The core's own words name its web dashboard; the app has a page.
       Phase.waiting when s.totalAccounts == 0 => PhaseLook(
@@ -837,13 +841,14 @@ Future<bool> runShowingErrors(
 }
 
 void showError(BuildContext context, String message) {
+  final width = MediaQuery.sizeOf(context).width;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
-        width: 520,
+        width: width >= 560 ? 520 : null,
       ),
     );
 }

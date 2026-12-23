@@ -280,19 +280,21 @@ type Account struct {
 	TrafficMax      int64             `json:"traffic_max,omitempty"` // -1 for unlimited Pro
 	ResetDate       string            `json:"reset_date,omitempty"`
 	LocHash         string            `json:"loc_hash,omitempty"`
-	WGPrivateKey    string            `json:"wg_private_key,omitempty"`
-	WGPublicKey     string            `json:"wg_public_key,omitempty"`
-	WGPresharedKey  string            `json:"wg_preshared_key,omitempty"`
-	WGAllowedIPs    []string          `json:"wg_allowed_ips,omitempty"`
-	OVPNUsername    string            `json:"ovpn_username,omitempty"`
-	OVPNPassword    string            `json:"ovpn_password,omitempty"`
-	OVPNCA          string            `json:"ovpn_ca,omitempty"`
-	OVPNTLSAuth     string            `json:"ovpn_tls_auth,omitempty"`
-	OVPNTLSAuthType string            `json:"ovpn_tls_auth_type,omitempty"`
-	OVPNKeyDir      string            `json:"ovpn_key_dir,omitempty"`
-	OVPNAuth        string            `json:"ovpn_auth,omitempty"`
-	OVPNCipher      string            `json:"ovpn_cipher,omitempty"`
-	OVPNDataCiphers []string          `json:"ovpn_data_ciphers,omitempty"`
+	WGPrivateKey            string            `json:"wg_private_key,omitempty"`
+	WGPublicKey             string            `json:"wg_public_key,omitempty"`
+	WGPresharedKey          string            `json:"wg_preshared_key,omitempty"`
+	WGAllowedIPs            []string          `json:"wg_allowed_ips,omitempty"`
+	WGConfigUpdatedAt       time.Time         `json:"wg_config_updated_at,omitzero"`
+	OVPNUsername            string            `json:"ovpn_username,omitempty"`
+	OVPNPassword            string            `json:"ovpn_password,omitempty"`
+	OVPNCA                  string            `json:"ovpn_ca,omitempty"`
+	OVPNTLSAuth             string            `json:"ovpn_tls_auth,omitempty"`
+	OVPNTLSAuthType         string            `json:"ovpn_tls_auth_type,omitempty"`
+	OVPNKeyDir              string            `json:"ovpn_key_dir,omitempty"`
+	OVPNAuth                string            `json:"ovpn_auth,omitempty"`
+	OVPNCipher              string            `json:"ovpn_cipher,omitempty"`
+	OVPNDataCiphers         []string          `json:"ovpn_data_ciphers,omitempty"`
+	OVPNDataCiphersFallback string            `json:"ovpn_data_ciphers_fallback,omitempty"`
 	IKEv2Username   string            `json:"ikev2_username,omitempty"`
 	IKEv2Password   string            `json:"ikev2_password,omitempty"`
 	ManualProfile   *profiles.Profile `json:"manual_profile,omitempty"`
@@ -696,7 +698,9 @@ func (c *Client) LoginWithOptions(ctx context.Context, in LoginInput) (Account, 
 		AddedAt:         c.now(),
 		LastCheckedAt:   c.now(),
 	}
-	_ = c.RefreshAccount(ctx, &acc)
+	if err := c.RefreshAccount(ctx, &acc); err != nil {
+		return Account{}, err
+	}
 	return acc, nil
 }
 
@@ -718,27 +722,33 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 		return err
 	}
 	var sd sessionData
-	if err := json.Unmarshal(raw, &sd); err == nil {
-		if strings.TrimSpace(sd.SessionAuthHash) != "" {
-			acc.SessionAuthHash = strings.TrimSpace(sd.SessionAuthHash)
-		}
-		acc.Username = fallbackStr(sd.Username, acc.Username)
-		acc.IsPremium = bool(sd.IsPremium)
-		acc.Status = sd.Status
-		acc.TrafficUsed = sd.TrafficUsed
-		acc.TrafficMax = sd.TrafficMax
-		if sd.LastReset != "" {
-			acc.ResetDate = sd.LastReset
-		}
-		if sd.LocHash != "" {
-			acc.LocHash = sd.LocHash
-		}
+	if err := json.Unmarshal(raw, &sd); err != nil {
+		parseErr := fmt.Errorf("windscribe: parse session: %w", err)
+		acc.LastError = parseErr.Error()
+		acc.LastCheckedAt = c.now()
+		return parseErr
+	}
+	if strings.TrimSpace(sd.SessionAuthHash) != "" {
+		acc.SessionAuthHash = strings.TrimSpace(sd.SessionAuthHash)
+	}
+	acc.Username = fallbackStr(sd.Username, acc.Username)
+	acc.IsPremium = bool(sd.IsPremium)
+	acc.Status = sd.Status
+	acc.TrafficUsed = sd.TrafficUsed
+	acc.TrafficMax = sd.TrafficMax
+	if sd.LastReset != "" {
+		acc.ResetDate = sd.LastReset
+	}
+	if sd.LocHash != "" {
+		acc.LocHash = sd.LocHash
 	}
 	var firstSubErr string
 	if nodes, locErr := c.FetchLocations(ctx, acc.LocHash, acc.IsPremium); locErr == nil && len(nodes) > 0 {
 		acc.Nodes = nodes
 	} else if locErr != nil && firstSubErr == "" {
 		firstSubErr = locErr.Error()
+	} else if locErr == nil && len(nodes) == 0 && len(acc.Nodes) == 0 && firstSubErr == "" {
+		firstSubErr = "windscribe: server list returned no unlocked servers"
 	}
 	if !acc.IsPremium && len(acc.Nodes) > 0 {
 		filtered := make([]ServerNode, 0, len(acc.Nodes))
@@ -755,12 +765,26 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 	if err := c.EnsureProtocolCredentials(ctx, acc); err != nil && firstSubErr == "" {
 		firstSubErr = err.Error()
 	}
+	hasWG := acc.WGPrivateKey != "" && len(acc.WGAllowedIPs) > 0
+	hasIKEv2 := strings.TrimSpace(acc.IKEv2Username) != "" && strings.TrimSpace(acc.IKEv2Password) != ""
+	hasOVPN := strings.TrimSpace(acc.OVPNCA) != "" && strings.TrimSpace(acc.OVPNPassword) != ""
 	if len(acc.Nodes) > 0 && firstSubErr == "" {
 		acc.LastError = ""
 	} else {
 		acc.LastError = firstSubErr
 	}
 	acc.LastCheckedAt = c.now()
+	if len(acc.Nodes) == 0 && firstSubErr != "" {
+		return errors.New(firstSubErr)
+	}
+	if len(acc.Nodes) == 0 {
+		err := errors.New("windscribe: server list returned no unlocked servers")
+		acc.LastError = err.Error()
+		return err
+	}
+	if !hasWG && !hasIKEv2 && !hasOVPN && firstSubErr != "" {
+		return errors.New(firstSubErr)
+	}
 	return nil
 }
 
@@ -946,6 +970,7 @@ func (c *Client) fetchOVPNTemplate(ctx context.Context, acc *Account) error {
 	acc.OVPNAuth = ov.Auth
 	acc.OVPNCipher = ov.Cipher
 	acc.OVPNDataCiphers = append([]string(nil), ov.DataCiphers...)
+	acc.OVPNDataCiphersFallback = strings.TrimSpace(ov.DataCiphersFallback)
 	return nil
 }
 
@@ -955,7 +980,8 @@ func (c *Client) EnsureWireGuardConfig(ctx context.Context, acc *Account) error 
 	if acc == nil || acc.SessionAuthHash == "" {
 		return nil
 	}
-	if acc.WGPrivateKey != "" && len(acc.WGAllowedIPs) > 0 && acc.WGPresharedKey != "" {
+	if acc.WGPrivateKey != "" && acc.WGPublicKey != "" && len(acc.WGAllowedIPs) > 0 && acc.WGPresharedKey != "" &&
+		!acc.WGConfigUpdatedAt.IsZero() && c.now().Sub(acc.WGConfigUpdatedAt) < 24*time.Hour {
 		return nil
 	}
 	if acc.WGPrivateKey == "" || acc.WGPublicKey == "" {
@@ -1016,6 +1042,7 @@ func (c *Client) EnsureWireGuardConfig(ctx context.Context, acc *Account) error 
 	}
 	if len(addrs) > 0 {
 		acc.WGAllowedIPs = addrs
+		acc.WGConfigUpdatedAt = c.now()
 	}
 	return nil
 }
@@ -1266,10 +1293,6 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 	}
 	proto := NormalizeProtocol(rawProto)
 	port := NormalizePortForProtocol(proto, rawPort)
-	localAddrs := acc.WGAllowedIPs
-	if len(localAddrs) == 0 {
-		localAddrs = []string{"100.64.0.2/32"}
-	}
 	var out []profiles.Profile
 	for _, node := range acc.Nodes {
 		if !acc.IsPremium && node.ProOnly {
@@ -1285,6 +1308,9 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 
 		switch proto {
 		case ProtocolIKEv2:
+			if strings.TrimSpace(acc.IKEv2Username) == "" || strings.TrimSpace(acc.IKEv2Password) == "" {
+				continue
+			}
 			remoteHost := ikeRemoteHostname(node)
 			remoteIP := fallbackStr(node.IP, fallbackStr(node.IP2, node.Hostname))
 			if remoteHost == "" && remoteIP == "" {
@@ -1313,6 +1339,9 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 			out = append(out, p)
 
 		case ProtocolOpenVPNUDP, ProtocolOpenVPNTCP:
+			if strings.TrimSpace(acc.OVPNCA) == "" || strings.TrimSpace(acc.OVPNPassword) == "" {
+				continue
+			}
 			netProto := "udp"
 			if proto == ProtocolOpenVPNTCP {
 				netProto = "tcp"
@@ -1332,24 +1361,26 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 				Source:         ProfileSourceTag,
 				CapabilityNote: accountNote(acc) + " · OpenVPN " + strings.ToUpper(netProto),
 				OpenVPN: &profiles.OpenVPNConfig{
-					Mode:        "tls",
-					Network:     netProto,
-					Servers:     []string{net.JoinHostPort(serverAddr, strconv.Itoa(port))},
-					CA:          acc.OVPNCA,
-					TLSAuth:     acc.OVPNTLSAuth,
-					TLSAuthType: acc.OVPNTLSAuthType,
-					KeyDir:      acc.OVPNKeyDir,
-					Cipher:      acc.OVPNCipher,
-					DataCiphers: append([]string(nil), acc.OVPNDataCiphers...),
-					Auth:        fallbackStr(acc.OVPNAuth, "SHA512"),
-					Username:    fallbackStr(acc.OVPNUsername, acc.Username),
-					Password:    acc.OVPNPassword,
+					Mode:                "tls",
+					Network:             netProto,
+					Servers:             []string{net.JoinHostPort(serverAddr, strconv.Itoa(port))},
+					CA:                  acc.OVPNCA,
+					TLSAuth:             acc.OVPNTLSAuth,
+					TLSAuthType:         acc.OVPNTLSAuthType,
+					KeyDir:              acc.OVPNKeyDir,
+					Cipher:              acc.OVPNCipher,
+					DataCiphers:         append([]string(nil), acc.OVPNDataCiphers...),
+					DataCiphersFallback: acc.OVPNDataCiphersFallback,
+					VerifyX509Name:      strings.TrimSpace(node.OVPNX509),
+					Auth:                fallbackStr(acc.OVPNAuth, "SHA512"),
+					Username:            fallbackStr(acc.OVPNUsername, acc.Username),
+					Password:            acc.OVPNPassword,
 				},
 			}
 			out = append(out, p)
 
 		default: // WireGuard
-			if acc.WGPrivateKey == "" || node.WGPubKey == "" {
+			if acc.WGPrivateKey == "" || len(acc.WGAllowedIPs) == 0 || node.WGPubKey == "" {
 				continue
 			}
 			serverHost := fallbackStr(node.IP2, fallbackStr(node.IP3, fallbackStr(node.WGEndpoint, fallbackStr(node.IP, node.Hostname))))
@@ -1371,7 +1402,7 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 					PrivateKey:     acc.WGPrivateKey,
 					PeerPublicKey:  node.WGPubKey,
 					PreSharedKey:   acc.WGPresharedKey,
-					LocalAddresses: append([]string(nil), localAddrs...),
+					LocalAddresses: append([]string(nil), acc.WGAllowedIPs...),
 					MTU:            1360,
 				},
 			}
@@ -1543,7 +1574,7 @@ func ProbeProtocols(
 		prof  profiles.Profile
 	}
 	var cands []candidate
-	for _, proto := range []string{ProtocolIKEv2, ProtocolOpenVPNTCP, ProtocolWireGuard, ProtocolOpenVPNUDP} {
+	for _, proto := range []string{ProtocolIKEv2, ProtocolWireGuard, ProtocolOpenVPNTCP, ProtocolOpenVPNUDP} {
 		for _, port := range ValidPortsForProtocol(proto) {
 			built := BuildProfilesForProtocol(singleAcc, proto, port)
 			if len(built) == 0 {
@@ -1561,7 +1592,11 @@ func ProbeProtocols(
 	}
 
 	results := make([]ProtocolProbeResult, len(cands))
-	sem := make(chan struct{}, 6)
+	workers := 10
+	if len(cands) < workers {
+		workers = len(cands)
+	}
+	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for i, c := range cands {
 		wg.Add(1)
@@ -1574,11 +1609,12 @@ func ProbeProtocols(
 				results[idx] = ProtocolProbeResult{Protocol: cand.proto, Port: cand.port, OK: false, LatencyMs: -1}
 				return
 			}
-			perTimeout := 3500 * time.Millisecond
-			if cand.proto == ProtocolWireGuard {
-				perTimeout = 5 * time.Second
-			} else if cand.proto == ProtocolOpenVPNUDP {
-				perTimeout = 5500 * time.Millisecond
+			perTimeout := 4500 * time.Millisecond
+			switch cand.proto {
+			case ProtocolWireGuard:
+				perTimeout = 8 * time.Second
+			case ProtocolOpenVPNUDP, ProtocolOpenVPNTCP:
+				perTimeout = 13 * time.Second
 			}
 			pctx, cancel := context.WithTimeout(ctx, perTimeout)
 			rtt := probeFn(pctx, cand.prof)

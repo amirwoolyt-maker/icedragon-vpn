@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/config"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/windscribe"
 )
@@ -87,13 +88,24 @@ func findWindscribeAccount(list []windscribe.Account, id string) *windscribe.Acc
 	return nil
 }
 
-func (s *dashboardServer) windscribeClient() *windscribe.Client {
-	if s.d != nil {
-		if addr, user, pass := s.d.ProxyEndpoint(); addr != "" {
+func (d *Daemon) windscribeClient() *windscribe.Client {
+	if d != nil && d.proxyReady() {
+		if addr, user, pass := d.ProxyEndpoint(); addr != "" {
 			return windscribe.NewClientWithProxyAuth(loopbackAddr(addr), user, pass)
 		}
 	}
 	return newWindscribeClient()
+}
+
+func (d *Daemon) proxyReady() bool {
+	d.mu.Lock()
+	ready := d.state.Phase == PhaseRunning && d.connectAttempt == nil && !d.off && d.engine != nil
+	d.mu.Unlock()
+	return ready
+}
+
+func (s *dashboardServer) windscribeClient() *windscribe.Client {
+	return s.d.windscribeClient()
 }
 
 var newWindscribeClient = func() *windscribe.Client {
@@ -116,6 +128,10 @@ func (s *dashboardServer) writeWindscribeState(w http.ResponseWriter, cfg config
 }
 
 func syncWindscribeProfiles(cfg *config.Config) int {
+	return syncWindscribeProfilesWithActivate(cfg, false)
+}
+
+func syncWindscribeProfilesWithActivate(cfg *config.Config, activateProfile bool) int {
 	var active *windscribe.Account
 	if cfg.ActiveWindscribeID != "" {
 		active = findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID)
@@ -145,7 +161,9 @@ func syncWindscribeProfiles(cfg *config.Config) int {
 			}
 		}
 	}
-	if !stillExists && (wasWindscribeProfile || cfg.ActiveProfileID == "") && firstWS != "" {
+	if activateProfile && firstWS != "" && (!stillExists || !wasWindscribeProfile) {
+		cfg.ActiveProfileID = firstWS
+	} else if !stillExists && (wasWindscribeProfile || cfg.ActiveProfileID == "") && firstWS != "" {
 		cfg.ActiveProfileID = firstWS
 	} else if !stillExists && cfg.ActiveProfileID != "" {
 		cfg.ActiveProfileID = ""
@@ -209,10 +227,11 @@ func (s *dashboardServer) handleWindscribeLogin(w http.ResponseWriter, r *http.R
 	}
 	cfg := s.d.config()
 	cfg.WindscribeAccounts = append(cfg.WindscribeAccounts, acc)
-	if in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == "" {
+	activate := in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == ""
+	if activate {
 		cfg.ActiveWindscribeID = acc.ID
 	}
-	added := syncWindscribeProfiles(&cfg)
+	added := syncWindscribeProfilesWithActivate(&cfg, activate)
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -238,10 +257,11 @@ func (s *dashboardServer) handleWindscribeImport(w http.ResponseWriter, r *http.
 	}
 	cfg := s.d.config()
 	cfg.WindscribeAccounts = append(cfg.WindscribeAccounts, acc)
-	if in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == "" {
+	activate := in.Activate == nil || *in.Activate || cfg.ActiveWindscribeID == ""
+	if activate {
 		cfg.ActiveWindscribeID = acc.ID
 	}
-	added := syncWindscribeProfiles(&cfg)
+	added := syncWindscribeProfilesWithActivate(&cfg, activate)
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -279,7 +299,7 @@ func (s *dashboardServer) handleWindscribeActivate(w http.ResponseWriter, r *htt
 		return
 	}
 	cfg.ActiveWindscribeID = id
-	added := syncWindscribeProfiles(&cfg)
+	added := syncWindscribeProfilesWithActivate(&cfg, true)
 	if _, err := s.d.updateSettings(cfg, nil); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -389,13 +409,18 @@ func (s *dashboardServer) handleWindscribeProbeProtocols(w http.ResponseWriter, 
 		return
 	}
 	// Register WG public key once on the target node before probing WG ports.
+	probeAcc := *active
 	if active.SessionAuthHash != "" && active.WGPublicKey != "" && node.Hostname != "" {
-		wgCtx, wgCancel := context.WithTimeout(r.Context(), 4*time.Second)
-		_ = s.windscribeClient().ConnectWireGuardNode(wgCtx, *active, node.Hostname, active.ID)
+		wgCtx, wgCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		if wgErr := s.windscribeClient().ConnectWireGuardNode(wgCtx, *active, node.Hostname, active.ID); wgErr != nil {
+			logx.Warn("windscribe probe WgConfigs/connect failed host=%s err=%s", node.Hostname, logx.Err(wgErr))
+			// Skip WG candidates when key registration failed so we don't report bogus unregistered timeouts.
+			probeAcc.WGPrivateKey = ""
+		}
 		wgCancel()
 	}
-	probeCtx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
+	probeCtx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
-	report := windscribe.ProbeProtocols(probeCtx, *active, node, windscribeProtocolProbeFn)
+	report := windscribe.ProbeProtocols(probeCtx, probeAcc, node, windscribeProtocolProbeFn)
 	writeJSON(w, http.StatusOK, report)
 }

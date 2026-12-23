@@ -75,6 +75,55 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     }
   }
 
+  void _stageWindscribeProfile(
+    WindscribeState st, {
+    bool preserveCity = false,
+  }) {
+    final wsProfiles = st.profiles
+        .where((p) => p.source.toLowerCase() == 'windscribe')
+        .toList();
+    if (wsProfiles.isEmpty) return;
+    VpnProfile? chosen;
+    if (preserveCity) {
+      final prevId = widget.settings.stagedProfileId;
+      final prevName = widget.settings.stagedProfileName;
+      final prevCC = widget.settings.stagedProfileCountryCode;
+      for (final p in wsProfiles) {
+        if (p.id == prevId) {
+          chosen = p;
+          break;
+        }
+      }
+      if (chosen == null && prevName.isNotEmpty) {
+        for (final p in wsProfiles) {
+          if (p.name == prevName &&
+              (prevCC.isEmpty || p.countryCode == prevCC)) {
+            chosen = p;
+            break;
+          }
+        }
+      }
+      if (chosen == null && prevCC.isNotEmpty) {
+        for (final p in wsProfiles) {
+          if (p.countryCode == prevCC) {
+            chosen = p;
+            break;
+          }
+        }
+      }
+    }
+    chosen ??= wsProfiles.first;
+    widget.settings.update(
+      homeConnectionMode: 'vpn',
+      stagedVpnEngine: 'profiles',
+      stagedProfileId: chosen.id,
+      stagedProfileName: chosen.name,
+      stagedProfileProtocol: chosen.protocol,
+      stagedProfileCountryCode: chosen.countryCode,
+      stagedProfileLatencyMs: chosen.latencyMs,
+    );
+  }
+
   Future<void> _activate(WindscribeAccountInfo acc) async {
     if (_busy) return;
     setState(() {
@@ -83,23 +132,7 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     });
     try {
       final st = await widget.core.windscribeActivate(acc.id);
-      if (st.profiles.isNotEmpty) {
-        final wsProf = st.profiles.cast<VpnProfile?>().firstWhere(
-          (p) => p != null && p.source.toLowerCase() == 'windscribe',
-          orElse: () => null,
-        );
-        if (wsProf != null) {
-          widget.settings.update(
-            homeConnectionMode: 'vpn',
-            stagedVpnEngine: 'profiles',
-            stagedProfileId: wsProf.id,
-            stagedProfileName: wsProf.name,
-            stagedProfileProtocol: wsProf.protocol,
-            stagedProfileCountryCode: wsProf.countryCode,
-            stagedProfileLatencyMs: wsProf.latencyMs,
-          );
-        }
-      }
+      _stageWindscribeProfile(st);
       await _notifyChanged(st);
       if (mounted) {
         final isFa = Localizations.localeOf(context).languageCode == 'fa';
@@ -230,21 +263,8 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
         protocol: protocol,
         port: port,
       );
-      if (st.profiles.isNotEmpty) {
-        final wsProf = st.profiles.cast<VpnProfile?>().firstWhere(
-          (p) => p != null && p.source.toLowerCase() == 'windscribe',
-          orElse: () => null,
-        );
-        if (wsProf != null &&
-            widget.settings.stagedProfileId.startsWith('ws_')) {
-          widget.settings.update(
-            stagedProfileId: wsProf.id,
-            stagedProfileName: wsProf.name,
-            stagedProfileProtocol: wsProf.protocol,
-            stagedProfileCountryCode: wsProf.countryCode,
-            stagedProfileLatencyMs: wsProf.latencyMs,
-          );
-        }
+      if (widget.settings.stagedProfileId.startsWith('ws_')) {
+        _stageWindscribeProfile(st, preserveCity: true);
       }
       await _notifyChanged(st);
     } on Exception catch (e) {
@@ -290,6 +310,108 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
               ? 'رایگان: ${accounts.length}/${AppSettings.maxFreeWindscribeAccounts}'
               : 'Free: ${accounts.length}/${AppSettings.maxFreeWindscribeAccounts}');
 
+    final pillBaseColor = isPro ? p.emeraldActive : p.goldAccent;
+    final pillBg = Color.alphaBlend(
+      pillBaseColor.withValues(alpha: 0.16),
+      p.stoneSurface,
+    );
+    final pillFg = PersianColors.ensureReadable(pillBaseColor, pillBg);
+
+    final headerInfo = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (p.isAchaemenid)
+          AchaemenidSymbolBadge(
+            symbol: AchaemenidSymbol.rostamMace,
+            size: 36,
+            color: p.goldAccent,
+            backgroundColor: p.goldAccent.withValues(alpha: 0.14),
+            borderColor: p.stoneBorder,
+          )
+        else
+          Icon(
+            Icons.air_rounded,
+            size: 22,
+            color: scheme.primary,
+          ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    isFa ? 'حساب‌های ویندسکرایب' : 'Windscribe Accounts',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      quotaPill,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: pillFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                isFa
+                    ? 'ورود مستقیم به اکانت ویندسکرایب و نمایش سرورهای مجاز همین اکانت (جابه‌جایی با ۱ کلیک).'
+                    : 'Sign into your Windscribe accounts and switch unlocked servers with 1 click.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final addButton = FilledButton.icon(
+      key: const Key('windscribe_add_account_btn'),
+      onPressed: (_busy || _loading)
+          ? null
+          : () async {
+              if (!await ensureFreeWindscribeQuota(
+                context,
+                widget.settings,
+                core: widget.core,
+                existingCount: accounts.length,
+              )) {
+                return;
+              }
+              if (!context.mounted) return;
+              final next = await showWindscribeAddAccountDialog(
+                context,
+                widget.core,
+              );
+              if (next != null) {
+                _stageWindscribeProfile(next);
+                await _notifyChanged(next);
+              }
+            },
+      icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+      label: Text(isFa ? 'افزودن اکانت' : 'Add Account'),
+    );
+
     return Card(
       key: const Key('windscribe_accounts_section'),
       margin: EdgeInsets.zero,
@@ -298,98 +420,29 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                if (p.isAchaemenid)
-                  AchaemenidSymbolBadge(
-                    symbol: AchaemenidSymbol.rostamMace,
-                    size: 36,
-                    color: p.goldAccent,
-                    backgroundColor: p.goldAccent.withValues(alpha: 0.14),
-                    borderColor: p.stoneBorder,
-                  )
-                else
-                  Icon(
-                    Icons.air_rounded,
-                    size: 22,
-                    color: scheme.primary,
-                  ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 430) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            isFa ? 'حساب‌های ویندسکرایب' : 'Windscribe Accounts',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: (isPro ? p.emeraldActive : p.goldAccent)
-                                  .withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              quotaPill,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: isPro ? p.emeraldActive : p.goldAccent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isFa
-                            ? 'ورود مستقیم به اکانت ویندسکرایب و نمایش سرورهای مجاز همین اکانت (جابه‌جایی با ۱ کلیک).'
-                            : 'Sign into your Windscribe accounts and switch unlocked servers with 1 click.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+                      headerInfo,
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: addButton,
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  key: const Key('windscribe_add_account_btn'),
-                  onPressed: (_busy || _loading)
-                      ? null
-                      : () async {
-                          if (!await ensureFreeWindscribeQuota(
-                            context,
-                            widget.settings,
-                            core: widget.core,
-                            existingCount: accounts.length,
-                          )) {
-                            return;
-                          }
-                          if (!context.mounted) return;
-                          final next = await showWindscribeAddAccountDialog(
-                            context,
-                            widget.core,
-                          );
-                          if (next != null) {
-                            await _notifyChanged(next);
-                          }
-                        },
-                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                  label: Text(isFa ? 'افزودن اکانت' : 'Add Account'),
-                ),
-              ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: headerInfo),
+                    const SizedBox(width: 8),
+                    addButton,
+                  ],
+                );
+              },
             ),
             if (widget.showProtocolSelector) ...[
               const SizedBox(height: 12),
@@ -704,128 +757,163 @@ class _WindscribeAccountTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    active
-                        ? Icons.radio_button_checked_rounded
-                        : Icons.radio_button_unchecked_rounded,
-                    color: active ? scheme.primary : scheme.onSurfaceVariant,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final info = Row(
+                    children: [
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: active ? scheme.primary : scheme.onSurfaceVariant,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Flexible(
-                              child: Text(
-                                account.displayName,
-                                maxLines: 1,
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    account.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: account.isPremium
+                                        ? Colors.amber.withValues(alpha: 0.2)
+                                        : scheme.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    account.isPremium
+                                        ? 'PRO'
+                                        : (isFa ? 'رایگان' : 'FREE'),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$quotaLabel · ${account.nodeCount} ${isFa ? "سرور باز" : "unlocked servers"}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (account.lastError.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                account.lastError,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.error,
+                                  fontSize: 11,
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: account.isPremium
-                                    ? Colors.amber.withValues(alpha: 0.2)
-                                    : scheme.secondaryContainer,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                account.isPremium
-                                    ? 'PRO'
-                                    : (isFa ? 'رایگان' : 'FREE'),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
+                            ],
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$quotaLabel · ${account.nodeCount} ${isFa ? "سرور باز" : "unlocked servers"}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        if (account.lastError.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            account.lastError,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.error,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (busy)
-                    const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  else ...[
-                    if (!active)
-                      FilledButton.tonal(
-                        key: Key('windscribe_switch_${account.id}'),
-                        onPressed: onActivate,
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: Text(isFa ? 'فعال‌سازی' : 'Switch'),
                       ),
-                    if (account.ikev2Username.isNotEmpty)
-                      IconButton(
-                        tooltip: isFa ? 'کپی نام کاربری/رمز IKEv2' : 'Copy IKEv2 Creds',
-                        icon: const Icon(Icons.key_rounded, size: 18),
-                        onPressed: () {
-                          Clipboard.setData(
-                            ClipboardData(
-                              text:
-                                  'User: ${account.ikev2Username}\nPass: ${account.ikev2Password}',
-                            ),
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                isFa
-                                    ? 'مشخصات IKEv2 کپی شد'
-                                    : 'IKEv2 credentials copied',
+                    ],
+                  );
+                  final actions = busy
+                      ? const <Widget>[
+                          SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ]
+                      : <Widget>[
+                          if (!active)
+                            FilledButton.tonal(
+                              key: Key('windscribe_switch_${account.id}'),
+                              onPressed: onActivate,
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
                               ),
+                              child: Text(isFa ? 'فعال‌سازی' : 'Switch'),
                             ),
-                          );
-                        },
-                      ),
-                    if (onRefresh != null)
-                      IconButton(
-                        tooltip: isFa ? 'به‌روزرسانی حجم و سرورها' : 'Refresh',
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        onPressed: onRefresh,
-                      ),
-                    IconButton(
-                      tooltip: deleteLabel,
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      onPressed: onDelete,
-                    ),
-                  ],
-                ],
+                          if (account.ikev2Username.isNotEmpty)
+                            IconButton(
+                              tooltip: isFa
+                                  ? 'کپی نام کاربری/رمز IKEv2'
+                                  : 'Copy IKEv2 Creds',
+                              icon: const Icon(Icons.key_rounded, size: 18),
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(
+                                    text:
+                                        'User: ${account.ikev2Username}\nPass: ${account.ikev2Password}',
+                                  ),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFa
+                                          ? 'مشخصات IKEv2 کپی شد'
+                                          : 'IKEv2 credentials copied',
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          if (onRefresh != null)
+                            IconButton(
+                              tooltip: isFa
+                                  ? 'به‌روزرسانی حجم و سرورها'
+                                  : 'Refresh',
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              onPressed: onRefresh,
+                            ),
+                          IconButton(
+                            tooltip: deleteLabel,
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            onPressed: onDelete,
+                          ),
+                        ];
+                  if (constraints.maxWidth < 430) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        info,
+                        const SizedBox(height: 6),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 2,
+                          runSpacing: 2,
+                          children: actions,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: info),
+                      ...actions,
+                    ],
+                  );
+                },
               ),
               if (!account.isPremium && account.trafficMax > 0) ...[
                 const SizedBox(height: 6),
@@ -927,9 +1015,19 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
 
   // Interactive human CAPTCHA state when Windscribe asks for slider verification
   _WindscribeCaptchaData? _captcha;
+  final _sliderKey = GlobalKey();
   double _sliderNorm = 0.0;
+  double? _lastPointerY;
   final List<double> _trailX = [];
   final List<double> _trailY = [];
+
+  double _sliderCenterY() {
+    final box = _sliderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize && box.size.height > 0) {
+      return box.size.height / 2.0;
+    }
+    return 24.0;
+  }
 
   @override
   void dispose() {
@@ -997,6 +1095,7 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                   sliderSize: slSize,
                 );
                 _sliderNorm = 0;
+                _lastPointerY = null;
                 _trailX.clear();
                 _trailY.clear();
                 _err = e.message;
@@ -1008,14 +1107,32 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
             }
           }
         }
+        final isStaleCaptcha400 =
+            withCaptcha && e.statusCode == 400 && code != 'captcha_required';
+        final isFa = Localizations.localeOf(context).languageCode == 'fa';
         setState(() {
           if (e.statusCode == 428 ||
               e.message.toLowerCase().contains('two-factor') ||
               e.message.toLowerCase().contains('2fa')) {
             _need2Fa = true;
           }
-          _captcha = null;
-          _err = e.message;
+          if (isStaleCaptcha400) {
+            // Plain HTTP 400 without a fresh captcha_required payload means
+            // the submitted puzzle token/solution was rejected or expired.
+            // Clear it so the next submit fetches a fresh challenge cleanly.
+            _captcha = null;
+            _sliderNorm = 0;
+            _lastPointerY = null;
+            _trailX.clear();
+            _trailY.clear();
+            _err = isFa
+                ? '${e.message}\nبرای دریافت پازل جدید، دوباره «ذخیره و همگام‌سازی» را بزنید.'
+                : '${e.message}\nTap "Save & Sync" again to request a fresh puzzle.';
+          } else {
+            // Preserve _captcha on transient/2FA/retry errors (e.g. HTTP 502)
+            // so the user doesn't lose the puzzle unnecessarily.
+            _err = e.message;
+          }
           _errIsNotice = false;
         });
       }
@@ -1065,6 +1182,10 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                     : (s) => setState(() {
                         _tab = s.first;
                         _captcha = null;
+                        _sliderNorm = 0;
+                        _lastPointerY = null;
+                        _trailX.clear();
+                        _trailY.clear();
                         _err = null;
                       }),
               ),
@@ -1188,21 +1309,52 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
                             ),
                             SizedBox(
                               width: displayW,
-                              child: Slider(
-                                key: const Key('windscribe_captcha_slider'),
-                                value: _sliderNorm,
-                                onChanged: _busy
+                              child: Listener(
+                                key: _sliderKey,
+                                onPointerDown: (e) {
+                                  _lastPointerY = e.localPosition.dy;
+                                },
+                                onPointerMove: (e) {
+                                  _lastPointerY = e.localPosition.dy;
+                                },
+                                child: Slider(
+                                  key: const Key('windscribe_captcha_slider'),
+                                  value: _sliderNorm,
+                                  onChanged: _busy
+                                      ? null
+                                      : (v) {
+                                          setState(() => _sliderNorm = v);
+                                          if (_trailX.length < 50) {
+                                            _trailX.add(v * cap.maxSlidePx);
+                                            final centerY = _sliderCenterY();
+                                            final yDelta =
+                                                (_lastPointerY ?? centerY) -
+                                                centerY;
+                                            _trailY.add(
+                                              cap.top.toDouble() + yDelta,
+                                            );
+                                          }
+                                        },
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              width: displayW,
+                              child: FilledButton.tonalIcon(
+                                key: const Key('windscribe_captcha_submit_btn'),
+                                onPressed: _busy
                                     ? null
-                                    : (v) {
-                                        setState(() => _sliderNorm = v);
-                                        if (_trailX.length < 50) {
-                                          _trailX.add(v * cap.maxSlidePx);
-                                          _trailY.add(cap.top.toDouble());
-                                        }
-                                      },
-                                onChangeEnd: _busy
-                                    ? null
-                                    : (_) => _submit(withCaptcha: true),
+                                    : () => _submit(withCaptcha: true),
+                                icon: const Icon(
+                                  Icons.verified_user_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  isFa
+                                      ? 'تایید پازل و ورود'
+                                      : 'Verify Puzzle & Sign In',
+                                ),
                               ),
                             ),
                           ],
@@ -1240,26 +1392,36 @@ class _WindscribeAddDialogState extends State<_WindscribeAddDialog> {
               if (_err != null) ...[
                 const SizedBox(height: 10),
                 if (_errIsNotice)
-                  Container(
-                    key: const Key('windscribe_captcha_notice'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primary
-                          .withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _err!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final scheme = Theme.of(context).colorScheme;
+                      final noticeBg = Color.alphaBlend(
+                        scheme.primary.withValues(alpha: 0.12),
+                        scheme.surface,
+                      );
+                      final noticeFg = PersianColors.ensureReadable(
+                        scheme.primary,
+                        noticeBg,
+                      );
+                      return Container(
+                        key: const Key('windscribe_captcha_notice'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: noticeBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _err!,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: noticeFg,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      );
+                    },
                   )
                 else
                   Text(

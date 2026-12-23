@@ -491,9 +491,24 @@ func (d *Daemon) EnableSystemDNS(ctx context.Context, req SystemDNSRequest) (Sys
 		fallbackReason = "OS DNS helper unavailable; using Core resolver & local forwarder"
 	}
 
+	// When OS DNS is pointed directly at upstream UDP servers, the local
+	// forwarder (especially an ephemeral fallback port) is unused and should
+	// be closed immediately rather than holding sockets/ports open.
+	listenAddr := fwd.addrString()
+	var toClose *dnsForwarder
+	if mode == "tunservice_direct_dns" {
+		toClose = fwd
+		fwd = nil
+		listenAddr = ""
+	}
+
 	d.sysDNS.mu.Lock()
 	if d.sysDNS.fwd != nil && d.sysDNS.fwd != fwd {
-		d.sysDNS.fwd.close()
+		if toClose == nil {
+			toClose = d.sysDNS.fwd
+		} else if d.sysDNS.fwd != toClose {
+			d.sysDNS.fwd.close()
+		}
 	}
 	d.sysDNS.fwd = fwd
 	d.sysDNS.state = SystemDNSView{
@@ -505,14 +520,17 @@ func (d *Daemon) EnableSystemDNS(ctx context.Context, req SystemDNSRequest) (Sys
 		Protocol:       proto,
 		LatencyMs:      latencyMs,
 		LossPercent:    lossPct,
-		ListenAddr:     fwd.addrString(),
+		ListenAddr:     listenAddr,
 		UpstreamSpecs:  upstreamSpecs,
 		UDPServers:     udpServers,
 		FallbackReason: fallbackReason,
 	}
 	d.sysDNS.mu.Unlock()
+	if toClose != nil {
+		toClose.close()
+	}
 
-	logx.Info("system DNS enabled preset=%s scope=%s mode=%s listen=%s", presetID, scope, mode, fwd.addrString())
+	logx.Info("system DNS enabled preset=%s scope=%s mode=%s listen=%s", presetID, scope, mode, listenAddr)
 	d.notifyStatusChanged()
 	return *d.sysDNS.view(), nil
 }

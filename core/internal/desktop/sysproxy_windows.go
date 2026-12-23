@@ -187,8 +187,10 @@ func clearSystemProxy() error {
 
 func deleteBackup() {
 	_ = registry.DeleteKey(registry.CURRENT_USER, backupKey)
-	if parent := backupKey[:strings.LastIndex(backupKey, `\`)]; parent != "Software" {
-		_ = registry.DeleteKey(registry.CURRENT_USER, parent) // only when empty
+	if idx := strings.LastIndex(backupKey, `\`); idx > 0 {
+		if parent := backupKey[:idx]; parent != "Software" {
+			_ = registry.DeleteKey(registry.CURRENT_USER, parent) // only when empty
+		}
 	}
 }
 

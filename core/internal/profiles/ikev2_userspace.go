@@ -52,10 +52,11 @@ func buildIKEv2ClientConfig(p Profile, opts EngineOptions) (ikev2.Config, error)
 	}
 
 	return ikev2.Config{
-		Server:     serverTarget,
-		IKEPort:    ikePort,
-		NATTPort:   nattPort,
-		DirectNATT: directNATT,
+		Server:             serverTarget,
+		IKEPort:            ikePort,
+		NATTPort:           nattPort,
+		DirectNATT:         directNATT,
+		ForceEncapsulation: true,
 		ListenUDP: func(dst *net.UDPAddr) (*net.UDPConn, error) {
 			if dst != nil {
 				if addr, ok := netip.AddrFromSlice(dst.IP); ok {
@@ -63,6 +64,14 @@ func buildIKEv2ClientConfig(p Profile, opts EngineOptions) (ikev2.Config, error)
 				}
 			}
 			return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+		},
+		LocalIPv4: func(dst *net.UDPAddr) (net.IP, error) {
+			if dst != nil {
+				if addr, ok := netip.AddrFromSlice(dst.IP); ok {
+					return egress.LocalIPv4(addr.Unmap())
+				}
+			}
+			return nil, fmt.Errorf("profiles: invalid IKEv2 destination address")
 		},
 		ResolveIPv4: func(rctx context.Context, host string) (net.IP, error) {
 			addrs, err := resolver.LookupNetIP(rctx, host)

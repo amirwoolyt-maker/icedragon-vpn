@@ -30,7 +30,9 @@ import (
 const (
 	defaultMASQUEHost = "162.159.198.2"
 	defaultMASQUEPort = 443
-	defaultMASQUESNI  = "consumer-masque.cloudflareclient.com"
+	// Live probes of 162.159.198.2:443 and 162.159.199.2:443 confirm the edge
+	// certificate SAN/CN is "masque.cloudflareclient.com" (self-signed).
+	defaultMASQUESNI = "masque.cloudflareclient.com"
 )
 
 var masqueFallbackEndpoints = []string{
@@ -61,72 +63,10 @@ func RegisterMASQUE(ctx context.Context, client *http.Client, baseURL, licenseKe
 	}
 
 	// 2. Generate ECDSA P-256 keypair and enroll tunnel_type = "masque".
-	p256Priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return Profile{}, fmt.Errorf("profiles: generate p256 key: %w", err)
-	}
-	pkcs8DER, err := x509.MarshalPKCS8PrivateKey(p256Priv)
-	if err != nil {
-		return Profile{}, fmt.Errorf("profiles: marshal p256 private key: %w", err)
-	}
-	spkiDER, err := x509.MarshalPKIXPublicKey(&p256Priv.PublicKey)
-	if err != nil {
-		return Profile{}, fmt.Errorf("profiles: marshal p256 public key: %w", err)
-	}
-	privB64 := base64.StdEncoding.EncodeToString(pkcs8DER)
-	pubSPKIB64 := base64.StdEncoding.EncodeToString(spkiDER)
-
-	enrollBody, _ := json.Marshal(cfMasqueEnrollRequest{
-		Key:        pubSPKIB64,
-		KeyType:    "secp256r1",
-		TunnelType: "masque",
-		Name:       "IceDragon MASQUE",
-	})
-	enrollURL := fmt.Sprintf("%s/%s/reg/%s", reg.usedBase, reg.usedVer, reg.parsed.ID)
-	enrollCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(enrollCtx, http.MethodPatch, enrollURL, bytes.NewReader(enrollBody))
+	mCfg, host, port, err := enrollMASQUEForRegistration(ctx, reg, client, baseURL)
 	if err != nil {
 		return Profile{}, err
 	}
-	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	req.Header.Set("Authorization", "Bearer "+reg.parsed.Token)
-	req.Header.Set("CF-Client-Version", "a-6.35-4471")
-	req.Header.Set("User-Agent", "WARP for Android")
-
-	c := reg.usedClient
-	if c == nil {
-		c = client
-	}
-	if c == nil {
-		c = http.DefaultClient
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return Profile{}, fmt.Errorf("profiles: MASQUE enroll request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Profile{}, fmt.Errorf("profiles: MASQUE enroll HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawResp)))
-	}
-
-	var enrolled cfRegResponse
-	if err := json.Unmarshal(rawResp, &enrolled); err != nil {
-		return Profile{}, fmt.Errorf("profiles: parse MASQUE enroll response: %w", err)
-	}
-	if len(enrolled.Config.Peers) == 0 {
-		enrolled.Config = reg.parsed.Config
-	}
-
-	peer := enrolled.Config.Peers[0]
-	host, port := parseWARPEndpoint(peer.Endpoint.V4, peer.Endpoint.Host, peer.Endpoint.Ports, defaultMASQUEHost, defaultMASQUEPort)
-	// MASQUE runs on HTTP/3 UDP port 443 rather than WireGuard 2408.
-	if port == 2408 || port == 0 {
-		port = defaultMASQUEPort
-	}
-	addrs := extractWARPAddresses(enrolled.Config.Interface.Addresses.V4, enrolled.Config.Interface.Addresses.V6)
-	pinB64 := normalizeSPKIPinB64(peer.PublicKey)
 
 	name := "Cloudflare WARP MASQUE (HTTP/3)"
 	if strings.TrimSpace(licenseKey) != "" {
@@ -140,20 +80,158 @@ func RegisterMASQUE(ctx context.Context, client *http.Client, baseURL, licenseKe
 		Source:         "warp",
 		TLS:            true,
 		SNI:            defaultMASQUESNI,
-		CapabilityNote: "Cloudflare MASQUE HTTP/3 QUIC (RFC 9484 CONNECT-IP)",
-		MASQUE: &MASQUEConfig{
-			DeviceID:        reg.parsed.ID,
-			AccessToken:     reg.parsed.Token,
-			PrivateKeyPKCS8: privB64,
-			EndpointPinSPKI: pinB64,
-			LocalAddresses:  addrs,
-			SNI:             defaultMASQUESNI,
-			MTU:             1280,
-		},
+		CapabilityNote: "Cloudflare MASQUE HTTP/2+HTTP/3 (cf-connect-ip)",
+		MASQUE:         mCfg,
 	}
 	p.RawURI = BuildMASQUEShareURI(p)
 	p.ComputeID()
 	return p, nil
+}
+
+func enrollMASQUEForRegistration(ctx context.Context, reg warpRegResult, fallbackClient *http.Client, customBaseURL string) (*MASQUEConfig, string, int, error) {
+	p256Priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("profiles: generate p256 key: %w", err)
+	}
+	pkcs8DER, err := x509.MarshalPKCS8PrivateKey(p256Priv)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("profiles: marshal p256 private key: %w", err)
+	}
+	spkiDER, err := x509.MarshalPKIXPublicKey(&p256Priv.PublicKey)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("profiles: marshal p256 public key: %w", err)
+	}
+	privB64 := base64.StdEncoding.EncodeToString(pkcs8DER)
+	pubSPKIB64 := base64.StdEncoding.EncodeToString(spkiDER)
+
+	enrollBody, _ := json.Marshal(cfMasqueEnrollRequest{
+		Key:        pubSPKIB64,
+		KeyType:    "secp256r1",
+		TunnelType: "masque",
+		Name:       "IceDragon MASQUE",
+	})
+
+	type enrollTarget struct {
+		base   string
+		ver    string
+		client *http.Client
+	}
+	baseClient := reg.usedClient
+	if baseClient == nil {
+		baseClient = fallbackClient
+	}
+	if baseClient == nil {
+		baseClient = http.DefaultClient
+	}
+
+	var targets []enrollTarget
+	if strings.TrimSpace(customBaseURL) != "" {
+		targets = append(targets, enrollTarget{base: reg.usedBase, ver: reg.usedVer, client: baseClient})
+	} else {
+		// MASQUE enrollment requires a modern API version (v0a4471); if base
+		// registration fell back to legacy v0a2158, try v0a4471 endpoints first
+		// before attempting reg.usedVer.
+		targets = append(targets, enrollTarget{base: reg.usedBase, ver: "v0a4471", client: baseClient})
+		if reg.usedBase != defaultCloudflareDevicesBase {
+			devURL := defaultCloudflareDevicesBase + "/v0a4471/reg/" + reg.parsed.ID
+			targets = append(targets, enrollTarget{
+				base:   defaultCloudflareDevicesBase,
+				ver:    "v0a4471",
+				client: buildWARPHTTPClient(devURL, "", true),
+			})
+		}
+		if reg.usedVer != "" && reg.usedVer != "v0a4471" {
+			targets = append(targets, enrollTarget{base: reg.usedBase, ver: reg.usedVer, client: baseClient})
+		}
+	}
+
+	var enrolled cfRegResponse
+	var errs []string
+	succeeded := false
+	for _, tgt := range targets {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err().Error())
+			break
+		}
+		enrollURL := fmt.Sprintf("%s/%s/reg/%s", tgt.base, tgt.ver, reg.parsed.ID)
+		attemptBudget := 4 * time.Second
+		if dl, ok := ctx.Deadline(); ok {
+			if rem := time.Until(dl); rem > 0 && rem < attemptBudget {
+				attemptBudget = rem
+			}
+		}
+		enrollCtx, cancel := context.WithTimeout(ctx, attemptBudget)
+		req, err := http.NewRequestWithContext(enrollCtx, http.MethodPatch, enrollURL, bytes.NewReader(enrollBody))
+		if err != nil {
+			cancel()
+			errs = append(errs, tgt.ver+": "+err.Error())
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+		req.Header.Set("Authorization", "Bearer "+reg.parsed.Token)
+		if tgt.ver == "v0a4471" {
+			req.Header.Set("CF-Client-Version", "a-6.35-4471")
+			req.Header.Set("User-Agent", "WARP for Android")
+		} else {
+			req.Header.Set("CF-Client-Version", "a-6.10-2158")
+			req.Header.Set("User-Agent", "okhttp/3.12.1")
+		}
+
+		resp, err := tgt.client.Do(req)
+		if err != nil {
+			cancel()
+			errs = append(errs, tgt.ver+": "+err.Error())
+			continue
+		}
+		rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			errs = append(errs, fmt.Sprintf("%s HTTP %d: %s", tgt.ver, resp.StatusCode, strings.TrimSpace(string(rawResp))))
+			continue
+		}
+		if err := json.Unmarshal(rawResp, &enrolled); err != nil {
+			errs = append(errs, fmt.Sprintf("%s parse JSON: %v", tgt.ver, err))
+			continue
+		}
+		succeeded = true
+		break
+	}
+	if !succeeded {
+		return nil, "", 0, fmt.Errorf("profiles: MASQUE enroll failed (%s)", strings.Join(errs, " | "))
+	}
+	hadEnrolledPeers := len(enrolled.Config.Peers) > 0
+	if !hadEnrolledPeers {
+		// Reuse endpoint/addresses from base registration when the PATCH reply
+		// omits them, but never copy the WireGuard Curve25519 peer public key
+		// into MASQUE's SPKI TLS pin.
+		enrolled.Config = reg.parsed.Config
+	}
+
+	peer := enrolled.Config.Peers[0]
+	host, port := parseWARPEndpoint(peer.Endpoint.V4, peer.Endpoint.Host, peer.Endpoint.Ports, defaultMASQUEHost, defaultMASQUEPort)
+	// MASQUE runs on HTTP/2+HTTP/3 port 443 rather than WireGuard 2408.
+	if port == 2408 || port == 0 {
+		port = defaultMASQUEPort
+	}
+	addrs := extractWARPAddresses(enrolled.Config.Interface.Addresses.V4, enrolled.Config.Interface.Addresses.V6)
+	var pinB64 string
+	if hadEnrolledPeers {
+		cand := normalizeSPKIPinB64(peer.PublicKey)
+		if decoded, decErr := base64.StdEncoding.DecodeString(cand); decErr == nil && len(decoded) > 0 && len(decoded) != 32 {
+			pinB64 = cand
+		}
+	}
+
+	return &MASQUEConfig{
+		DeviceID:        reg.parsed.ID,
+		AccessToken:     reg.parsed.Token,
+		PrivateKeyPKCS8: privB64,
+		EndpointPinSPKI: pinB64,
+		LocalAddresses:  addrs,
+		SNI:             defaultMASQUESNI,
+		MTU:             1280,
+	}, host, port, nil
 }
 
 func normalizeSPKIPinB64(raw string) string {
@@ -215,7 +293,9 @@ func parseMASQUEURI(raw string) (Profile, error) {
 	}
 	priv := ""
 	if u.User != nil {
-		priv, _ = url.QueryUnescape(u.User.Username())
+		// u.User.Username() is already unescaped by net/url.Parse for RFC 3986
+		// userinfo; do not call url.QueryUnescape or raw '+' turns into ' '.
+		priv = u.User.Username()
 	}
 	if priv == "" {
 		return Profile{}, errors.New("profiles: MASQUE URI missing private key")
@@ -344,6 +424,12 @@ func buildMASQUETLSConfig(cfg *MASQUEConfig) (*tls.Config, error) {
 				DNSName:       sni,
 				Intermediates: intermediates,
 			})
+			if err != nil {
+				var uae x509.UnknownAuthorityError
+				if errors.As(err, &uae) {
+					return fmt.Errorf("profiles: MASQUE peer certificate is untrusted (Cloudflare MASQUE uses a self-signed cert; specify ?pin=<spki>): %w", err)
+				}
+			}
 			return err
 		},
 	}, nil

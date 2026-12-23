@@ -1,5 +1,5 @@
-import { ALWAYS_DIRECT_HOSTS, CORE, DEFAULT_SETTINGS, MODES } from "./constants.js";
-import { fetchCore, mapStatus } from "./core.js";
+import { ALWAYS_DIRECT_HOSTS, CORE, DEFAULT_SETTINGS, MODES, eventsUrlForStatusUrl } from "./constants.js";
+import { discoverCore, fetchCore, mapStatus } from "./core.js";
 import { buildRouteConfig, hostOf, normalizeEntry, normalizeList } from "./routing.js";
 
 const KEYS = ["settings", "conn"];
@@ -23,6 +23,8 @@ export class Engine {
     this.a = adapters;
     this.fetchImpl = deps.fetch || adapters.fetch || globalThis.fetch?.bind(globalThis);
     this.onChange = deps.onChange || (() => {});
+    this.activeStatusUrl = deps.statusUrl || CORE.statusUrl;
+    this.apiPorts = deps.apiPortCandidates || CORE.apiPortCandidates;
     this.s = {
       settings: { ...DEFAULT_SETTINGS },
       conn: {
@@ -50,6 +52,29 @@ export class Engine {
     const p = this._q.then(fn, fn);
     this._q = p.catch(() => {});
     return p;
+  }
+
+  eventsUrl() {
+    return eventsUrlForStatusUrl(this.activeStatusUrl);
+  }
+
+  async _fetchLiveCore() {
+    const first = await fetchCore(this.activeStatusUrl, this.fetchImpl);
+    if (first.kind !== "offline") {
+      if (first.statusUrl) this.activeStatusUrl = first.statusUrl;
+      return first;
+    }
+    const fallbacks = (this.apiPorts || []).filter(
+      (p) => `http://${CORE.host}:${p}/api/status` !== this.activeStatusUrl,
+    );
+    if (fallbacks.length > 0) {
+      const found = await discoverCore(this.fetchImpl, `http://${CORE.host}:${fallbacks[0]}/api/status`, fallbacks, 1200);
+      if (found.kind !== "offline" && found.statusUrl) {
+        this.activeStatusUrl = found.statusUrl;
+        return found;
+      }
+    }
+    return first;
   }
 
   _hostPort() {
@@ -137,12 +162,19 @@ export class Engine {
   }
 
   async _syncWithCoreInternal(preloadedCore = null) {
-    const core = preloadedCore || (await fetchCore(CORE.statusUrl, this.fetchImpl));
+    const core = preloadedCore || (await this._fetchLiveCore());
+    if (core.statusUrl && core.kind !== "offline") this.activeStatusUrl = core.statusUrl;
     this.s.core = core;
 
     let browserActive = await this._isBrowserProxyControlled();
     let changed = this.s.conn.browserControlled !== browserActive;
     this.s.conn.browserControlled = browserActive;
+
+    const isLogin = core.kind === "login";
+    if (Boolean(this.s.conn.authRequired) !== isLogin) {
+      this.s.conn.authRequired = isLogin;
+      changed = true;
+    }
 
     if (core.kind !== "ready") {
       if (
@@ -157,8 +189,12 @@ export class Engine {
           await this._clearProxyVerified();
           browserActive = await this._isBrowserProxyControlled();
           this.s.conn.browserControlled = browserActive;
-          this.s.conn.error = browserActive ? "Proxy remained controlled by extension" : "";
-          this.s.conn.errorCode = browserActive ? "clear_failed" : "";
+          this.s.conn.error = browserActive
+            ? "Proxy remained controlled by extension"
+            : isLogin
+              ? (core.message || "The core requires a dashboard login; the extension cannot read its status.")
+              : "";
+          this.s.conn.errorCode = browserActive ? "clear_failed" : (isLogin ? "core_login" : "");
         } catch (e) {
           clearErr = e;
           browserActive = await this._isBrowserProxyControlled();
@@ -172,10 +208,23 @@ export class Engine {
         this.s.conn.status = (clearErr || browserActive) ? "error" : "disconnected";
         this.s.conn.since = 0;
         changed = true;
+      } else if (isLogin && this.s.conn.errorCode !== "core_login") {
+        this.s.conn.errorCode = "core_login";
+        this.s.conn.error = core.message || "The core requires a dashboard login; the extension cannot read its status.";
+        changed = true;
+      } else if (!isLogin && this.s.conn.errorCode === "core_login") {
+        this.s.conn.errorCode = "";
+        this.s.conn.error = "";
+        changed = true;
       }
       if (changed) await this._save("conn");
       this.onChange(this.getState());
       return this.getState();
+    }
+    if (this.s.conn.errorCode === "core_login") {
+      this.s.conn.errorCode = "";
+      this.s.conn.error = "";
+      changed = true;
     }
 
     const desiredEndpoint = (() => {
@@ -312,7 +361,7 @@ export class Engine {
       } else if (this.s.conn.desired && this.s.core.kind === "ready" && !browserActive && typeof this.a.proxy?.isControlled === "function") {
         // Verify live Core before ever re-applying a proxy configuration:
         // a stale cached core.kind="ready" must never resurrect a dead proxy lock.
-        const liveCore = await fetchCore(CORE.statusUrl, this.fetchImpl);
+        const liveCore = await this._fetchLiveCore();
         this.s.core = liveCore;
         if (liveCore.kind !== "ready" || (this.s.conn.appArmed && !liveCore.browserProxyArmed)) {
           await this._clearProxyVerified().catch(() => {});
@@ -342,7 +391,7 @@ export class Engine {
 
   connect() {
     return this._run(async () => {
-      const core = await fetchCore(CORE.statusUrl, this.fetchImpl);
+      const core = await this._fetchLiveCore();
       this.s.core = core;
       const fail = {
         offline: ["core_offline", "IceDragon core is not running."],
@@ -393,7 +442,7 @@ export class Engine {
       if (this.s.core?.browserProxySeq) {
         this.s.conn.suppressedSeq = Number(this.s.core.browserProxySeq);
       } else {
-        const live = await fetchCore(CORE.statusUrl, this.fetchImpl).catch(() => null);
+        const live = await this._fetchLiveCore().catch(() => null);
         if (live?.browserProxySeq) {
           this.s.core = live;
           this.s.conn.suppressedSeq = Number(live.browserProxySeq);

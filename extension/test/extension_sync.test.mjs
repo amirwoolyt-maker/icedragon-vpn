@@ -522,3 +522,84 @@ describe("Extension Engine Single-Source-of-Truth & Disconnect Sync", () => {
   assertMod.equal(st.conn.desired, false);
   assertMod.equal(st.conn.appArmed, false);
 });
+
+(await import("node:test")).test("discovers Core API on fallback port and surfaces 401 dashboard login cleanly", async () => {
+  const assertMod = (await import("node:assert/strict")).default;
+  const { discoverCore } = await import("../chrome/shared/core.js");
+  const { Engine } = await import("../chrome/shared/engine.js");
+  const storage = createMemoryStorage();
+  const fakeProxy = createFakeChromeProxy();
+  const requestedUrls = [];
+
+  // Core moved from 10820 to 10822 (matching CoreProcess._moveApi()).
+  const discovered = await discoverCore(async (url) => {
+    requestedUrls.push(url);
+    if (url === "http://127.0.0.1:10822/api/status") {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          state: { phase: "running" },
+          proxy: { listen: "127.0.0.1:10810" },
+          proxy_ready: true,
+          browser_proxy_armed: true,
+          browser_proxy_seq: 7,
+        }),
+      };
+    }
+    throw new Error("ECONNREFUSED");
+  });
+  assertMod.equal(discovered.kind, "ready");
+  assertMod.equal(discovered.statusUrl, "http://127.0.0.1:10822/api/status");
+  assertMod.deepEqual(requestedUrls, [
+    "http://127.0.0.1:10820/api/status",
+    "http://127.0.0.1:10821/api/status",
+    "http://127.0.0.1:10822/api/status",
+  ]);
+
+  // Engine tracks discovered port and exposes matching SSE eventsUrl().
+  const engineMoved = new Engine(
+    { storage, proxy: fakeProxy.adapter },
+    {
+      fetch: async (url) => {
+        if (url === "http://127.0.0.1:10822/api/status") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              state: { phase: "running" },
+              proxy: { listen: "127.0.0.1:10810" },
+              proxy_ready: true,
+              browser_proxy_armed: true,
+              browser_proxy_seq: 7,
+            }),
+          };
+        }
+        throw new Error("ECONNREFUSED");
+      },
+    },
+  );
+  await engineMoved.ready;
+  assertMod.equal(engineMoved.activeStatusUrl, "http://127.0.0.1:10822/api/status");
+  assertMod.equal(engineMoved.eventsUrl(), "http://127.0.0.1:10822/api/events");
+  assertMod.equal(engineMoved.getState().conn.status, "connected");
+
+  // HTTP 401 stops probing other ports and surfaces authRequired + core_login cleanly.
+  const authUrls = [];
+  const engineAuth = new Engine(
+    { storage: createMemoryStorage(), proxy: createFakeChromeProxy().adapter },
+    {
+      fetch: async (url) => {
+        authUrls.push(url);
+        return { ok: false, status: 401 };
+      },
+    },
+  );
+  await engineAuth.ready;
+  assertMod.deepEqual(authUrls, ["http://127.0.0.1:10820/api/status"]);
+  assertMod.equal(engineAuth.getState().core.kind, "login");
+  assertMod.equal(engineAuth.getState().core.authRequired, true);
+  assertMod.equal(engineAuth.getState().conn.authRequired, true);
+  assertMod.equal(engineAuth.getState().conn.errorCode, "core_login");
+  assertMod.ok(engineAuth.getState().conn.error.length > 0);
+});

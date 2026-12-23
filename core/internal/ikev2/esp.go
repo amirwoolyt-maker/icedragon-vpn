@@ -5,7 +5,6 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
@@ -25,6 +24,7 @@ type espDirection struct {
 }
 
 type espSA struct {
+	suite    espSuite
 	outbound espDirection
 	inbound  espDirection
 
@@ -35,14 +35,24 @@ type espSA struct {
 }
 
 func newInitiatorESP(spiOut, spiIn uint32, material espKeyMaterial) *espSA {
+	return newInitiatorESPWithSuite(spiOut, spiIn, defaultESPSuite(), material)
+}
+
+func newInitiatorESPWithSuite(spiOut, spiIn uint32, suite espSuite, material espKeyMaterial) *espSA {
 	return &espSA{
+		suite:    suite,
 		outbound: espDirection{spi: spiOut, encryption: material.i2rEncryption, integrity: material.i2rIntegrity},
 		inbound:  espDirection{spi: spiIn, encryption: material.r2iEncryption, integrity: material.r2iIntegrity},
 	}
 }
 
 func newResponderESP(spiOut, spiIn uint32, material espKeyMaterial) *espSA {
+	return newResponderESPWithSuite(spiOut, spiIn, defaultESPSuite(), material)
+}
+
+func newResponderESPWithSuite(spiOut, spiIn uint32, suite espSuite, material espKeyMaterial) *espSA {
 	return &espSA{
+		suite:    suite,
 		outbound: espDirection{spi: spiOut, encryption: material.r2iEncryption, integrity: material.r2iIntegrity},
 		inbound:  espDirection{spi: spiIn, encryption: material.i2rEncryption, integrity: material.i2rIntegrity},
 	}
@@ -61,7 +71,11 @@ func (sa *espSA) encapsulate(inner []byte) ([]byte, error) {
 	sequence := sa.seq
 	sa.outMu.Unlock()
 
-	paddingLength := (aes.BlockSize - (len(inner)+2)%aes.BlockSize) % aes.BlockSize
+	align := aes.BlockSize
+	if sa.suite.aead {
+		align = 4 // RFC 4303 §2.4
+	}
+	paddingLength := (align - (len(inner)+2)%align) % align
 	plaintext := make([]byte, 0, len(inner)+paddingLength+2)
 	plaintext = append(plaintext, inner...)
 	for index := 0; index < paddingLength; index++ {
@@ -69,11 +83,43 @@ func (sa *espSA) encapsulate(inner []byte) ([]byte, error) {
 	}
 	plaintext = append(plaintext, byte(paddingLength), ipv4Protocol)
 
+	if sa.suite.aead {
+		if len(sa.outbound.encryption) != 32+aeadSaltLen {
+			return nil, errors.New("ikev2: invalid AES-GCM ESP key length")
+		}
+		block, err := aes.NewCipher(sa.outbound.encryption[:32])
+		if err != nil {
+			return nil, err
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		var iv [aeadExplicitIVLen]byte
+		binary.BigEndian.PutUint64(iv[:], uint64(sequence))
+		nonce := make([]byte, aeadSaltLen+aeadExplicitIVLen)
+		copy(nonce[:aeadSaltLen], sa.outbound.encryption[32:])
+		copy(nonce[aeadSaltLen:], iv[:])
+		var hdr [espHeaderLen]byte
+		binary.BigEndian.PutUint32(hdr[:4], sa.outbound.spi)
+		binary.BigEndian.PutUint32(hdr[4:8], sequence)
+		sealed := aead.Seal(nil, nonce, plaintext, hdr[:])
+		packet := make([]byte, 0, espHeaderLen+aeadExplicitIVLen+len(sealed))
+		packet = append(packet, hdr[:]...)
+		packet = append(packet, iv[:]...)
+		packet = append(packet, sealed...)
+		return packet, nil
+	}
+
 	block, err := aes.NewCipher(sa.outbound.encryption)
 	if err != nil {
 		return nil, err
 	}
-	packet := make([]byte, espHeaderLen+aes.BlockSize+len(plaintext), espHeaderLen+aes.BlockSize+len(plaintext)+espICVLen)
+	icvLen := sa.suite.icvLen
+	if icvLen == 0 {
+		icvLen = espICVLen
+	}
+	packet := make([]byte, espHeaderLen+aes.BlockSize+len(plaintext), espHeaderLen+aes.BlockSize+len(plaintext)+icvLen)
 	binary.BigEndian.PutUint32(packet[:4], sa.outbound.spi)
 	binary.BigEndian.PutUint32(packet[4:8], sequence)
 	iv := packet[espHeaderLen : espHeaderLen+aes.BlockSize]
@@ -81,13 +127,21 @@ func (sa *espSA) encapsulate(inner []byte) ([]byte, error) {
 		return nil, err
 	}
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(packet[espHeaderLen+aes.BlockSize:], plaintext)
-	mac := hmac.New(sha256.New, sa.outbound.integrity)
+	mac := hmac.New(integHashFunc(sa.suite.integID), sa.outbound.integrity)
 	_, _ = mac.Write(packet)
-	return append(packet, mac.Sum(nil)[:espICVLen]...), nil
+	return append(packet, mac.Sum(nil)[:icvLen]...), nil
 }
 
 func (sa *espSA) decapsulate(packet []byte) ([]byte, error) {
-	if len(packet) < espHeaderLen+aes.BlockSize+aes.BlockSize+espICVLen {
+	icvLen := sa.suite.icvLen
+	if icvLen == 0 {
+		icvLen = espICVLen
+	}
+	minLen := espHeaderLen + aes.BlockSize + aes.BlockSize + icvLen
+	if sa.suite.aead {
+		minLen = espHeaderLen + aeadExplicitIVLen + 2 + aeadTagLen
+	}
+	if len(packet) < minLen {
 		return nil, errors.New("ikev2: ESP packet is truncated")
 	}
 	if binary.BigEndian.Uint32(packet[:4]) != sa.inbound.spi {
@@ -97,30 +151,60 @@ func (sa *espSA) decapsulate(packet []byte) ([]byte, error) {
 	if sequence == 0 {
 		return nil, errors.New("ikev2: invalid ESP sequence")
 	}
-	messageEnd := len(packet) - espICVLen
-	mac := hmac.New(sha256.New, sa.inbound.integrity)
-	_, _ = mac.Write(packet[:messageEnd])
-	if subtle.ConstantTimeCompare(mac.Sum(nil)[:espICVLen], packet[messageEnd:]) != 1 {
-		return nil, errors.New("ikev2: ESP integrity check failed")
-	}
-	sa.inMu.Lock()
-	if sa.window.seen(sequence) {
-		sa.inMu.Unlock()
-		return nil, errors.New("ikev2: replayed ESP packet")
-	}
-	sa.inMu.Unlock()
 
-	iv := packet[espHeaderLen : espHeaderLen+aes.BlockSize]
-	ciphertext := packet[espHeaderLen+aes.BlockSize : messageEnd]
-	if len(ciphertext)%aes.BlockSize != 0 {
-		return nil, errors.New("ikev2: invalid ESP ciphertext length")
+	var plaintext []byte
+	if sa.suite.aead {
+		if len(sa.inbound.encryption) != 32+aeadSaltLen {
+			return nil, errors.New("ikev2: invalid AES-GCM ESP key length")
+		}
+		block, err := aes.NewCipher(sa.inbound.encryption[:32])
+		if err != nil {
+			return nil, err
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		nonce := make([]byte, aeadSaltLen+aeadExplicitIVLen)
+		copy(nonce[:aeadSaltLen], sa.inbound.encryption[32:])
+		copy(nonce[aeadSaltLen:], packet[espHeaderLen:espHeaderLen+aeadExplicitIVLen])
+		var oerr error
+		plaintext, oerr = aead.Open(nil, nonce, packet[espHeaderLen+aeadExplicitIVLen:], packet[:espHeaderLen])
+		if oerr != nil {
+			return nil, errors.New("ikev2: ESP AEAD integrity check failed")
+		}
+		sa.inMu.Lock()
+		if sa.window.seen(sequence) {
+			sa.inMu.Unlock()
+			return nil, errors.New("ikev2: replayed ESP packet")
+		}
+		sa.inMu.Unlock()
+	} else {
+		messageEnd := len(packet) - icvLen
+		mac := hmac.New(integHashFunc(sa.suite.integID), sa.inbound.integrity)
+		_, _ = mac.Write(packet[:messageEnd])
+		if subtle.ConstantTimeCompare(mac.Sum(nil)[:icvLen], packet[messageEnd:]) != 1 {
+			return nil, errors.New("ikev2: ESP integrity check failed")
+		}
+		sa.inMu.Lock()
+		if sa.window.seen(sequence) {
+			sa.inMu.Unlock()
+			return nil, errors.New("ikev2: replayed ESP packet")
+		}
+		sa.inMu.Unlock()
+
+		iv := packet[espHeaderLen : espHeaderLen+aes.BlockSize]
+		ciphertext := packet[espHeaderLen+aes.BlockSize : messageEnd]
+		if len(ciphertext)%aes.BlockSize != 0 {
+			return nil, errors.New("ikev2: invalid ESP ciphertext length")
+		}
+		block, err := aes.NewCipher(sa.inbound.encryption)
+		if err != nil {
+			return nil, err
+		}
+		plaintext = make([]byte, len(ciphertext))
+		cipher.NewCBCDecrypter(block, iv).CryptBlocks(plaintext, ciphertext)
 	}
-	block, err := aes.NewCipher(sa.inbound.encryption)
-	if err != nil {
-		return nil, err
-	}
-	plaintext := make([]byte, len(ciphertext))
-	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plaintext, ciphertext)
 	if len(plaintext) < 2 || plaintext[len(plaintext)-1] != ipv4Protocol {
 		return nil, errors.New("ikev2: ESP payload is not an IPv4 tunnel packet")
 	}

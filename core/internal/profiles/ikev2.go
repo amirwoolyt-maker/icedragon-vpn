@@ -2,8 +2,6 @@ package profiles
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"net"
 	"strconv"
@@ -11,11 +9,13 @@ import (
 	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/ikev2"
 )
 
-// pingIKEv2UDP sends a standards-compliant RFC 7296 IKE_SA_INIT header probe over
-// UDP (typically port 500 or 4500) and measures true round-trip latency when an
-// IKEv2 responder replies with a valid IKEv2 message header.
+// pingIKEv2UDP sends a standards-compliant RFC 7296 IKE_SA_INIT probe containing
+// our real supported cryptographic proposals, ECP-256 KE, and nonce over UDP and
+// measures round-trip latency only when the responder echoes our Initiator SPI
+// and returns a compatible SA proposal (or supported INVALID_KE_PAYLOAD).
 func pingIKEv2UDP(ctx context.Context, host string, port int) int {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -28,6 +28,17 @@ func pingIKEv2UDP(ctx context.Context, host string, port int) int {
 	pctx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
 	defer cancel()
 
+	pkt, err := ikev2.BuildProbeInit()
+	if err != nil {
+		return -1
+	}
+	wire := pkt
+	if port == 4500 {
+		// RFC 3948 non-ESP marker for NAT-T UDP 4500.
+		wire = make([]byte, 4+len(pkt))
+		copy(wire[4:], pkt)
+	}
+
 	d := egress.ClientDialer(4 * time.Second)
 	conn, err := d.DialContext(pctx, "udp", target)
 	if err != nil {
@@ -35,31 +46,19 @@ func pingIKEv2UDP(ctx context.Context, host string, port int) int {
 	}
 	defer conn.Close()
 
-	// Minimal 40-byte IKE_SA_INIT message (28-byte IKE header + empty SA payload header)
-	// triggering an immediate IKE_SA_INIT response (even NO_PROPOSAL_CHOSEN / INVALID_SYNTAX).
-	var pkt [40]byte
-	_, _ = rand.Read(pkt[:8]) // Initiator SPI
-	pkt[16] = 33              // Next payload: SA (33)
-	pkt[17] = 0x20            // Version 2.0
-	pkt[18] = 34              // Exchange type: IKE_SA_INIT (34)
-	pkt[19] = 0x08            // Flags: Initiator bit
-	binary.BigEndian.PutUint32(pkt[24:28], uint32(len(pkt)))
-	binary.BigEndian.PutUint16(pkt[30:32], 12) // Empty SA payload length
-
 	if dl, ok := pctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
 	start := time.Now()
-	if _, err := conn.Write(pkt[:]); err != nil {
+	if _, err := conn.Write(wire); err != nil {
 		return -1
 	}
-	var resp [512]byte
+	var resp [2048]byte
 	n, err := conn.Read(resp[:])
 	if err != nil || n < 28 {
 		return -1
 	}
-	// Verify responder echoes our Initiator SPI and speaks IKE (major version >= 2)
-	if resp[17]>>4 < 2 {
+	if !ikev2.ValidateProbeInitResponse(pkt, resp[:n]) {
 		return -1
 	}
 	rtt := int(time.Since(start).Milliseconds())

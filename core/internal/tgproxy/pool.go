@@ -337,7 +337,7 @@ func NewWsPool(ctx context.Context, poolSize int, dialFn DialFunc) *WsPool {
 	pCtx, cancel := context.WithCancel(ctx)
 	p := &WsPool{
 		dialFn:    dialFn,
-		maxAge:    25 * time.Second,
+		maxAge:    90 * time.Second,
 		slots:     make(map[dcSlot][]poolEntry),
 		refilling: make(map[dcSlot]bool),
 		cooldowns: make(map[string]time.Time),
@@ -534,39 +534,59 @@ func (p *WsPool) refill(slot dcSlot, gen uint64) {
 		return
 	}
 
+	parallel := need
+	if parallel > 4 {
+		parallel = 4
+	}
+	sem := make(chan struct{}, parallel)
+	var rwg sync.WaitGroup
 	for i := 0; i < need; i++ {
 		if p.generation.Load() != gen || p.ctx.Err() != nil {
-			return
+			break
 		}
-		dialCtx, cancel := context.WithTimeout(p.ctx, 8*time.Second)
-		ws, dom, err := p.dialFn(dialCtx, slot.dc, slot.isMedia)
-		cancel()
-		if err != nil {
-			continue
-		}
-		if p.generation.Load() != gen || p.ctx.Err() != nil {
-			_ = ws.Close()
-			return
-		}
-		p.mu.Lock()
-		if p.generation.Load() == gen && p.ctx.Err() == nil && len(p.slots[slot]) < 8 {
-			p.slots[slot] = append(p.slots[slot], poolEntry{
-				ws:      ws,
-				domain:  dom,
-				created: time.Now(),
-			})
-			ws = nil
-		}
-		p.mu.Unlock()
-		if ws != nil {
-			_ = ws.Close()
-		}
+		rwg.Add(1)
+		go func() {
+			defer rwg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-p.ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			if p.generation.Load() != gen || p.ctx.Err() != nil {
+				return
+			}
+			dialCtx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+			ws, dom, err := p.dialFn(dialCtx, slot.dc, slot.isMedia)
+			cancel()
+			if err != nil {
+				return
+			}
+			if p.generation.Load() != gen || p.ctx.Err() != nil {
+				_ = ws.Close()
+				return
+			}
+			p.mu.Lock()
+			if p.generation.Load() == gen && p.ctx.Err() == nil && len(p.slots[slot]) < 8 {
+				p.slots[slot] = append(p.slots[slot], poolEntry{
+					ws:      ws,
+					domain:  dom,
+					created: time.Now(),
+				})
+				ws = nil
+			}
+			p.mu.Unlock()
+			if ws != nil {
+				_ = ws.Close()
+			}
+		}()
 	}
+	rwg.Wait()
 }
 
 func (p *WsPool) housekeeper() {
 	defer p.wg.Done()
-	ticker := time.NewTicker(7 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

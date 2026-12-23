@@ -21,6 +21,7 @@ import (
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 )
 
 const (
@@ -98,6 +99,11 @@ type warpAttemptSpec struct {
 // are omitted, it automatically tries modern Cloudflare device endpoints plus SNI
 // ClientHello splitting and Cloudflare Anycast bootstrap IPs for censored ISPs.
 func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey string) (Profile, error) {
+	// Keep total registration + probe + MASQUE enrollment comfortably inside
+	// the Flutter client's 60s _slow request timeout.
+	totalCtx, cancelTotal := context.WithTimeout(ctx, 48*time.Second)
+	defer cancelTotal()
+
 	privKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return Profile{}, fmt.Errorf("profiles: generate x25519 key: %w", err)
@@ -105,7 +111,9 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	privB64 := base64.StdEncoding.EncodeToString(privKey.Bytes())
 	pubB64 := base64.StdEncoding.EncodeToString(privKey.PublicKey().Bytes())
 
-	reg, err := registerWARPRaw(ctx, client, baseURL, pubB64, licenseKey)
+	regCtx, cancelReg := context.WithTimeout(totalCtx, 30*time.Second)
+	reg, err := registerWARPRaw(regCtx, client, baseURL, pubB64, licenseKey)
+	cancelReg()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -144,17 +152,25 @@ func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey 
 	if client == nil && strings.TrimSpace(baseURL) == "" {
 		// Quick 2s raw WireGuard UDP probe (with MASQUE enrollment disabled so we
 		// never spam Cloudflare /reg across 7 parallel UDP port checks).
-		p = selectReachableWARPEndpoint(ctx, p)
-		// Enroll MASQUE HTTP/2 TCP/443 credentials once so WARP connects reliably
-		// even on ISPs that drop all WireGuard UDP and QUIC UDP traffic.
-		if mProf, mErr := RegisterMASQUE(ctx, nil, "", licenseKey); mErr == nil && mProf.MASQUE != nil {
-			p.MASQUE = mProf.MASQUE
+		p = selectReachableWARPEndpoint(totalCtx, p)
+		// Reuse the first WARP registration to enroll MASQUE HTTP/2 TCP/443
+		// credentials once (no second Cloudflare device registration).
+		enrollCtx, cancelEnroll := context.WithTimeout(totalCtx, 12*time.Second)
+		if mCfg, _, _, mErr := enrollMASQUEForRegistration(enrollCtx, reg, nil, ""); mErr == nil && mCfg != nil {
+			p.MASQUE = mCfg
 			if p.LatencyMs <= 0 {
-				if rtt := pingProfileInternal(ctx, p, "", true); rtt > 0 {
-					p.LatencyMs = rtt
+				if dl, ok := totalCtx.Deadline(); !ok || time.Until(dl) >= 3*time.Second {
+					pingCtx, cancelPing := context.WithTimeout(totalCtx, 3*time.Second)
+					if rtt := pingProfileInternal(pingCtx, p, "", true); rtt > 0 {
+						p.LatencyMs = rtt
+					}
+					cancelPing()
 				}
 			}
+		} else if mErr != nil {
+			logx.Warn("warp: MASQUE enrollment failed, falling back to WireGuard-only err=%s", logx.Err(mErr))
 		}
+		cancelEnroll()
 	}
 	p.RawURI = BuildWireGuardShareURI(p)
 	p.ComputeID()
@@ -225,6 +241,11 @@ func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, 
 	serialHex := hex.EncodeToString(serialBuf[:])
 
 	customBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if customBase == "" {
+		var cancelBudget context.CancelFunc
+		ctx, cancelBudget = context.WithTimeout(ctx, 30*time.Second)
+		defer cancelBudget()
+	}
 
 	var attempts []warpAttemptSpec
 	if customBase != "" {
@@ -258,13 +279,20 @@ func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, 
 
 	for _, spec := range attempts {
 		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err().Error())
 			break
 		}
 		c := client
 		if c == nil {
 			c = buildWARPHTTPClient(spec.endpoint, spec.bootstrap, spec.useSplit)
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+		attemptBudget := 3500 * time.Millisecond
+		if dl, ok := ctx.Deadline(); ok {
+			if rem := time.Until(dl); rem > 0 && rem < attemptBudget {
+				attemptBudget = rem
+			}
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptBudget)
 		res, err := doWARPRegisterOnce(attemptCtx, c, spec, pubB64, serialHex)
 		cancel()
 		if err == nil {
@@ -292,8 +320,8 @@ func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, 
 	}
 
 	if !succeeded {
-		if len(errs) > 3 {
-			errs = errs[:3]
+		if len(errs) > 6 {
+			errs = append(append([]string{}, errs[:3]...), errs[len(errs)-3:]...)
 		}
 		return warpRegResult{}, fmt.Errorf("profiles: WARP registration failed (%s)", strings.Join(errs, " | "))
 	}
@@ -301,20 +329,33 @@ func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, 
 	if key := strings.TrimSpace(licenseKey); key != "" && parsed.ID != "" && parsed.Token != "" && usedBase != "" {
 		licPayload, _ := json.Marshal(map[string]string{"license": key})
 		licURL := fmt.Sprintf("%s/%s/reg/%s/account", usedBase, usedVer, parsed.ID)
-		licCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		licReq, err := http.NewRequestWithContext(licCtx, http.MethodPut, licURL, bytes.NewReader(licPayload))
-		if err == nil {
-			licReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
-			licReq.Header.Set("Authorization", "Bearer "+parsed.Token)
-			if usedVer == "v0a4471" {
-				licReq.Header.Set("CF-Client-Version", "a-6.35-4471")
-				licReq.Header.Set("User-Agent", "WARP for Android")
-			}
-			if licResp, err := usedClient.Do(licReq); err == nil {
-				_ = licResp.Body.Close()
+		licBudget := 5 * time.Second
+		if dl, ok := ctx.Deadline(); ok {
+			if rem := time.Until(dl); rem > 0 && rem < licBudget {
+				licBudget = rem
 			}
 		}
-		cancel()
+		licCtx, cancel := context.WithTimeout(ctx, licBudget)
+		defer cancel()
+		licReq, err := http.NewRequestWithContext(licCtx, http.MethodPut, licURL, bytes.NewReader(licPayload))
+		if err != nil {
+			return warpRegResult{}, fmt.Errorf("profiles: build WARP+ license request: %w", err)
+		}
+		licReq.Header.Set("Content-Type", "application/json; charset=UTF-8")
+		licReq.Header.Set("Authorization", "Bearer "+parsed.Token)
+		if usedVer == "v0a4471" {
+			licReq.Header.Set("CF-Client-Version", "a-6.35-4471")
+			licReq.Header.Set("User-Agent", "WARP for Android")
+		}
+		licResp, err := usedClient.Do(licReq)
+		if err != nil {
+			return warpRegResult{}, fmt.Errorf("profiles: apply WARP+ license failed: %w", err)
+		}
+		licBody, _ := io.ReadAll(io.LimitReader(licResp.Body, 4096))
+		_ = licResp.Body.Close()
+		if licResp.StatusCode < 200 || licResp.StatusCode >= 300 {
+			return warpRegResult{}, fmt.Errorf("profiles: WARP+ license rejected HTTP %d: %s", licResp.StatusCode, strings.TrimSpace(string(licBody)))
+		}
 	}
 
 	return warpRegResult{
@@ -380,11 +421,11 @@ func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Clie
 	if u != nil {
 		serverName = u.Hostname()
 	}
-	baseDialer := egress.ClientDialer(5 * time.Second)
+	baseDialer := egress.ClientDialer(3 * time.Second)
 	baseDialer.KeepAlive = 15 * time.Second
 	tr := &http.Transport{
 		ForceAttemptHTTP2:   false, // SNI ClientHello split uses clean TLS over HTTP/1.1 or standard ALPN
-		TLSHandshakeTimeout: 6 * time.Second,
+		TLSHandshakeTimeout: 3500 * time.Millisecond,
 		TLSClientConfig: &tls.Config{
 			ServerName: serverName,
 			MinVersion: tls.VersionTLS12,
@@ -408,7 +449,7 @@ func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Clie
 			return conn, nil
 		},
 	}
-	return &http.Client{Timeout: 8 * time.Second, Transport: tr}
+	return &http.Client{Timeout: 4500 * time.Millisecond, Transport: tr}
 }
 
 func doWARPRegisterOnce(ctx context.Context, client *http.Client, spec warpAttemptSpec, pubB64, serialHex string) (cfRegResponse, error) {

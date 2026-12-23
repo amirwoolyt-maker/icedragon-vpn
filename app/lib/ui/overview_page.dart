@@ -248,13 +248,24 @@ class _ProblemBoxState extends State<_ProblemBox> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final ink = Color.lerp(widget.color, dark ? Colors.white : Colors.black, 0.25)!;
+    final surface = Theme.of(context).colorScheme.surface;
+    final bg = Color.alphaBlend(
+      widget.color.withValues(alpha: dark ? 0.16 : 0.10),
+      surface,
+    );
+    final rawInk = Color.lerp(
+      widget.color,
+      dark ? Colors.white : Colors.black,
+      0.25,
+    )!;
+    final ink = PersianColors.ensureReadable(rawInk, bg);
+    final iconColor = PersianColors.ensureReadable(widget.color, bg);
     final hasDetail = widget.tooltip.trim().isNotEmpty;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _problemBoxWidth),
         child: Material(
-          color: widget.color.withValues(alpha: dark ? 0.16 : 0.10),
+          color: bg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: widget.color.withValues(alpha: 0.42)),
@@ -271,7 +282,7 @@ class _ProblemBoxState extends State<_ProblemBox> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(widget.icon, size: 18, color: widget.color),
+                      Icon(widget.icon, size: 18, color: iconColor),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -286,7 +297,7 @@ class _ProblemBoxState extends State<_ProblemBox> {
                               ? Icons.expand_less_rounded
                               : Icons.info_outline_rounded,
                           size: 16,
-                          color: widget.color,
+                          color: iconColor,
                         ),
                     ],
                   ),
@@ -795,8 +806,12 @@ class _DesktopHome extends StatelessWidget {
                 ? ms.dnsModeEnabled
                 : activeScrollTab == PersianScrollTab.proxy
                 ? (status.engineMode == 'tg_proxy'
-                      ? 'Telegram Proxy Active'
-                      : 'Browser Proxy Active')
+                      ? (isFa
+                            ? 'پروکسی تلگرام فعال است'
+                            : 'Telegram Proxy Active')
+                      : (isFa
+                            ? 'پروکسی مرورگر فعال است'
+                            : 'Browser Proxy Active'))
                 : dnsMode && !anyConnected
                 ? ms.dnsModeDisabled
                 : confirming
@@ -875,7 +890,13 @@ class _DesktopHome extends StatelessWidget {
                 child: FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
                     backgroundColor: accent.withValues(alpha: 0.18),
-                    foregroundColor: p.dark ? Colors.white : p.idle,
+                    foregroundColor: PersianColors.ensureReadable(
+                      p.dark ? Colors.white : p.idle,
+                      Color.alphaBlend(
+                        accent.withValues(alpha: 0.18),
+                        p.bottom,
+                      ),
+                    ),
                   ),
                   onPressed: () =>
                       showConnectionDoctorSheet(context, core, autoStart: true),
@@ -1220,7 +1241,10 @@ class _ExtensionPill extends StatelessWidget {
                 Icon(
                   Icons.extension_rounded,
                   size: 16,
-                  color: palette.second,
+                  color: PersianColors.ensureReadable(
+                    palette.second,
+                    Color.alphaBlend(palette.card, palette.bottom),
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Text(
@@ -1234,9 +1258,12 @@ class _ExtensionPill extends StatelessWidget {
                 Text(
                   'NEW',
                   style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 8,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w900,
-                    color: palette.second,
+                    color: PersianColors.ensureReadable(
+                      palette.second,
+                      Color.alphaBlend(palette.card, palette.bottom),
+                    ),
                   ),
                 ),
               ],
@@ -1992,8 +2019,8 @@ class _PhoneHome extends StatelessWidget {
               : ms.dnsModeDisabled
         : proxyActive
         ? (status.engineMode == 'tg_proxy'
-              ? 'Telegram Proxy Active'
-              : 'Browser Proxy Active')
+              ? (isFa ? 'پروکسی تلگرام فعال است' : 'Telegram Proxy Active')
+              : (isFa ? 'پروکسی مرورگر فعال است' : 'Browser Proxy Active'))
         : confirming
         ? l.stateConnecting
         : look.label;
@@ -2361,7 +2388,13 @@ class _PhoneHome extends StatelessWidget {
                           child: FilledButton.tonalIcon(
                             style: FilledButton.styleFrom(
                               backgroundColor: accent.withValues(alpha: 0.18),
-                              foregroundColor: p.dark ? Colors.white : p.idle,
+                              foregroundColor: PersianColors.ensureReadable(
+                                p.dark ? Colors.white : p.idle,
+                                Color.alphaBlend(
+                                  accent.withValues(alpha: 0.18),
+                                  p.bottom,
+                                ),
+                              ),
                             ),
                             onPressed: () => showConnectionDoctorSheet(
                               context,
@@ -2683,11 +2716,13 @@ class _HomeDelay extends StatelessWidget {
     final test = (rawTest != null && st != null && st.isCurrentTest(rawTest))
         ? rawTest
         : null;
-    final (text, color) = switch (test) {
+    final cardBg = Color.alphaBlend(palette.card, palette.bottom);
+    final (text, rawColor) = switch (test) {
       null => (l.testConnection, palette.muted),
       final t when !t.ok => (l.testFailed, palette.error),
       final t => (l.milliseconds(t.responseMs), delayColor(t.responseMs)),
     };
+    final color = PersianColors.ensureReadable(rawColor, cardBg);
     return Tooltip(
       message: '${l.realDelay} · ${l.testConnection}',
       child: Material(
@@ -2826,6 +2861,24 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
     final ring = 178.0 * scale;
     final disc = 142.0 * scale;
     final persian = PersianColors.of(context);
+    final orbStops = persian.isAchaemenid
+        ? (on
+              ? (p.dark
+                    ? const [Color(0xFF17455C), Color(0xFF12304E)]
+                    : const [Color(0xFFE5F4F2), Color(0xFFD6ECE9)])
+              : activeOrb
+              ? (p.dark
+                    ? const [Color(0xFF1D385C), Color(0xFF13294A)]
+                    : const [Color(0xFFF8EFE0), Color(0xFFEDE0C7)])
+              : p.discOff)
+        : (on
+              ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
+              : activeOrb
+              ? [
+                  Color.lerp(accent, p.discOff.first, 0.50)!,
+                  Color.lerp(accent, p.discOff.last, 0.65)!,
+                ]
+              : p.discOff);
 
     return Tooltip(
       message: widget.tooltip,
@@ -2902,36 +2955,7 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: persian.isAchaemenid
-                      ? (on
-                            ? (p.dark
-                                  ? [
-                                      const Color(0xFF17455C),
-                                      const Color(0xFF12304E),
-                                    ]
-                                  : [
-                                      const Color(0xFFE5F4F2),
-                                      const Color(0xFFD6ECE9),
-                                    ])
-                            : activeOrb
-                            ? (p.dark
-                                  ? [
-                                      const Color(0xFF1D385C),
-                                      const Color(0xFF13294A),
-                                    ]
-                                  : [
-                                      const Color(0xFFF8EFE0),
-                                      const Color(0xFFEDE0C7),
-                                    ])
-                            : p.discOff)
-                      : (on
-                            ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
-                            : activeOrb
-                            ? [
-                                Color.lerp(accent, p.discOff.first, 0.50)!,
-                                Color.lerp(accent, p.discOff.last, 0.65)!,
-                              ]
-                            : p.discOff),
+                  colors: orbStops,
                 ),
                 border: Border.all(
                   color: persian.isAchaemenid
@@ -2986,18 +3010,24 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                               ? AchaemenidSymbol.simurgh
                               : AchaemenidSymbol.faravahar,
                           size: 48 * scale,
-                          color: on
-                              ? (p.dark
-                                    ? const Color(0xFFF3E9D2)
-                                    : persian.emeraldActive)
-                              : activeOrb
-                              ? persian.bronzeAccent
-                              : persian.goldAccent,
-                          accentColor: on
-                              ? persian.emeraldActive
-                              : activeOrb
-                              ? persian.goldAccent
-                              : persian.crimsonAccent,
+                          color: PersianColors.ensureReadableOnStops(
+                            on
+                                ? (p.dark
+                                      ? const Color(0xFFF3E9D2)
+                                      : persian.emeraldActive)
+                                : activeOrb
+                                ? persian.bronzeAccent
+                                : persian.goldAccent,
+                            orbStops,
+                          ),
+                          accentColor: PersianColors.ensureReadableOnStops(
+                            on
+                                ? persian.emeraldActive
+                                : activeOrb
+                                ? persian.goldAccent
+                                : persian.crimsonAccent,
+                            orbStops,
+                          ),
                           strokeWidth: 1.75 * scale,
                         ),
                         SizedBox(height: 5 * scale),
@@ -3008,19 +3038,27 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                               ? Icons.sync_rounded
                               : Icons.power_settings_new_rounded,
                           size: 17 * scale,
-                          color: on
-                              ? persian.emeraldActive
-                              : activeOrb
-                              ? persian.bronzeAccent
-                              : persian.crimsonAccent.withValues(alpha: 0.88),
+                          color: PersianColors.ensureReadableOnStops(
+                            on
+                                ? persian.emeraldActive
+                                : activeOrb
+                                ? persian.bronzeAccent
+                                : persian.crimsonAccent,
+                            orbStops,
+                          ),
                         ),
                       ] else
                         Icon(
                           Icons.power_settings_new_rounded,
                           size: 56 * scale,
-                          color: activeOrb
-                              ? Colors.white
-                              : (p.dark ? p.muted : p.idle),
+                          color: (on || activeOrb)
+                              ? PersianColors.contrastForegroundForGradient(
+                                  orbStops,
+                                )
+                              : PersianColors.ensureReadableOnStops(
+                                  p.dark ? p.muted : p.idle,
+                                  orbStops,
+                                ),
                         ),
                     ],
                   ),
@@ -3461,28 +3499,38 @@ class _NoticesState extends State<_Notices> {
     return Column(
       children: [
         for (final n in shown)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Container(
-              padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
-              decoration: BoxDecoration(
-                color: StatusColors.busy.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: StatusColors.busy.withValues(alpha: 0.4),
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2),
-                    child: Icon(
-                      Icons.info_outline_rounded,
-                      color: StatusColors.busy,
-                      size: 18,
+          Builder(
+            builder: (context) {
+              final noticeBg = Color.alphaBlend(
+                StatusColors.busy.withValues(alpha: 0.12),
+                theme.colorScheme.surface,
+              );
+              final noticeIconColor = PersianColors.ensureReadable(
+                StatusColors.busy,
+                noticeBg,
+              );
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Container(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
+                  decoration: BoxDecoration(
+                    color: noticeBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: StatusColors.busy.withValues(alpha: 0.4),
                     ),
                   ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          color: noticeIconColor,
+                          size: 18,
+                        ),
+                      ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -3519,6 +3567,8 @@ class _NoticesState extends State<_Notices> {
                 ],
               ),
             ),
+          );
+            },
           ),
       ],
     );
@@ -3677,11 +3727,33 @@ class _UpdateBanner extends StatelessWidget {
     final theme = Theme.of(context);
     final p = palette;
     final color = problem ? StatusColors.busy : p.connected;
+    final bannerBg = Color.alphaBlend(
+      color.withValues(alpha: p.dark ? 0.16 : 0.12),
+      theme.colorScheme.surface,
+    );
+    final iconColor = PersianColors.ensureReadable(color, bannerBg);
     final action = this.action;
+    Widget buildActionButton() => ExcludeFocus(
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: PersianColors.contrastForeground(color),
+          visualDensity: VisualDensity.compact,
+          // From the theme, for its font (Vazirmatn in
+          // Persian): a bare style would replace it.
+          textStyle: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        onPressed: action!.onPressed,
+        icon: Icon(action.icon, size: 18),
+        label: Text(action.label),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: color.withValues(alpha: p.dark ? 0.16 : 0.12),
+        color: bannerBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(color: color.withValues(alpha: 0.4)),
@@ -3693,88 +3765,106 @@ class _UpdateBanner extends StatelessWidget {
             onClose == null ? 14 : 6,
             6,
           ),
-          child: Row(
-            children: [
-              // The notice with its button is one place to choose: a
-              // remote's down arrow from the switch reaches it (the button
-              // alone stands aside, out of the arrow's line), and OK runs
-              // the button's action; right goes on to close.
-              Expanded(
-                child: InkWell(
-                  onTap: action?.onPressed,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Row(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stackAction = action != null && constraints.maxWidth < 400;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Icon(icon, color: color),
-                      const SizedBox(width: 10),
+                      // The notice with its button is one place to choose: a
+                      // remote's down arrow from the switch reaches it (the button
+                      // alone stands aside, out of the arrow's line), and OK runs
+                      // the button's action; right goes on to close.
                       Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                        child: InkWell(
+                          onTap: action?.onPressed,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Row(
                             children: [
-                              Tooltip(
-                                message: tooltip,
-                                child: Text(
-                                  text,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: p.text,
-                                    fontWeight: FontWeight.w600,
+                              Icon(icon, color: iconColor),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Tooltip(
+                                        message: tooltip,
+                                        child: Text(
+                                          text,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                color: p.text,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
+                                      if (busy) ...[
+                                        const SizedBox(height: 8),
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          child: LinearProgressIndicator(
+                                            value: progress,
+                                            minHeight: 4,
+                                            color: iconColor,
+                                            backgroundColor: color.withValues(
+                                              alpha: 0.2,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                               ),
-                              if (busy) ...[
-                                const SizedBox(height: 8),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: LinearProgressIndicator(
-                                    value: progress,
-                                    minHeight: 4,
-                                    color: color,
-                                    backgroundColor: color.withValues(
-                                      alpha: 0.2,
-                                    ),
-                                  ),
-                                ),
+                              if (action != null && !stackAction) ...[
+                                const SizedBox(width: 8),
+                                // Solid, in the banner's color: the one thing to
+                                // press (focus goes to the whole notice).
+                                buildActionButton(),
                               ],
                             ],
                           ),
                         ),
                       ),
-                      if (action != null) ...[
-                        const SizedBox(width: 8),
-                        // Solid, in the banner's color: the one thing to
-                        // press (focus goes to the whole notice).
-                        ExcludeFocus(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: color,
-                              foregroundColor: Colors.white,
-                              visualDensity: VisualDensity.compact,
-                              // From the theme, for its font (Vazirmatn in
-                              // Persian): a bare style would replace it.
-                              textStyle: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            onPressed: action.onPressed,
-                            icon: Icon(action.icon, size: 18),
-                            label: Text(action.label),
+                      if (onClose != null)
+                        IconButton(
+                          tooltip: l.dismiss,
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: p.muted,
                           ),
+                          onPressed: onClose,
                         ),
-                      ],
                     ],
                   ),
-                ),
-              ),
-              if (onClose != null)
-                IconButton(
-                  tooltip: l.dismiss,
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
-                  onPressed: onClose,
-                ),
-            ],
+                  if (stackAction) ...[
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          end: 4,
+                          bottom: 4,
+                        ),
+                        child: buildActionButton(),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -3891,10 +3981,18 @@ class _UdpNoticeState extends State<_UdpNotice> {
       final l = AppLocalizations.of(context);
       final theme = Theme.of(context);
       final p = widget.palette;
+      final noticeBg = Color.alphaBlend(
+        StatusColors.busy.withValues(alpha: p.dark ? 0.16 : 0.12),
+        theme.colorScheme.surface,
+      );
+      final noticeIconColor = PersianColors.ensureReadable(
+        StatusColors.busy,
+        noticeBg,
+      );
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
-          color: StatusColors.busy.withValues(alpha: p.dark ? 0.16 : 0.12),
+          color: noticeBg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
             side: BorderSide(color: StatusColors.busy.withValues(alpha: 0.4)),
@@ -3903,9 +4001,9 @@ class _UdpNoticeState extends State<_UdpNotice> {
             padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 6, 8),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.warning_amber_rounded,
-                  color: StatusColors.busy,
+                  color: noticeIconColor,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -4036,10 +4134,18 @@ class _LowQuotaNoticeState extends State<_LowQuotaNotice> {
     final p = widget.palette;
     final usage = widget.status.activeAccount!.usage!;
     String rounded(int bytes) => formatBytes(bytes).replaceAll('.0 ', ' ');
+    final noticeBg = Color.alphaBlend(
+      StatusColors.busy.withValues(alpha: p.dark ? 0.16 : 0.12),
+      theme.colorScheme.surface,
+    );
+    final noticeIconColor = PersianColors.ensureReadable(
+      StatusColors.busy,
+      noticeBg,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: StatusColors.busy.withValues(alpha: p.dark ? 0.16 : 0.12),
+        color: noticeBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: BorderSide(color: StatusColors.busy.withValues(alpha: 0.4)),
@@ -4052,11 +4158,11 @@ class _LowQuotaNoticeState extends State<_LowQuotaNotice> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
                     child: Icon(
                       Icons.data_usage_rounded,
-                      color: StatusColors.busy,
+                      color: noticeIconColor,
                     ),
                   ),
                   const SizedBox(width: 10),

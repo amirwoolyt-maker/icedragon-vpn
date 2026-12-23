@@ -604,7 +604,11 @@ func (d *Daemon) networkChange(up bool) {
 	}
 	if engine.profileEng != nil {
 		go func(eng *proxyEngine) {
-			if err := eng.profileEng.Reconnect(); err == nil {
+			err := eng.profileEng.Reconnect()
+			if d.currentEngine() != eng {
+				return
+			}
+			if err == nil {
 				if eng.tgSrv != nil {
 					eng.tgSrv.ResetPool()
 				}

@@ -375,6 +375,10 @@ func (c *Controller) maybeCloseLocked(ms *managedSession) {
 }
 
 func (c *Controller) swapSession(newSession proxySession, rawToken string, expiresAt time.Time) bool {
+	return c.swapSessionWithStatus(newSession, rawToken, expiresAt, true)
+}
+
+func (c *Controller) swapSessionWithStatus(newSession proxySession, rawToken string, expiresAt time.Time, emitStatus bool) bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -394,7 +398,9 @@ func (c *Controller) swapSession(newSession proxySession, rawToken string, expir
 		c.maybeCloseLocked(old)
 	}
 	c.mu.Unlock()
-	c.writeStatus("session_swapped")
+	if emitStatus {
+		c.writeStatus("session_swapped")
+	}
 	return true
 }
 

@@ -70,7 +70,7 @@ try {
     $env:APP_VERSION = $version
     go generate ./cmd/icedragon-vpn-core
     if ($LASTEXITCODE -ne 0) { throw 'go generate failed' }
-    $ldflags = "-s -w -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version.Current=$version"
+    $ldflags = "-s -w -H windowsgui -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/version.Current=$version"
     if ($public) { $ldflags += " -X github.com/amirwoolyt-maker/icedragon-vpn/core/internal/signing.Key=$public" }
     go build -tags with_gvisor -trimpath -ldflags $ldflags -o "$out\core\icedragon-vpn-core.exe" ./cmd/icedragon-vpn-core
     if ($LASTEXITCODE -ne 0) { throw 'go build failed' }

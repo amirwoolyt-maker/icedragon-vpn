@@ -56,7 +56,8 @@ func (p *signInProxy) open(preferredPort int, proxyEndpoint func() (addr, user, 
 			if strings.Contains(lower, "windscribe.com") ||
 				strings.Contains(lower, "totallyacdn.com") ||
 				strings.Contains(lower, "cloudflare.com") ||
-				strings.Contains(lower, "hcaptcha.com") {
+				strings.Contains(lower, "hcaptcha.com") ||
+				strings.Contains(lower, "recaptcha.net") {
 				return hellosplit.WrapWithMode(c, hellosplit.SNI), nil
 			}
 			return c, nil

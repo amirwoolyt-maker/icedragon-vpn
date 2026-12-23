@@ -4,10 +4,8 @@
 import { Engine } from "../shared/engine.js";
 import { createMessageHandler } from "../shared/messages.js";
 import { createChromeProxyAdapter } from "../shared/chrome_proxy.js";
-import { CORE } from "../shared/constants.js";
 
 const api = chrome;
-const EVENTS_URL = CORE.statusUrl.replace(/\/status$/, "/events");
 
 function setIcon(on) {
   const s = on ? "" : "-off";
@@ -105,9 +103,11 @@ let sseRetryDelay = 1500;
 
 async function ensureEventStream() {
   if (sseRunning) return;
+  if (engine.s.core?.kind === "login") return;
   sseRunning = true;
   try {
     while (true) {
+      if (engine.s.core?.kind === "login") return;
       sseAbort = new AbortController();
       let idleTimer = null;
       const resetIdle = () => {
@@ -118,14 +118,19 @@ async function ensureEventStream() {
       };
       try {
         resetIdle();
-        const res = await fetch(EVENTS_URL, {
+        const res = await fetch(engine.eventsUrl(), {
           cache: "no-store",
           credentials: "omit",
           headers: { Accept: "text/event-stream" },
           signal: sseAbort.signal,
         });
+        if (res.status === 401 || res.status === 403) {
+          await engine.refresh();
+          return;
+        }
         if (!res.ok || !res.body) {
           await engine.refresh();
+          if (engine.s.core?.kind === "login") return;
           throw new Error(`sse status ${res.status}`);
         }
         sseRetryDelay = 1500;

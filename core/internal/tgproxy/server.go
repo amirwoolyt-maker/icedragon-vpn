@@ -996,34 +996,45 @@ func (s *Server) relayMTProtoSession(
 	}
 
 	_ = fromPool // keep parameter tracking clean for diagnostic readability
+	var drainTimer *time.Timer
+	var drainC <-chan time.Time
+	startDrain := func() {
+		plainCh = nil
+		if drainTimer == nil {
+			drainTimer = time.NewTimer(3 * time.Second)
+			drainC = drainTimer.C
+		}
+	}
+	defer func() {
+		if drainTimer != nil {
+			drainTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-drainC:
 			return
 		case plainChunk, ok := <-plainCh:
 			if !ok {
 				if tail := splitter.Flush(tgEnc); len(tail) > 0 && ws != nil {
 					_ = ws.SendBatch(tail)
 				}
-				return
+				// Allow final server response frames to drain before closing WS.
+				startDrain()
+				continue
 			}
 			var combined []byte
 			combined = plainChunk
+			eofAfterBatch := false
 			for i := 0; i < 8; i++ {
 				select {
 				case extra, more := <-plainCh:
 					if !more {
-						s.bytesUp.Add(int64(len(combined)))
-						if !sentDownstream && len(plainHistory)+len(combined) <= maxReplayBuf {
-							plainHistory = append(plainHistory, combined...)
-						}
-						if frames := splitter.ProcessPlain(combined, tgEnc); len(frames) > 0 {
-							_ = ws.SendBatch(frames)
-						}
-						if tail := splitter.Flush(tgEnc); len(tail) > 0 {
-							_ = ws.SendBatch(tail)
-						}
-						return
+						eofAfterBatch = true
+						i = 8
+						continue
 					}
 					combined = append(combined, extra...)
 				default:
@@ -1041,9 +1052,15 @@ func (s *Server) relayMTProtoSession(
 					}
 				}
 			}
+			if eofAfterBatch {
+				if tail := splitter.Flush(tgEnc); len(tail) > 0 && ws != nil {
+					_ = ws.SendBatch(tail)
+				}
+				startDrain()
+			}
 		case ev, ok := <-wsCh:
 			if !ok {
-				if !retryFresh(io.EOF) {
+				if drainTimer != nil || !retryFresh(io.EOF) {
 					return
 				}
 				continue
@@ -1056,7 +1073,7 @@ func (s *Server) relayMTProtoSession(
 				if cause == nil {
 					cause = io.EOF
 				}
-				if !retryFresh(cause) {
+				if drainTimer != nil || !retryFresh(cause) {
 					return
 				}
 				continue
@@ -1150,17 +1167,22 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 	}
 	if workerURL != "" {
 		ws, err := s.dialWorkerRelay(workerURL, host, port)
-		if err != nil {
-			s.setLastError(err)
+		if err == nil {
+			defer ws.Close()
+			if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+				return
+			}
+			s.bridgeRawWS(conn, ws)
+			return
+		}
+		s.setLastError(err)
+		if s.cfg.BaseDial != nil || s.cfg.TestWSBaseURL != "" {
 			_, _ = conn.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 			return
 		}
-		defer ws.Close()
-		if _, err := conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
-			return
-		}
-		s.bridgeRawWS(conn, ws)
-		return
+		// Fall through to Flowseal native WebSocket DC bridge (or direct TCP)
+		// if the configured CFWorkerURL is blocked or unreachable.
+		logx.Debug("tgproxy socks5 worker relay failed, trying native fallback dst=%s:%d err=%v", host, port, err)
 	}
 
 	// Native WebSocket bridge for Telegram DC destinations when no custom Worker
@@ -1190,13 +1212,7 @@ func (s *Server) handleSocksConn(conn net.Conn) {
 			// Client sent a non-obfuscated2 frame (e.g. HTTPS/TLS or plain MTProto) over SOCKS5:
 			// forward the already-read 64-byte prefix over direct TCP instead of failing with invalid proto tag.
 			dialTarget := net.JoinHostPort(host, strconv.Itoa(port))
-			var out net.Conn
-			var derr error
-			if s.cfg.BaseDial != nil {
-				out, derr = s.cfg.BaseDial(s.ctx, "tcp", dialTarget)
-			} else {
-				out, derr = egress.ClientDialer(8*time.Second).DialContext(s.ctx, "tcp", dialTarget)
-			}
+			out, derr := egress.ClientDialer(8*time.Second).DialContext(s.ctx, "tcp", dialTarget)
 			if derr != nil {
 				return
 			}

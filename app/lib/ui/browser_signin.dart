@@ -30,6 +30,11 @@ bool get browserSignInSupported =>
 bool _windowsEnvironmentReady = false;
 int _windowsProxyPort = 0;
 
+int _parseProxyPort(String? addr) {
+  if (addr == null || !addr.contains(':')) return 0;
+  return int.tryParse(addr.substring(addr.lastIndexOf(':') + 1)) ?? 0;
+}
+
 /// Adds an account the way the settings say: through the browser page
 /// where that works, else with the email and password form. Free tier allows
 /// up to [AppSettings.maxFreeMozillaAccounts] accounts; re-signing an existing
@@ -276,6 +281,8 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     } on Exception catch (e) {
       // No WebView2 runtime, or the webview failed to start.
       if (mounted) setState(() => _error = '$e');
+    } on StateError catch (e) {
+      if (mounted) setState(() => _error = '$e');
     }
   }
 
@@ -289,7 +296,9 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     final api = widget.core.api;
     if (api == null) return null;
     try {
-      final address = await api.openSignInProxy(port: _windowsProxyPort);
+      final address = await api.openSignInProxy(
+        port: Platform.isWindows ? _windowsProxyPort : 0,
+      );
       if (!mounted) {
         // Closed meanwhile: dispose did not know to close it.
         api.closeSignInProxy().ignore();
@@ -310,12 +319,22 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
         );
         _windowsEnvironmentReady = true;
         if (proxy != null) {
-          _windowsProxyPort =
-              int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ?? 0;
+          _windowsProxyPort = _parseProxyPort(proxy);
         }
       } on PlatformException {
         // Made already (a hot restart): it keeps what it was made with.
         _windowsEnvironmentReady = true;
+      }
+    } else if (proxy != null && _windowsProxyPort > 0) {
+      final actualPort = _parseProxyPort(proxy);
+      if (actualPort != 0 && actualPort != _windowsProxyPort) {
+        if (_proxyOpen) {
+          widget.core.api?.closeSignInProxy().ignore();
+          _proxyOpen = false;
+        }
+        throw StateError(
+          'Sign-in proxy port changed from $_windowsProxyPort to $actualPort; restart the app to rebind WebView2.',
+        );
       }
     }
     final c = ww.WebviewController();
@@ -610,7 +629,24 @@ class _WindscribeBrowserSignInPageState
   bool _viewProxySet = false;
   bool _loading = true;
   bool _completing = false;
+  bool _polling = false;
+  final Set<String> _failedHashes = {};
   String? _error;
+
+  static const String _readSessionJs =
+      '(function(){return (document.cookie||"") + ";" + '
+      '"ws_session_auth_hash=" + (localStorage.getItem("ws_session_auth_hash")||"") + ";" + '
+      '"session_auth_hash=" + (localStorage.getItem("session_auth_hash")||"");})()';
+
+  static final RegExp _sessionHashPattern = RegExp(
+    r'(?:ws_session_auth_hash|session_auth_hash)[=:\s"]+([A-Za-z0-9_:-]{16,})',
+  );
+
+  static const String _clearStorageOnceJs =
+      '(function(){try{'
+      'if(location.hostname.indexOf("windscribe.com")!==-1&&window.name!=="__id_ws_clean"){'
+      'localStorage.clear();sessionStorage.clear();window.name="__id_ws_clean";'
+      '}}catch(_){}})();';
 
   static String _hookJs(String postCall) => '''
 (function() {
@@ -686,7 +722,9 @@ class _WindscribeBrowserSignInPageState
     String? proxy;
     if (api != null) {
       try {
-        proxy = await api.openSignInProxy(port: _windowsProxyPort);
+        proxy = await api.openSignInProxy(
+          port: Platform.isWindows ? _windowsProxyPort : 0,
+        );
         if (!mounted) {
           api.closeSignInProxy().ignore();
           return;
@@ -706,13 +744,22 @@ class _WindscribeBrowserSignInPageState
             );
             _windowsEnvironmentReady = true;
             if (proxy != null) {
-              _windowsProxyPort =
-                  int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ??
-                  0;
+              _windowsProxyPort = _parseProxyPort(proxy);
             }
           } on PlatformException {
             // Already initialized.
             _windowsEnvironmentReady = true;
+          }
+        } else if (proxy != null && _windowsProxyPort > 0) {
+          final actualPort = _parseProxyPort(proxy);
+          if (actualPort != 0 && actualPort != _windowsProxyPort) {
+            if (_proxyOpen) {
+              api?.closeSignInProxy().ignore();
+              _proxyOpen = false;
+            }
+            throw StateError(
+              'Sign-in proxy port changed from $_windowsProxyPort to $actualPort; restart the app to rebind WebView2.',
+            );
           }
         }
         final c = ww.WebviewController();
@@ -720,6 +767,7 @@ class _WindscribeBrowserSignInPageState
           await c.initialize();
           await c.setBackgroundColor(Colors.white);
           await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
+          await c.addScriptToExecuteOnDocumentCreated(_clearStorageOnceJs);
           await c.addScriptToExecuteOnDocumentCreated(
             _hookJs(
               'window.chrome.webview.postMessage({type:"ws_session",hash:hash});',
@@ -736,7 +784,6 @@ class _WindscribeBrowserSignInPageState
             }
           });
           await c.clearCookies();
-          await c.executeScript(_clearStorageJs);
           await c.loadUrl(_loginUrl);
         } catch (_) {
           await _messages?.cancel();
@@ -755,6 +802,7 @@ class _WindscribeBrowserSignInPageState
           return;
         }
         setState(() => _windows = c);
+        _startCookiePoll();
       } else {
         if (proxy != null) {
           final set = await _setViewProxy(proxy);
@@ -764,6 +812,7 @@ class _WindscribeBrowserSignInPageState
           }
           _viewProxySet = set;
         }
+        final hook = _hookJs('IceDragonWS.postMessage(hash);');
         late final wf.WebViewController c;
         c = wf.WebViewController()
           ..setJavaScriptMode(wf.JavaScriptMode.unrestricted)
@@ -776,12 +825,11 @@ class _WindscribeBrowserSignInPageState
             wf.NavigationDelegate(
               onPageStarted: (_) {
                 if (mounted) setState(() => _loading = true);
+                c.runJavaScript(hook);
               },
               onPageFinished: (_) async {
                 if (mounted) setState(() => _loading = false);
-                await c.runJavaScript(
-                  _hookJs('IceDragonWS.postMessage(hash);'),
-                );
+                await c.runJavaScript(hook);
               },
               onWebResourceError: (err) {
                 if (err.isForMainFrame == true && mounted) {
@@ -802,15 +850,56 @@ class _WindscribeBrowserSignInPageState
         await c.loadRequest(Uri.parse(_loginUrl));
         if (!mounted) return;
         setState(() => _view = c);
+        _startCookiePoll();
       }
     } on Exception catch (e) {
       if (mounted) setState(() => _error = '$e');
+    } on StateError catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  void _startCookiePoll() {
+    _cookiePoll?.cancel();
+    _cookiePoll = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _pollSessionQuietly(),
+    );
+  }
+
+  Future<String> _readSessionText() async {
+    try {
+      if (Platform.isWindows && _windows != null) {
+        return '${await _windows!.executeScript(_readSessionJs) ?? ''}';
+      } else if (_view != null) {
+        return '${await _view!.runJavaScriptReturningResult(_readSessionJs)}';
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  Future<void> _pollSessionQuietly() async {
+    if (_polling || _completing || !mounted) return;
+    _polling = true;
+    try {
+      final text = await _readSessionText();
+      final match = _sessionHashPattern.firstMatch(text);
+      if (match != null && mounted && !_completing) {
+        final found = match.group(1)!.trim();
+        if (!_failedHashes.contains(found)) {
+          await _handleCapturedHash(found);
+        }
+      }
+    } finally {
+      _polling = false;
     }
   }
 
   Future<void> _handleCapturedHash(String rawHash) async {
     final hash = rawHash.trim();
     if (_completing || hash.length < 16 || !mounted) return;
+    _cookiePoll?.cancel();
+    _cookiePoll = null;
     setState(() => _completing = true);
     try {
       final st = await widget.core.windscribeLogin(
@@ -821,17 +910,21 @@ class _WindscribeBrowserSignInPageState
       );
       if (mounted) Navigator.of(context).pop(st);
     } on Exception catch (e) {
+      _failedHashes.add(hash);
       if (mounted) {
         setState(() {
           _completing = false;
           _error = '$e';
         });
+        _startCookiePoll();
       }
     }
   }
 
   Future<void> _switchAccount() async {
     if (_completing) return;
+    _failedHashes.clear();
+    _startCookiePoll();
     setState(() {
       _loading = true;
       _error = null;
@@ -869,21 +962,8 @@ class _WindscribeBrowserSignInPageState
   }
 
   Future<void> _probeManualSession() async {
-    const js =
-        '(function(){return (document.cookie||"") + ";" + '
-        '"ws_session_auth_hash=" + (localStorage.getItem("ws_session_auth_hash")||"") + ";" + '
-        '"session_auth_hash=" + (localStorage.getItem("session_auth_hash")||"");})()';
-    String text = '';
-    try {
-      if (Platform.isWindows && _windows != null) {
-        text = '${await _windows!.executeScript(js) ?? ''}';
-      } else if (_view != null) {
-        text = '${await _view!.runJavaScriptReturningResult(js)}';
-      }
-    } catch (_) {}
-    final match = RegExp(
-      r'(?:ws_session_auth_hash|session_auth_hash)[=:\s"]+([A-Za-z0-9_:-]{16,})',
-    ).firstMatch(text);
+    final text = await _readSessionText();
+    final match = _sessionHashPattern.firstMatch(text);
     if (match != null) {
       await _handleCapturedHash(match.group(1)!);
       return;

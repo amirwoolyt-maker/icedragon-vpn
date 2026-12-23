@@ -582,7 +582,7 @@ func TestMASQUERegistrationAndURIRoundTrip(t *testing.T) {
 		t.Fatalf("expected enrolled pin + warp-masque RawURI, got %+v", prof)
 	}
 	reparsed, err := ParseInput(prof.RawURI)
-	if err != nil || len(reparsed) != 1 || reparsed[0].Protocol != ProtoMASQUE || reparsed[0].MASQUE.EndpointPinSPKI != srvSPKIB64 {
+	if err != nil || len(reparsed) != 1 || reparsed[0].Protocol != ProtoMASQUE || reparsed[0].MASQUE.EndpointPinSPKI != srvSPKIB64 || reparsed[0].MASQUE.PrivateKeyPKCS8 != prof.MASQUE.PrivateKeyPKCS8 {
 		t.Fatalf("ParseInput(warp-masque://) round-trip failed: err=%v parsed=%+v", err, reparsed)
 	}
 }
@@ -676,36 +676,165 @@ func TestOpenVPNLegacyCipherTranslatesToDataCiphersAndIKEv2UDPPing(t *testing.T)
 		t.Fatalf("expected comp-lzo parsed cleanly, got %q", parsed[0].OpenVPN.CompressionLZO)
 	}
 
-	// 2. Verify RFC 7296 IKE_SA_INIT UDP probe measures real loopback UDP responder RTT.
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	// 1b. Verify VerifyX509Name propagates into sing-box OpenVPN TLS ServerName/ServerNameType.
+	parsed[0].OpenVPN.VerifyX509Name = "nl-001.windscribe.com"
+	epX509, err := buildOpenVPNEndpoint(parsed[0])
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("buildOpenVPNEndpoint(x509) failed: %v", err)
 	}
-	defer pc.Close()
-	go func() {
-		buf := make([]byte, 512)
-		n, addr, rerr := pc.ReadFrom(buf)
-		if rerr != nil || n < 28 {
-			return
+	ovOptsX509 := epX509.Options.(*option.OpenVPNClientEndpointOptions)
+	if ovOptsX509.TLS == nil || ovOptsX509.TLS.ServerName != "nl-001.windscribe.com" || ovOptsX509.TLS.ServerNameType != "name" {
+		t.Fatalf("expected VerifyX509Name mapped to TLS ServerName/ServerNameType=name, got %+v", ovOptsX509.TLS)
+	}
+
+	// 2. Verify RFC 7296 IKE_SA_INIT UDP probe measures real loopback UDP responder RTT,
+	// rejects NO_PROPOSAL_CHOSEN, and rejects mismatched Initiator SPI.
+	runMockIKE := func(replyMode string) int {
+		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
 		}
-		var reply [36]byte
-		copy(reply[:8], buf[:8])   // Echo Initiator SPI
-		reply[16] = 41             // Notify
-		reply[17] = 0x20           // IKEv2
-		reply[18] = 34             // IKE_SA_INIT
-		reply[19] = 0x20           // Response flag
-		binary.BigEndian.PutUint32(reply[24:28], uint32(len(reply)))
-		_, _ = pc.WriteTo(reply[:], addr)
-	}()
-	addr := pc.LocalAddr().(*net.UDPAddr)
-	ikeProf := Profile{
-		ID:       "ws_ike_test",
-		Name:     "Windscribe IKEv2",
-		Protocol: ProtoIKEv2,
-		Server:   "127.0.0.1",
-		Port:     addr.Port,
+		defer pc.Close()
+		go func() {
+			buf := make([]byte, 2048)
+			n, addr, rerr := pc.ReadFrom(buf)
+			if rerr != nil || n < 28 {
+				return
+			}
+			var body []byte
+			if replyMode == "no_proposal" {
+				// Notify payload: [next=0, flags=0, len=8, proto=0, spiSize=0, msgType=14 (NO_PROPOSAL_CHOSEN)]
+				body = []byte{0, 0, 0, 8, 0, 0, 0, 14}
+			} else {
+				// SA payload (4 + 36 = 40B): proposal len=36, num=1, proto=IKE(1), spiLen=0, transforms=3:
+				// T1: ENCR_AES_GCM_16 (20) + keyLen=256 (12B)
+				// T2: PRF_HMAC_SHA2_256 (5) (8B)
+				// T3: DH_ECP_256 (19) (8B)
+				// Total transforms = 12 + 8 + 8 = 28B; proposal = 8 + 28 = 36B; SA payload = 4 + 36 = 40B.
+				body = []byte{
+					0, 0, 0, 40, // Generic SA payload header (next=0, len=40)
+					0, 0, 0, 36, 1, 1, 0, 3, // Proposal header (last, len=36, num=1, proto=IKE, spiLen=0, count=3)
+					3, 0, 0, 12, 1, 0, 0, 20, 0x80, 0x0e, 0x01, 0x00, // ENCR_AES_GCM_16 256-bit
+					3, 0, 0, 8, 2, 0, 0, 5, // PRF_HMAC_SHA2_256
+					0, 0, 0, 8, 4, 0, 0, 19, // DH_ECP_256
+				}
+			}
+			reply := make([]byte, 28+len(body))
+			copy(reply[:8], buf[:8])
+			if replyMode == "bad_spi" {
+				reply[0] ^= 0xff
+			}
+			binary.BigEndian.PutUint64(reply[8:16], 0x0102030405060708) // Responder SPI
+			if replyMode == "no_proposal" {
+				reply[16] = 41 // Notify
+			} else {
+				reply[16] = 33 // SA
+			}
+			reply[17] = 0x20 // IKEv2
+			reply[18] = 34   // IKE_SA_INIT
+			reply[19] = 0x20 // Response flag
+			binary.BigEndian.PutUint32(reply[24:28], uint32(len(reply)))
+			copy(reply[28:], body)
+			_, _ = pc.WriteTo(reply, addr)
+		}()
+		addr := pc.LocalAddr().(*net.UDPAddr)
+		ikeProf := Profile{
+			ID:       "ws_ike_test",
+			Name:     "Windscribe IKEv2",
+			Protocol: ProtoIKEv2,
+			Server:   "127.0.0.1",
+			Port:     addr.Port,
+		}
+		return PingProfile(context.Background(), ikeProf, "")
 	}
-	if rtt := PingProfile(context.Background(), ikeProf, ""); rtt <= 0 {
-		t.Fatalf("expected positive RTT from live IKEv2 UDP probe, got %d", rtt)
+	if rtt := runMockIKE("ok"); rtt <= 0 {
+		t.Fatalf("expected positive RTT from valid IKEv2 SA response, got %d", rtt)
+	}
+	if rtt := runMockIKE("no_proposal"); rtt > 0 {
+		t.Fatalf("expected NO_PROPOSAL_CHOSEN to return failure (<=0), got %d", rtt)
+	}
+	if rtt := runMockIKE("bad_spi"); rtt > 0 {
+		t.Fatalf("expected mismatched Initiator SPI to return failure (<=0), got %d", rtt)
+	}
+}
+
+func TestMASQUEShareURIRoundTripSpecialChars(t *testing.T) {
+	// Include '+', '/', '=', and '%' so any QueryUnescape or double-unescape regression fails loudly.
+	keyWithSpecials := "MIGHAgEAMBMGByqGSM49+AgEGCCqGSM49/AwEHBG0=+%2B/"
+	orig := Profile{
+		Name:     "WARP MASQUE Special",
+		Protocol: ProtoMASQUE,
+		Server:   "162.159.198.2",
+		Port:     443,
+		MASQUE: &MASQUEConfig{
+			DeviceID:        "dev-special-1",
+			PrivateKeyPKCS8: keyWithSpecials,
+			EndpointPinSPKI: "AbCd+EfG/HiJ=KlM",
+			LocalAddresses:  []string{"172.16.0.2/32"},
+			SNI:             defaultMASQUESNI,
+			MTU:             1280,
+		},
+	}
+
+	uri := BuildMASQUEShareURI(orig)
+	parsed, err := ParseInput(uri)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("ParseInput(BuildMASQUEShareURI) failed: err=%v len=%d uri=%s", err, len(parsed), uri)
+	}
+	if got := parsed[0].MASQUE.PrivateKeyPKCS8; got != keyWithSpecials {
+		t.Fatalf("PrivateKeyPKCS8 corrupted on round-trip: got %q want %q (uri=%s)", got, keyWithSpecials, uri)
+	}
+	if got := parsed[0].MASQUE.EndpointPinSPKI; got != orig.MASQUE.EndpointPinSPKI {
+		t.Fatalf("EndpointPinSPKI corrupted on round-trip: got %q want %q", got, orig.MASQUE.EndpointPinSPKI)
+	}
+
+	// Also confirm externally percent-encoded userinfo (%2B, %2F, %3D, %25) decodes losslessly.
+	extURI := "warp-masque://MIGH%2BAgEG%2FAwEHBG0%3D%252B@162.159.198.2:443?sni=masque.cloudflareclient.com#Ext"
+	wantExt := "MIGH+AgEG/AwEHBG0=%2B"
+	extParsed, err := ParseInput(extURI)
+	if err != nil || len(extParsed) != 1 {
+		t.Fatalf("ParseInput(extURI) failed: err=%v len=%d", err, len(extParsed))
+	}
+	if got := extParsed[0].MASQUE.PrivateKeyPKCS8; got != wantExt {
+		t.Fatalf("extURI PrivateKeyPKCS8 = %q, want %q", got, wantExt)
+	}
+}
+
+func TestWireGuardShareURIRoundTripSpecialChars(t *testing.T) {
+	// Confirm wg:// and wireguard:// preserve '+', '/', '=', and '%' without
+	// QueryUnescape turning '+' into ' ' or double-unescaping '%2B'.
+	privWithSpecials := "AbCd+EfGh/IjKl+MnOp=+%2B/"
+	orig := Profile{
+		Name:     "WARP Special",
+		Protocol: ProtoWARP,
+		Server:   "162.159.192.1",
+		Port:     2408,
+		WireGuard: &WireGuardConfig{
+			PrivateKey:     privWithSpecials,
+			PeerPublicKey:  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+			LocalAddresses: []string{"172.16.0.2/32"},
+			MTU:            1280,
+		},
+	}
+	uri := BuildWireGuardShareURI(orig)
+	parsed, err := ParseInput(uri)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("ParseInput(BuildWireGuardShareURI) failed: err=%v len=%d uri=%s", err, len(parsed), uri)
+	}
+	if got := parsed[0].WireGuard.PrivateKey; got != privWithSpecials {
+		t.Fatalf("WireGuard PrivateKey corrupted on round-trip: got %q want %q (uri=%s)", got, privWithSpecials, uri)
+	}
+	if got := parsed[0].WireGuard.PeerPublicKey; got != orig.WireGuard.PeerPublicKey {
+		t.Fatalf("WireGuard PeerPublicKey corrupted on round-trip: got %q want %q", got, orig.WireGuard.PeerPublicKey)
+	}
+
+	extURI := "wireguard://AbCd%2BEfGh%2FIjKl%3D%252B@162.159.192.1:2408?publickey=bmXOC%2BF1FxEMF9dyiK2H5%2F1SUtzH0JuVo51h2wPfgyo%3D#Ext"
+	wantExt := "AbCd+EfGh/IjKl=%2B"
+	extParsed, err := ParseInput(extURI)
+	if err != nil || len(extParsed) != 1 {
+		t.Fatalf("ParseInput(extURI) failed: err=%v len=%d", err, len(extParsed))
+	}
+	if got := extParsed[0].WireGuard.PrivateKey; got != wantExt {
+		t.Fatalf("extURI WireGuard PrivateKey = %q, want %q", got, wantExt)
 	}
 }

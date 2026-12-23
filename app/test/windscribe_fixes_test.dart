@@ -31,6 +31,11 @@ Uint8List _fakePngWithHeaderSize(int width, int height) {
 }
 
 class _CaptchaFakeApi extends FakeApi {
+  int captchaSubmitCalls = 0;
+  bool failNextCaptchaSubmit = false;
+  List<double> lastTrailX = const [];
+  List<double> lastTrailY = const [];
+
   @override
   Future<WindscribeState> windscribeLogin({
     required String username,
@@ -58,6 +63,13 @@ class _CaptchaFakeApi extends FakeApi {
           },
         },
       );
+    }
+    captchaSubmitCalls++;
+    lastTrailX = List<double>.from(captchaTrailX);
+    lastTrailY = List<double>.from(captchaTrailY);
+    if (failNextCaptchaSubmit) {
+      failNextCaptchaSubmit = false;
+      throw const CoreApiException(502, 'Temporary network glitch');
     }
     return super.windscribeLogin(
       username: username,
@@ -180,6 +192,34 @@ void main() {
       find.byKey(const Key('windscribe_web_login_btn')),
       browserSignInSupported ? findsOneWidget : findsNothing,
     );
+    expect(find.byKey(const Key('windscribe_captcha_submit_btn')), findsOneWidget);
+
+    // Dragging the slider must NOT auto-submit on release.
+    final slider = find.byKey(const Key('windscribe_captcha_slider'));
+    await tester.drag(slider, const Offset(80, 6));
+    await tester.pumpAndSettle();
+    expect(api.captchaSubmitCalls, 0);
+    expect(find.byKey(const Key('windscribe_captcha_piece')), findsOneWidget);
+
+    // Transient error must preserve _captcha so the user can retry without losing the puzzle.
+    api.failNextCaptchaSubmit = true;
+    final capSubmit = find.byKey(const Key('windscribe_captcha_submit_btn'));
+    await tester.ensureVisible(capSubmit);
+    await tester.pumpAndSettle();
+    await tester.tap(capSubmit);
+    await tester.pumpAndSettle();
+    expect(api.captchaSubmitCalls, 1);
+    expect(find.byKey(const Key('windscribe_captcha_piece')), findsOneWidget);
+    expect(api.lastTrailX, isNotEmpty);
+    expect(api.lastTrailY, isNotEmpty);
+
+    // Explicit submit completes login cleanly.
+    await tester.ensureVisible(capSubmit);
+    await tester.pumpAndSettle();
+    await tester.tap(capSubmit);
+    await tester.pumpAndSettle();
+    expect(api.captchaSubmitCalls, 2);
+    expect(find.byKey(const Key('windscribe_add_dialog')), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();

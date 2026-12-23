@@ -311,7 +311,13 @@ func TestWindscribeVersionAndSessionHashSanitization(t *testing.T) {
 			})
 		case "/ServerConfigs":
 			gotServerConfigHash = r.URL.Query().Get("session_auth_hash")
-			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("cipher AES-256-CBC\ndata-ciphers-fallback AES-128-CBC\nauth SHA512\n<ca>\nCERTDATA\n</ca>\n"))
+		case "/serverlist/mob-v2/0/default":
+			_, _ = w.Write([]byte(`{"data":[{"name":"Germany","country_code":"DE","status":1,"groups":[{"city":"Frankfurt","status":1,"wg_pubkey":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=","nodes":[{"hostname":"fra-01.windscribe.com","ip":"198.51.100.1","ip2":"198.51.100.2"}]}]}]}`))
+		case "/WgConfigs/init":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"config": map[string]any{"PresharedKey": "psk", "Address": "100.64.0.5/32"}}})
+		case "/ServerCredentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"username": "u", "password": "p"}})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
 		}
@@ -476,5 +482,78 @@ func TestExtractOVPNTemplateFormats(t *testing.T) {
 	zipText, err := extractOVPNTemplateText(zb.Bytes())
 	if err != nil || !strings.Contains(zipText, "<ca>") {
 		t.Fatalf("ZIP unwrap failed: err=%v text=%q", err, zipText)
+	}
+}
+
+func TestRefreshAccountPropagatesErrorsAndGuardsBrokenProfiles(t *testing.T) {
+	// 1. Invalid /Session JSON must return an error instead of being swallowed.
+	badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":"not-an-object"}`))
+	}))
+	defer badJSONSrv.Close()
+	acc := Account{SessionAuthHash: "h1"}
+	if err := (&Client{APIBase: badJSONSrv.URL, AssetsBase: badJSONSrv.URL, HTTP: badJSONSrv.Client()}).RefreshAccount(context.Background(), &acc); err == nil {
+		t.Fatal("expected RefreshAccount to fail on invalid /Session JSON")
+	}
+
+	// 2. Empty serverlist with no error must return an error when account has no nodes.
+	emptyLocSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/Session":
+			_, _ = w.Write([]byte(`{"data":{"session_auth_hash":"h2","username":"u","status":1,"loc_hash":"lh"}}`))
+		case strings.HasPrefix(r.URL.Path, "/serverlist/"):
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case r.URL.Path == "/WgConfigs/init":
+			_, _ = w.Write([]byte(`{"data":{"config":{"Address":"100.64.1.2/32"}}}`))
+		case r.URL.Path == "/ServerCredentials":
+			_, _ = w.Write([]byte(`{"data":{"username":"u","password":"p"}}`))
+		case r.URL.Path == "/ServerConfigs":
+			_, _ = w.Write([]byte("<ca>\nCERT\n</ca>\n"))
+		}
+	}))
+	defer emptyLocSrv.Close()
+	accEmpty := Account{SessionAuthHash: "h2"}
+	if err := (&Client{APIBase: emptyLocSrv.URL, AssetsBase: emptyLocSrv.URL, HTTP: emptyLocSrv.Client()}).RefreshAccount(context.Background(), &accEmpty); err == nil {
+		t.Fatal("expected RefreshAccount to fail when serverlist returns zero unlocked nodes")
+	}
+
+	// 3. BuildProfilesForProtocol must never emit credential-less IKEv2/OpenVPN or fallback-IP WireGuard profiles.
+	node := ServerNode{
+		Hostname:    "fra-12.windscribe.com",
+		DNSHostname: "de-001.windscribe.com",
+		OVPNX509:    "fra.windscribe.com",
+		IP:          "198.51.100.1",
+		IP2:         "198.51.100.2",
+		WGPubKey:    "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+		Country:     "DE",
+		Location:    "Germany",
+		City:        "Frankfurt",
+	}
+	bare := Account{ID: "a1", WGPrivateKey: "priv", Nodes: []ServerNode{node}}
+	if got := BuildProfilesForProtocol(bare, ProtocolIKEv2, 500); len(got) != 0 {
+		t.Fatalf("expected empty IKEv2 profiles without creds, got %d", len(got))
+	}
+	if got := BuildProfilesForProtocol(bare, ProtocolOpenVPNTCP, 443); len(got) != 0 {
+		t.Fatalf("expected empty OpenVPN TCP profiles without CA/password, got %d", len(got))
+	}
+	if got := BuildProfilesForProtocol(bare, ProtocolWireGuard, 443); len(got) != 0 {
+		t.Fatalf("expected empty WireGuard profiles without WGAllowedIPs (no 100.64.0.2/32 fallback), got %d", len(got))
+	}
+
+	// 4. OpenVPN DataCiphersFallback & VerifyX509Name (node.OVPNX509) must be preserved.
+	fullOVPN := Account{
+		ID:                      "a2",
+		OVPNCA:                  "CA-PEM",
+		OVPNUsername:            "ou",
+		OVPNPassword:            "op",
+		OVPNDataCiphersFallback: "AES-128-CBC",
+		Nodes:                   []ServerNode{node},
+	}
+	ovProfs := BuildProfilesForProtocol(fullOVPN, ProtocolOpenVPNTCP, 443)
+	if len(ovProfs) != 1 || ovProfs[0].OpenVPN == nil {
+		t.Fatalf("expected 1 OpenVPN TCP profile, got %+v", ovProfs)
+	}
+	if ovProfs[0].OpenVPN.DataCiphersFallback != "AES-128-CBC" || ovProfs[0].OpenVPN.VerifyX509Name != "fra.windscribe.com" {
+		t.Fatalf("unexpected OpenVPN fallback/x509 fields: %+v", ovProfs[0].OpenVPN)
 	}
 }

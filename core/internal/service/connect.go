@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/logx"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/netstate"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/profiles"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/proxy"
 )
 
@@ -83,7 +86,39 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 	defer ticker.Stop()
 	for attempt.ctx.Err() == nil {
 		if engine := d.currentEngine(); engine != nil {
-			if engine.profileEng != nil || (engine.listener == nil && engine.tgSrv != nil) {
+			if engine.profileEng != nil {
+				prof := engine.profileEng.Profile()
+				srv := strings.TrimSpace(prof.Server)
+				isLoopback := strings.EqualFold(srv, "localhost")
+				if ip := net.ParseIP(srv); ip != nil && ip.IsLoopback() {
+					isLoopback = true
+				}
+				if prof.Protocol == profiles.ProtoWireGuard && !isLoopback {
+					// sing-box starts WireGuard lazily without a handshake; probe real
+					// tunnel reachability before reporting Connected.
+					probeCtx, cancelProbe := context.WithTimeout(attempt.ctx, 6*time.Second)
+					probeErr := engine.profileEng.ProbeTunnel(probeCtx, "1.1.1.1:443")
+					cancelProbe()
+					if probeErr != nil {
+						if attempt.ctx.Err() != nil {
+							return
+						}
+						logx.Warn("WireGuard readiness probe failed server=%s err=%s", srv, logx.Err(probeErr))
+						d.noteConnectFailure(engine, attempt, proxy.FailureOther, false)
+						select {
+						case <-d.stop:
+							return
+						case <-attempt.ctx.Done():
+							return
+						case <-time.After(connectRetryDelay):
+						}
+						continue
+					}
+				}
+				d.markConnected(engine, attempt)
+				return
+			}
+			if engine.listener == nil && engine.tgSrv != nil {
 				d.markConnected(engine, attempt)
 				return
 			}

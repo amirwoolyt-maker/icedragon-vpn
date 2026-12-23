@@ -292,15 +292,49 @@ func (c *Controller) renewWithTimeout(timeout time.Duration) (error, bool) {
 	return err, timedOut
 }
 
+// lifecycleContext returns a cancellable context bound to c.done (when set)
+// and timeout (when > 0). Calling the returned cancel releases the watcher
+// goroutine immediately and is safe to call more than once.
+func (c *Controller) lifecycleContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(context.Background(), timeout)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
+	if c.done == nil {
+		return ctx, cancel
+	}
+	select {
+	case <-c.done:
+		cancel()
+		return ctx, cancel
+	default:
+	}
+	go func() {
+		select {
+		case <-c.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 // renewWithDeadline is renewWithTimeout that also hands back, when the
 // deadline passed first, the channel on which the cancelled worker's own
 // result arrives once it unwinds.
 func (c *Controller) renewWithDeadline(timeout time.Duration) (error, bool, <-chan error) {
 	if timeout <= 0 {
-		return c.renew(context.Background()), false, nil
+		ctx, cancel := c.lifecycleContext(0)
+		defer cancel()
+		return c.renew(ctx), false, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := c.lifecycleContext(timeout)
 	resultCh := make(chan error, 1)
 	go func() {
 		resultCh <- c.renew(ctx)
@@ -481,7 +515,6 @@ func (c *Controller) replaceSessionLocked(failed *managedSession, cause error) (
 			returned := c.returnToLocation()
 			from := c.currentServer()
 			err := c.redialLocked(token, expiresAt)
-			c.redialBackoff.record(now, cause, err)
 			if err == nil {
 				logx.Info("upstream proxy session redialed with the current proxy pass")
 				// A rebuild counts once against the server: a failed redial
@@ -489,13 +522,12 @@ func (c *Controller) replaceSessionLocked(failed *managedSession, cause error) (
 				// that broke on the server. Past serverFailoverStrikes the
 				// next server of the location replaces the new session too.
 				if !returned && failed != nil && c.currentServer().Addr == from.Addr && c.failOver(from, cause) {
-					nextErr := c.redialLocked(token, expiresAt)
-					c.redialBackoff.record(now, cause, nextErr)
-					if nextErr != nil {
+					if nextErr := c.redialLocked(token, expiresAt); nextErr != nil {
 						logx.Warn("opening a session on the next server of the location failed; the redialed session serves meanwhile err=%s", logx.Err(nextErr))
 					}
 				}
 			}
+			c.redialBackoff.record(now, cause, err)
 			return false, err
 		}
 		// The pass is about to expire: a new one is due anyway.
@@ -513,7 +545,7 @@ func (c *Controller) replaceSessionLocked(failed *managedSession, cause error) (
 	if renewalErr != nil && now.Before(retryAt) {
 		return true, fmt.Errorf("%w for %s (the last proxy pass renewal failed): %w", errRebuildCoolingDown, retryAt.Sub(now).Round(time.Second), renewalErr)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
+	ctx, cancel := c.lifecycleContext(PassRenewTimeout)
 	defer cancel()
 	err := c.renewLocked(ctx)
 	c.passBackoff.record(now, cause, err)
@@ -647,10 +679,11 @@ func (c *Controller) adoptPass(pass *guardian.ProxyPassInfo) error {
 		return err
 	}
 
-	c.recordRenewalOutcome(nil, time.Time{})
-	if !c.swapSession(session, pass.RawToken, pass.ExpiresAt()) {
+	if !c.swapSessionWithStatus(session, pass.RawToken, pass.ExpiresAt(), false) {
 		return ErrNoUsableSession
 	}
+	c.recordRenewalOutcome(nil, time.Time{})
+	c.writeStatus("session_swapped")
 	logx.Info("proxy pass renewed successfully next_expiry=%s", pass.ExpiresAt().Format(time.RFC3339))
 	return nil
 }
@@ -678,9 +711,12 @@ func (c *Controller) RunQuotaMonitorLoop() {
 func (c *Controller) checkQuota() {
 	c.renewMu.Lock()
 	defer c.renewMu.Unlock()
+	if c.isClosed() {
+		return
+	}
 
 	c.trafficSinceCheck.Store(0)
-	ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
+	ctx, cancel := c.lifecycleContext(PassRenewTimeout)
 	defer cancel()
 
 	auth, err := c.ensureOAuthToken(ctx)
@@ -697,6 +733,9 @@ func (c *Controller) checkQuota() {
 		// rather than at the next scheduled renewal.
 		logx.Warn("Guardian refused the access token in the quota check; renewing now err=%s", logx.Err(err))
 		if err := c.renewLocked(ctx); err != nil {
+			if c.isClosed() {
+				return
+			}
 			now := time.Now()
 			c.recordRenewalOutcome(err, now.Add(RenewalRetryDelay(err, now)))
 			c.writeStatus("renewal_failed")
@@ -743,6 +782,12 @@ func (c *Controller) checkQuota() {
 		return
 	}
 	if err := c.adoptPass(pass); err != nil {
+		if c.isClosed() {
+			return
+		}
+		now := time.Now()
+		c.recordRenewalOutcome(err, now.Add(RenewalRetryDelay(err, now)))
+		c.writeStatus("renewal_failed")
 		logx.Warn("quota check: could not rebuild proxy sessions: %s", logx.Err(err))
 		return
 	}
@@ -781,14 +826,29 @@ func (c *Controller) ensureOAuthToken(ctx context.Context) (*runtimeAuth, error)
 func (c *Controller) SwitchAccountNow() error {
 	c.renewMu.Lock()
 	defer c.renewMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
+	if c.isClosed() {
+		return ErrNoUsableSession
+	}
+	ctx, cancel := c.lifecycleContext(PassRenewTimeout)
 	defer cancel()
 	_, pass, err := c.acquireUsablePass(ctx)
 	if err != nil {
+		if c.isClosed() {
+			return err
+		}
 		now := time.Now()
 		c.recordRenewalOutcome(err, now.Add(RenewalRetryDelay(err, now)))
 		c.writeStatus("renewal_failed")
 		return err
 	}
-	return c.adoptPass(pass)
+	if err := c.adoptPass(pass); err != nil {
+		if c.isClosed() {
+			return err
+		}
+		now := time.Now()
+		c.recordRenewalOutcome(err, now.Add(RenewalRetryDelay(err, now)))
+		c.writeStatus("renewal_failed")
+		return err
+	}
+	return nil
 }

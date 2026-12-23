@@ -18,6 +18,17 @@ import 'persian_theme_widgets.dart';
 import 'pro_page.dart';
 import 'widgets.dart';
 
+/// Clean, localized user-facing error thrown by [StagingOrchestrator] without
+/// exposing a raw Dart `Exception: ` prefix.
+class StagingUserException implements Exception {
+  const StagingUserException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Pure helpers governing Select-First / Disconnect-First staging across
 /// the three ancient parchment scrolls (`VPN`, `DNS`, `Proxy`).
 class StagingOrchestrator {
@@ -116,6 +127,15 @@ class StagingOrchestrator {
       androidDnsOnly: androidDnsOnly,
     );
 
+    final isFa = Localizations.localeOf(context).languageCode == 'fa';
+    void reportError(String msg) {
+      if (onError != null) {
+        onError(msg);
+      } else if (context.mounted) {
+        showError(context, msg);
+      }
+    }
+
     if (active != null) {
       // Strict Disconnect-First: turn OFF whichever backend is running.
       try {
@@ -131,8 +151,10 @@ class StagingOrchestrator {
         }
         await core.refresh();
         onDnsStateChanged?.call();
+      } on StagingUserException catch (e) {
+        reportError(e.message);
       } on Exception catch (e) {
-        onError?.call(e.toString());
+        reportError(e.toString());
       }
       return;
     }
@@ -142,39 +164,70 @@ class StagingOrchestrator {
     try {
       switch (targetTab) {
         case PersianScrollTab.vpn:
-          await _connectStagedVpn(core, settings);
+          await _connectStagedVpn(core, settings, isFa: isFa);
         case PersianScrollTab.dns:
-          await _connectStagedDns(core, settings);
+          await _connectStagedDns(core, settings, isFa: isFa);
         case PersianScrollTab.proxy:
-          await _connectStagedProxy(core, settings);
+          await _connectStagedProxy(core, settings, isFa: isFa);
       }
       await core.refresh();
       onDnsStateChanged?.call();
+    } on StagingUserException catch (e) {
+      reportError(e.message);
     } on Exception catch (e) {
-      onError?.call(e.toString());
+      reportError(e.toString());
     }
   }
 
-  static Future<void> _connectStagedVpn(
+  static void _clearStagedProfile(AppSettings settings) {
+    settings.update(
+      stagedProfileId: '',
+      stagedProfileName: '',
+      stagedProfileProtocol: '',
+      stagedProfileCountryCode: '',
+      stagedProfileLatencyMs: 0,
+    );
+  }
+
+  static String _missingConfigMessage(bool isFa) => isFa
+      ? 'هیچ کانفیگ V2Ray/WARP فعال یا اکانت موزیلا یافت نشد. از بخش سرورها یک کانفیگ اضافه کنید یا وارد اکانت موزیلا شوید.'
+      : 'No active V2Ray/WARP config or Mozilla account found. Import a config in Servers or sign in to Mozilla.';
+
+  static String _staleProfileMessage(bool isFa) => isFa
+      ? 'سرور انتخاب‌شده دیگر موجود نیست یا حذف شده است. لطفاً از بخش سرورها یک سرور دیگر انتخاب کنید.'
+      : 'The selected server profile no longer exists. Please choose a server in Servers.';
+
+  /// Resolves the profile ID to activate while verifying any explicit
+  /// [AppSettings.stagedProfileId] still exists in the core's profile list.
+  static Future<String> _resolveProfileTarget(
     CoreController core,
-    AppSettings settings,
-  ) async {
-    settings.update(homeDnsEnabled: false);
-    if (Platform.isAndroid) {
-      await AndroidCore.setMode('vpn');
+    AppSettings settings, {
+    required bool hasAccounts,
+    required bool explicitlyWantsProfiles,
+    required bool isFa,
+  }) async {
+    final explicitId = settings.stagedProfileId.trim();
+    if (explicitId.isNotEmpty) {
+      ProfileList? list;
+      try {
+        list = await core.listProfiles();
+      } on Exception {
+        // Transient core lookup failure: do not erase user staging blindly.
+        return explicitId;
+      }
+      final exists = list.profiles.any((p) => p.id == explicitId);
+      if (exists) return explicitId;
+
+      _clearStagedProfile(settings);
+      throw StagingUserException(_staleProfileMessage(isFa));
     }
 
-    final stagedEngine = settings.stagedVpnEngine;
-    final currentEngine = core.status?.engineMode ?? 'mozilla';
-    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
-    var targetProfileId = settings.stagedProfileId;
-    if (targetProfileId.isEmpty) {
-      targetProfileId = core.status?.activeProfile?.id ?? '';
-    }
-    if (targetProfileId.isEmpty && !hasAccounts) {
+    var targetProfileId = core.status?.activeProfile?.id ?? '';
+    if (targetProfileId.isEmpty && (explicitlyWantsProfiles || !hasAccounts)) {
       try {
         final list = await core.listProfiles();
-        if (list.activeProfileId.isNotEmpty) {
+        if (list.activeProfileId.isNotEmpty &&
+            list.profiles.any((p) => p.id == list.activeProfileId)) {
           targetProfileId = list.activeProfileId;
         } else if (list.profiles.isNotEmpty) {
           targetProfileId = list.profiles.first.id;
@@ -183,19 +236,51 @@ class StagingOrchestrator {
         // Ignore; fallback handled below.
       }
     }
-    final useProfiles =
+    return targetProfileId;
+  }
+
+  static Future<void> _connectStagedVpn(
+    CoreController core,
+    AppSettings settings, {
+    required bool isFa,
+  }) async {
+    final stagedEngine = settings.stagedVpnEngine;
+    final currentEngine = core.status?.engineMode ?? 'mozilla';
+    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
+    final explicitlyWantsProfiles =
         stagedEngine == 'profiles' ||
-        (stagedEngine.isEmpty && currentEngine == 'profiles') ||
+        (stagedEngine.isEmpty && currentEngine == 'profiles');
+    final wantsProfiles =
+        explicitlyWantsProfiles ||
+        (stagedEngine != 'mozilla' &&
+            (settings.stagedProfileId.isNotEmpty || !hasAccounts));
+
+    final targetProfileId = wantsProfiles
+        ? await _resolveProfileTarget(
+            core,
+            settings,
+            hasAccounts: hasAccounts,
+            explicitlyWantsProfiles: explicitlyWantsProfiles,
+            isFa: isFa,
+          )
+        : '';
+    final useProfiles =
+        explicitlyWantsProfiles ||
         (stagedEngine != 'mozilla' && !hasAccounts && targetProfileId.isNotEmpty);
+
+    if (!(useProfiles && targetProfileId.isNotEmpty) && !hasAccounts) {
+      throw StagingUserException(_missingConfigMessage(isFa));
+    }
+
+    settings.update(homeDnsEnabled: false);
+    if (Platform.isAndroid) {
+      await AndroidCore.setMode('vpn');
+    }
 
     if (useProfiles && targetProfileId.isNotEmpty) {
       await core.activateProfile(
         targetProfileId,
         engineMode: 'profiles',
-      );
-    } else if (!hasAccounts) {
-      throw Exception(
-        'No active V2Ray/WARP config or Mozilla account found. Import a config in Servers or sign in to Mozilla.',
       );
     } else {
       if (currentEngine != 'mozilla') {
@@ -213,8 +298,9 @@ class StagingOrchestrator {
 
   static Future<void> _connectStagedDns(
     CoreController core,
-    AppSettings settings,
-  ) async {
+    AppSettings settings, {
+    required bool isFa,
+  }) async {
     var presetId = settings.stagedDnsPresetId.trim();
     if (presetId.isEmpty) presetId = 'auto';
 
@@ -225,7 +311,11 @@ class StagingOrchestrator {
     if (presetId == 'auto') {
       final res = await core.probeAutoDns();
       if (res.healthyCount == 0 || res.resolverSpecs.isEmpty) {
-        throw Exception('No reachable healthy DNS servers found during probe.');
+        throw StagingUserException(
+          isFa
+              ? 'در بررسی خودکار هیچ سرور DNS سالم و در دسترس پیدا نشد.'
+              : 'No reachable healthy DNS servers found during probe.',
+        );
       }
       dnsName = res.selectedName;
       dnsSpecs = res.resolverSpecs;
@@ -280,12 +370,13 @@ class StagingOrchestrator {
 
   static Future<void> _connectStagedProxy(
     CoreController core,
-    AppSettings settings,
-  ) async {
-    settings.update(homeDnsEnabled: false);
+    AppSettings settings, {
+    required bool isFa,
+  }) async {
     final isMobile = Platform.isAndroid || Platform.isIOS;
     final sub = isMobile ? 'telegram' : settings.stagedProxySubMode;
     if (sub == 'telegram') {
+      settings.update(homeDnsEnabled: false);
       if (Platform.isAndroid) {
         await AndroidCore.setMode('proxy');
       }
@@ -294,39 +385,42 @@ class StagingOrchestrator {
       return;
     }
 
-    // Standard Browser / Extension Proxy
+    // Standard Browser / Extension Proxy: validate staging before mutating mode.
+    final stagedEngine = settings.stagedVpnEngine;
+    final currentEngine = core.status?.engineMode ?? 'mozilla';
+    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
+    final explicitlyWantsProfiles =
+        stagedEngine == 'profiles' ||
+        (stagedEngine.isEmpty && currentEngine == 'profiles');
+    final wantsProfiles =
+        explicitlyWantsProfiles ||
+        (stagedEngine != 'mozilla' &&
+            (settings.stagedProfileId.isNotEmpty || !hasAccounts));
+
+    final targetProfileId = wantsProfiles
+        ? await _resolveProfileTarget(
+            core,
+            settings,
+            hasAccounts: hasAccounts,
+            explicitlyWantsProfiles: explicitlyWantsProfiles,
+            isFa: isFa,
+          )
+        : '';
+    final useProfiles =
+        (explicitlyWantsProfiles && targetProfileId.isNotEmpty) ||
+        (stagedEngine != 'mozilla' && !hasAccounts && targetProfileId.isNotEmpty);
+
+    if (!useProfiles && !hasAccounts) {
+      throw StagingUserException(_missingConfigMessage(isFa));
+    }
+
+    settings.update(homeDnsEnabled: false);
     if (Platform.isAndroid) {
       await AndroidCore.setMode('proxy');
     } else if ((core.status?.systemProxySet ?? false) ||
         (core.status?.tunMode ?? false)) {
       await core.setSystemProxy('clear');
     }
-
-    final stagedEngine = settings.stagedVpnEngine;
-    final currentEngine = core.status?.engineMode ?? 'mozilla';
-    final hasAccounts = (core.status?.totalAccounts ?? 0) > 0;
-    var targetProfileId = settings.stagedProfileId;
-    if (targetProfileId.isEmpty) {
-      targetProfileId = core.status?.activeProfile?.id ?? '';
-    }
-    if (targetProfileId.isEmpty && !hasAccounts) {
-      try {
-        final list = await core.listProfiles();
-        if (list.activeProfileId.isNotEmpty) {
-          targetProfileId = list.activeProfileId;
-        } else if (list.profiles.isNotEmpty) {
-          targetProfileId = list.profiles.first.id;
-        }
-      } on Exception {
-        // Ignore; fallback handled below.
-      }
-    }
-    final useProfiles =
-        (stagedEngine == 'profiles' && targetProfileId.isNotEmpty) ||
-        (stagedEngine.isEmpty &&
-            currentEngine == 'profiles' &&
-            targetProfileId.isNotEmpty) ||
-        (stagedEngine != 'mozilla' && !hasAccounts && targetProfileId.isNotEmpty);
 
     if (useProfiles) {
       if (currentEngine != 'profiles' ||
@@ -338,10 +432,6 @@ class StagingOrchestrator {
           engineMode: 'profiles',
         );
       }
-    } else if (!hasAccounts) {
-      throw Exception(
-        'No active V2Ray/WARP config or Mozilla account found. Import a config in Servers or sign in to Mozilla.',
-      );
     } else {
       if (currentEngine != 'mozilla') {
         await core.activateProfile('', engineMode: 'mozilla');
@@ -1280,23 +1370,35 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               },
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.lapisAccent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      entry.protocolLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: c.lapisAccent,
-                      ),
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final badgeBg = Color.alphaBlend(
+                        c.lapisAccent.withValues(alpha: 0.16),
+                        c.stoneSurface,
+                      );
+                      final badgeFg = PersianColors.ensureReadable(
+                        c.lapisAccent,
+                        badgeBg,
+                      );
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          entry.protocolLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: badgeFg,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -1308,17 +1410,23 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                             Flexible(
                               child: Text(
                                 entry.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              DnsCatalog.categoryLabel(entry.category),
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: c.textMuted,
+                            Flexible(
+                              child: Text(
+                                DnsCatalog.categoryLabel(entry.category),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: c.textMuted,
+                                ),
                               ),
                             ),
                           ],
@@ -1879,24 +1987,36 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                               ),
                             ),
                             if (entryLocked)
-                              Container(
-                                margin: const EdgeInsetsDirectional.only(end: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.goldAccent.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'PRO',
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w900,
-                                    color: c.goldAccent,
-                                  ),
-                                ),
+                              Builder(
+                                builder: (context) {
+                                  final proBg = Color.alphaBlend(
+                                    c.goldAccent.withValues(alpha: 0.16),
+                                    c.stoneElevated,
+                                  );
+                                  final proFg = PersianColors.ensureReadable(
+                                    c.goldAccent,
+                                    proBg,
+                                  );
+                                  return Container(
+                                    margin: const EdgeInsetsDirectional.only(end: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: proBg,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'PRO',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w900,
+                                        color: proFg,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
@@ -1994,45 +2114,49 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.icon(
-                  key: const Key('tg_open_direct_btn'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: tgRunning
+                child: Builder(
+                  builder: (context) {
+                    final btnBg = tgRunning
                         ? c.emeraldActive
-                        : (c.isAchaemenid ? c.goldAccent : c.lapisAccent),
-                    foregroundColor: c.isAchaemenid && !tgRunning
-                        ? const Color(0xFF0B1A2F)
-                        : Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: _connectingTg
-                      ? null
-                      : () => _connectAndOpenTgProxy(),
-                  icon: Icon(
-                    _connectingTg
-                        ? Icons.hourglass_top_rounded
-                        : Icons.send_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    _connectingTg
-                        ? (isFa
-                              ? 'در حال راه‌اندازی و باز کردن تلگرام...'
-                              : 'Starting & opening Telegram...')
-                        : (isFa
-                              ? 'ساخت و اتصال مستقیم در تلگرام'
-                              : 'Build & Connect in Telegram'),
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+                        : (c.isAchaemenid ? c.goldAccent : c.lapisAccent);
+                    final btnFg = PersianColors.contrastForeground(btnBg);
+                    return FilledButton.icon(
+                      key: const Key('tg_open_direct_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: btnBg,
+                        foregroundColor: btnFg,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _connectingTg
+                          ? null
+                          : () => _connectAndOpenTgProxy(),
+                      icon: Icon(
+                        _connectingTg
+                            ? Icons.hourglass_top_rounded
+                            : Icons.send_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _connectingTg
+                            ? (isFa
+                                  ? 'در حال راه‌اندازی و باز کردن تلگرام...'
+                                  : 'Starting & opening Telegram...')
+                            : (isFa
+                                  ? 'ساخت و اتصال مستقیم در تلگرام'
+                                  : 'Build & Connect in Telegram'),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
@@ -2144,10 +2268,14 @@ class _VpnProfileTile extends StatelessWidget {
               children: [
                 Text(
                   profile.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 Text(
                   '${profile.protocol.toUpperCase()} · ${profile.server}:${profile.port}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -2203,9 +2331,16 @@ class _CustomSavedDnsTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               Text(
                 servers.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

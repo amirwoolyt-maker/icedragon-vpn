@@ -88,14 +88,16 @@ class CoreService : VpnService() {
                 turnOff(this@CoreService)
                 return
             }
+            val isTgProxy = runCatching { mobile.Mobile.engineMode() == "tg_proxy" }.getOrDefault(false)
             val code = when {
-                mobile.Mobile.connectPending() -> ""
                 offline -> NO_NETWORK
+                isTgProxy && mobile.Mobile.running() -> TG_PROXY
+                mobile.Mobile.connectPending() -> ""
                 mobile.Mobile.running() -> mobile.Mobile.exitCountry()
                 else -> ""
             }
-            connected = on && code.length == 2
-            exitCountryCode = if (connected) code else ""
+            connected = on && (code.length == 2 || code == TG_PROXY)
+            exitCountryCode = if (code.length == 2) code else ""
             ConnectWidget.updateAll(this@CoreService)
             // Proxy mode names the address apps connect to; the VPN needs none.
             val proxy = if (usesVpn(this@CoreService) || !mobile.Mobile.running()) "" else mobile.Mobile.proxyAddress()
@@ -348,6 +350,12 @@ class CoreService : VpnService() {
                         Log.w(TAG, "failed to add DNS server: $dns", e)
                     }
                 }
+                // NOTE: Tun2Socks is stopped in DNS-only mode so nothing reads
+                // packets from this TUN fd. Do NOT add routes for the real DNS
+                // server IPs here (that would blackhole all DNS queries into an
+                // unread TUN). Keep a non-conflicting dummy /32 route so Android
+                // accepts establish() while real DNS traffic flows over the
+                // underlying network to the configured dnsServers.
                 builder.addRoute("172.19.0.2", 32)
                 runCatching { builder.addDisallowedApplication(packageName) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
@@ -519,6 +527,7 @@ class CoreService : VpnService() {
 
         val state = when {
             code == NO_NETWORK -> getString(R.string.notification_no_network)
+            code == TG_PROXY -> "Telegram Proxy · ${getString(R.string.widget_status_connected)}"
             code.length == 2 -> "${flag(code)}  ${Locale.Builder().setRegion(code).build().displayCountry}"
             else -> getString(R.string.notification_connecting)
         }
@@ -568,6 +577,7 @@ class CoreService : VpnService() {
         const val MODE_PROXY = "proxy"
 
         private const val NO_NETWORK = "-"
+        private const val TG_PROXY = "tg_proxy"
 
         private const val SHOW_SPEED = "show_speed"
 
