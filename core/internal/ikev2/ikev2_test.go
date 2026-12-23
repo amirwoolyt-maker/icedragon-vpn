@@ -478,7 +478,7 @@ func TestClientHandleRekeyChildWithAndWithoutPFS(t *testing.T) {
 		binary.BigEndian.PutUint32(rekeySPIBytes[:], curOutSPI)
 		rekeyNotify := payload{
 			typeID: payloadNotify,
-			data:   append([]byte{protocolESP, 4, byte(notifyRekeySA >> 8), byte(notifyRekeySA)}, rekeySPIBytes[:]...),
+			data:   append([]byte{protocolESP, 4, byte(notifyRekeySA >> 8), byte(notifyRekeySA & 0xff)}, rekeySPIBytes[:]...),
 		}
 		peerNonce, _ := randomBytes(32)
 		peerNewSPI := uint32(0xbb01)
