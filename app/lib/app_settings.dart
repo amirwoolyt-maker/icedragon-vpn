@@ -34,7 +34,7 @@ class AppSettings extends ChangeNotifier {
   String language = '';
   ThemeMode themeMode = ThemeMode.system;
   AppThemeStyle themeStyle = AppThemeStyle.aurora;
-  AppDesignTheme designTheme = AppDesignTheme.original;
+  AppDesignTheme designTheme = AppDesignTheme.achaemenid;
   CloseAction closeAction = CloseAction.ask;
 
   /// True until the user finished the welcome page.
@@ -125,7 +125,7 @@ class AppSettings extends ChangeNotifier {
   static const int maxFreeTgProxies = 3;
   static const int maxFreeWarpPerDay = 1;
   static const int maxFreeWindscribeAccounts = 2;
-  static const int maxFreeMozillaAccounts = 2;
+  static const int maxFreeMozillaAccounts = 3;
   String warpQuotaDay = '';
   int warpQuotaCount = 0;
 
@@ -305,7 +305,7 @@ class AppSettings extends ChangeNotifier {
             AppThemeStyle.aurora;
         s.designTheme =
             AppDesignTheme.values.asNameMap()[j['design_theme']] ??
-            AppDesignTheme.original;
+            AppDesignTheme.achaemenid;
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;

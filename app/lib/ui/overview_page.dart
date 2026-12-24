@@ -1221,9 +1221,9 @@ class _ExtensionPill extends StatelessWidget {
       _ => 'Extension',
     };
     final tooltip = switch (lang) {
-      'fa' => 'افزونه مرورگر IceDragon',
-      'ar' => 'إضافة متصفح IceDragon',
-      _ => 'IceDragon Browser Extension',
+      'fa' => 'افزونه مرورگر هخامنش',
+      'ar' => 'إضافة متصفح هخامنش',
+      _ => 'Hakhamanesh Browser Extension',
     };
 
     return _HomePill(

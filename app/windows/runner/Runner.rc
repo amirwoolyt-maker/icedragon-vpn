@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "IceDragon" "\0"
-            VALUE "FileDescription", "IceDragon VPN" "\0"
+            VALUE "CompanyName", "Hakhamanesh" "\0"
+            VALUE "FileDescription", "هخامنش وی پی ان" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "arman-vpn" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 IceDragon" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Hakhamanesh" "\0"
             VALUE "OriginalFilename", "arman-vpn.exe" "\0"
-            VALUE "ProductName", "IceDragon VPN" "\0"
+            VALUE "ProductName", "هخامنش وی پی ان" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

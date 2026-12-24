@@ -985,19 +985,6 @@ class _ConnectedScrollSegment extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (selected)
-                  Positioned(
-                    bottom: 4,
-                    left: 10,
-                    right: 10,
-                    child: Container(
-                      height: 2.8,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(2),
-                        color: inkColor.withValues(alpha: 0.78),
-                      ),
-                    ),
-                  ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                   child: Row(

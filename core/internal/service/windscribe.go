@@ -51,6 +51,11 @@ func makeWindscribeView(acc windscribe.Account, activeID string) windscribeAccou
 	if src == "" {
 		src = "api"
 	}
+	lastErr := acc.LastError
+	if nodeCount > 0 && strings.Contains(lastErr, "no recognized proxy/VPN configuration found") &&
+		(acc.WGPrivateKey != "" || strings.TrimSpace(acc.IKEv2Username) != "") {
+		lastErr = ""
+	}
 	v := windscribeAccountView{
 		ID:            acc.ID,
 		Username:      acc.Username,
@@ -68,7 +73,7 @@ func makeWindscribeView(acc windscribe.Account, activeID string) windscribeAccou
 		HasSession:    strings.TrimSpace(acc.SessionAuthHash) != "",
 		IKEv2Username: acc.IKEv2Username,
 		IKEv2Password: acc.IKEv2Password,
-		LastError:     acc.LastError,
+		LastError:     lastErr,
 	}
 	if !acc.AddedAt.IsZero() {
 		v.AddedAt = acc.AddedAt.Format("2006-01-02T15:04:05Z07:00")

@@ -339,7 +339,7 @@ class _ProPageState extends State<ProPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            isPro ? 'IceDragon VIP' : strings.proTitle,
+                            isPro ? 'هخامنش VIP' : strings.proTitle,
                             style: theme.textTheme.headlineSmall?.copyWith(
                               color: heroAccent,
                               fontWeight: FontWeight.w800,
@@ -651,7 +651,7 @@ class _ActiveProGlassCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      settings.proPlanName.isNotEmpty ? settings.proPlanName : 'IceDragon VIP',
+                      settings.proPlanName.isNotEmpty ? settings.proPlanName : 'هخامنش VIP',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: p.goldAccent,
                         fontWeight: FontWeight.w700,
@@ -1114,7 +1114,9 @@ Future<bool> ensureFreeMozillaQuota(
     settings,
     core: core,
     dialogKey: 'mozilla_limit_dialog',
-    title: isFa ? 'محدودیت ۲ اکانت موزیلا (رایگان)' : 'Free 2-Mozilla Account Limit',
+    title: isFa
+        ? 'محدودیت ${AppSettings.maxFreeMozillaAccounts} اکانت موزیلا (رایگان)'
+        : 'Free ${AppSettings.maxFreeMozillaAccounts}-Mozilla Account Limit',
     message: isFa
         ? 'در نسخه رایگان حداکثر ${AppSettings.maxFreeMozillaAccounts} اکانت موزیلا قابل ثبت است. با خرید اشتراک Pro می‌توانید اکانت‌های نامحدود اضافه کنید تا ترافیک هیچ‌وقت تمام نشود.'
         : 'Free tier allows up to ${AppSettings.maxFreeMozillaAccounts} Mozilla accounts. Upgrade to Pro for unlimited multi-account rotation.',
@@ -1140,7 +1142,7 @@ class _FreeVsProQuotaSummary extends StatelessWidget {
       ),
       (
         isFa ? 'موزیلا VPN' : 'Mozilla VPN',
-        isFa ? 'حداکثر ۲ اکانت' : 'Max 2 accounts',
+        isFa ? 'حداکثر ۳ اکانت' : 'Max 3 accounts',
         isFa ? 'نامحدود ∞' : 'Unlimited ∞',
       ),
       (

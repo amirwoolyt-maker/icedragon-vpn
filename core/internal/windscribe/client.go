@@ -781,7 +781,7 @@ func (c *Client) RefreshAccount(ctx context.Context, acc *Account) error {
 	hasWG := acc.WGPrivateKey != "" && len(acc.WGAllowedIPs) > 0
 	hasIKEv2 := strings.TrimSpace(acc.IKEv2Username) != "" && strings.TrimSpace(acc.IKEv2Password) != ""
 	hasOVPN := strings.TrimSpace(acc.OVPNCA) != "" && strings.TrimSpace(acc.OVPNPassword) != ""
-	if len(acc.Nodes) > 0 && firstSubErr == "" {
+	if len(acc.Nodes) > 0 && (firstSubErr == "" || hasWG || hasIKEv2 || hasOVPN) {
 		acc.LastError = ""
 	} else {
 		acc.LastError = firstSubErr

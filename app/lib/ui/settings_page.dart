@@ -854,17 +854,17 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => s.update(designTheme: v),
             options: [
               (
-                AppDesignTheme.original,
+                AppDesignTheme.achaemenid,
                 isFa
-                    ? 'طرح اصلی و کلاسیک IceDragon (پیش‌فرض)'
-                    : 'Original IceDragon Classic (Default)',
+                    ? 'ایران باستان و شاهنامه — ۲۵۰۰ ساله (پیش‌فرض)'
+                    : 'Ancient Persia & Shahnameh — 2,500y (Default)',
                 null,
               ),
               (
-                AppDesignTheme.achaemenid,
+                AppDesignTheme.original,
                 isFa
-                    ? 'ایران باستان و شاهنامه — ۲۵۰۰ ساله (اختیاری)'
-                    : 'Ancient Persia & Shahnameh — 2,500y (Optional)',
+                    ? 'طرح کلاسیک (اختیاری)'
+                    : 'Classic Modern (Optional)',
                 null,
               ),
             ],
@@ -2130,7 +2130,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('IceDragon Pro')),
+                      appBar: AppBar(title: const Text('هخامنش Pro')),
                       body: AchaemenidBackdrop(
                         enabled: p.isAchaemenid,
                         watermark: AchaemenidSymbol.royalCrown,

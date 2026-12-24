@@ -126,7 +126,7 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
-  /// **'IceDragon VPN'**
+  /// **'هخامنش وی پی ان'**
   String get appTitle;
 
   /// No description provided for @navOverview.

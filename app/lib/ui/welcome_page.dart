@@ -364,7 +364,7 @@ class _AppTutorialDialogState extends State<AppTutorialDialog>
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
-                      isFa ? 'راهنمای تعاملی IceDragon' : 'Interactive Tour',
+                      isFa ? 'راهنمای تعاملی هخامنش' : 'Interactive Tour',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge?.copyWith(
@@ -970,27 +970,27 @@ class _WelcomePageState extends State<WelcomePage> {
                           ChoiceChip(
                             label: Text(
                               isFa
-                                  ? 'طرح اصلی IceDragon (پیش‌فرض)'
-                                  : 'Original IceDragon (Default)',
-                            ),
-                            selected:
-                                widget.settings.designTheme ==
-                                AppDesignTheme.original,
-                            onSelected: (_) => widget.settings.update(
-                              designTheme: AppDesignTheme.original,
-                            ),
-                          ),
-                          ChoiceChip(
-                            label: Text(
-                              isFa
-                                  ? 'میراث ایران باستان (تخت جمشید)'
-                                  : 'Persian Heritage (Persepolis)',
+                                  ? 'میراث ایران باستان · تخت جمشید (پیش‌فرض)'
+                                  : 'Persian Heritage · Persepolis (Default)',
                             ),
                             selected:
                                 widget.settings.designTheme ==
                                 AppDesignTheme.achaemenid,
                             onSelected: (_) => widget.settings.update(
                               designTheme: AppDesignTheme.achaemenid,
+                            ),
+                          ),
+                          ChoiceChip(
+                            label: Text(
+                              isFa
+                                  ? 'طرح کلاسیک (اختیاری)'
+                                  : 'Classic Modern (Optional)',
+                            ),
+                            selected:
+                                widget.settings.designTheme ==
+                                AppDesignTheme.original,
+                            onSelected: (_) => widget.settings.update(
+                              designTheme: AppDesignTheme.original,
                             ),
                           ),
                         ],

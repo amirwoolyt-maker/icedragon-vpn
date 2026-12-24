@@ -72,6 +72,10 @@ type Server struct {
 	mtListener net.Listener
 	sxListener net.Listener
 
+	extraMu        sync.Mutex
+	extraListeners map[string]net.Listener
+	extraPorts     map[string]int
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -149,13 +153,15 @@ func Start(parent context.Context, cfg Config) (*Server, error) {
 
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{
-		cfg:        cfg,
-		secret:     parsedSecret,
-		extraSecs:  parsedExtras,
-		mtListener: mtLn,
-		sxListener: sxLn,
-		ctx:        ctx,
-		cancel:     cancel,
+		cfg:            cfg,
+		secret:         parsedSecret,
+		extraSecs:      parsedExtras,
+		mtListener:     mtLn,
+		sxListener:     sxLn,
+		extraListeners: make(map[string]net.Listener),
+		extraPorts:     make(map[string]int),
+		ctx:            ctx,
+		cancel:         cancel,
 	}
 	s.pool = NewWsPool(ctx, cfg.PoolSize, s.dialGatewayWS)
 	if cfg.WarmupOnStart {
@@ -169,6 +175,7 @@ func Start(parent context.Context, cfg Config) (*Server, error) {
 		s.wg.Add(1)
 		go s.acceptLoop(sxLn, s.handleSocksConn)
 	}
+	s.syncExtraListeners(parsedExtras)
 
 	logx.Info("tgproxy started mtproto=%s socks=%s media_rescue=%v port80=%v",
 		mtLn.Addr().String(), s.SocksAddr(), cfg.MediaRescue, cfg.AllowPort80Fallback)
@@ -203,10 +210,104 @@ func (s *Server) Stop() {
 	if s.sxListener != nil {
 		_ = s.sxListener.Close()
 	}
+	s.extraMu.Lock()
+	for k, ln := range s.extraListeners {
+		_ = ln.Close()
+		delete(s.extraListeners, k)
+		delete(s.extraPorts, k)
+	}
+	s.extraMu.Unlock()
 	if s.pool != nil {
 		s.pool.Close()
 	}
 	s.wg.Wait()
+}
+
+// PortForSecret returns the dedicated bound TCP port for a given MTProto secret hex,
+// or 0 if not bound. Primary secret uses the primary mtListener port; each extra
+// secret gets its own dedicated listener & port so multiple proxies never collide.
+func (s *Server) PortForSecret(secretHex string) int {
+	if s == nil {
+		return 0
+	}
+	sec := s.CurrentSecret()
+	if strings.EqualFold(strings.TrimSpace(secretHex), sec.Hex) && s.mtListener != nil {
+		if _, pStr, err := net.SplitHostPort(s.mtListener.Addr().String()); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil {
+				return p
+			}
+		}
+	}
+	s.extraMu.Lock()
+	defer s.extraMu.Unlock()
+	return s.extraPorts[strings.ToLower(strings.TrimSpace(secretHex))]
+}
+
+func (s *Server) syncExtraListeners(extras []ParsedSecret) {
+	if s == nil || s.mtListener == nil || s.ctx.Err() != nil {
+		return
+	}
+	host, basePortStr, err := net.SplitHostPort(s.mtListener.Addr().String())
+	if err != nil {
+		return
+	}
+	basePort, _ := strconv.Atoi(basePortStr)
+	ephemeralTest := strings.HasSuffix(strings.TrimSpace(s.cfg.ListenAddr), ":0")
+
+	primaryHex := strings.ToLower(s.CurrentSecret().Hex)
+	desired := make(map[string]int, len(extras))
+	var ordered []string
+	for _, ex := range extras {
+		k := strings.ToLower(ex.Hex)
+		if k == "" || k == primaryHex {
+			continue
+		}
+		if _, seen := desired[k]; !seen {
+			desired[k] = len(ordered) + 1
+			ordered = append(ordered, k)
+		}
+	}
+
+	s.extraMu.Lock()
+	defer s.extraMu.Unlock()
+	if s.extraListeners == nil {
+		s.extraListeners = make(map[string]net.Listener)
+	}
+	if s.extraPorts == nil {
+		s.extraPorts = make(map[string]int)
+	}
+	for k, ln := range s.extraListeners {
+		if _, keep := desired[k]; !keep {
+			_ = ln.Close()
+			delete(s.extraListeners, k)
+			delete(s.extraPorts, k)
+		}
+	}
+	for _, k := range ordered {
+		if _, exists := s.extraListeners[k]; exists {
+			continue
+		}
+		offset := desired[k]
+		var ln net.Listener
+		if !ephemeralTest && basePort > 0 {
+			ln, _ = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(basePort+offset)))
+		}
+		if ln == nil {
+			var lerr error
+			ln, lerr = net.Listen("tcp", net.JoinHostPort(host, "0"))
+			if lerr != nil {
+				continue
+			}
+		}
+		port := 0
+		if _, pStr, err := net.SplitHostPort(ln.Addr().String()); err == nil {
+			port, _ = strconv.Atoi(pStr)
+		}
+		s.extraListeners[k] = ln
+		s.extraPorts[k] = port
+		s.wg.Add(1)
+		go s.acceptLoop(ln, s.handleMTProtoConn)
+	}
 }
 
 // ResetPool clears standby WebSocket connections after a network/TUN transition.
@@ -270,7 +371,9 @@ func (s *Server) SetSecret(parsed ParsedSecret) {
 			}
 		}
 	}
+	extrasCopy := append([]ParsedSecret(nil), s.extraSecs...)
 	s.secretMu.Unlock()
+	s.syncExtraListeners(extrasCopy)
 }
 
 // SetKeyring updates both the primary secret and the extra secret list atomically.
@@ -282,6 +385,7 @@ func (s *Server) SetKeyring(primary ParsedSecret, extras []ParsedSecret) {
 	s.secret = primary
 	s.extraSecs = append([]ParsedSecret(nil), extras...)
 	s.secretMu.Unlock()
+	s.syncExtraListeners(extras)
 }
 
 // Stats returns a snapshot of current counters and one-tap connect deep links.

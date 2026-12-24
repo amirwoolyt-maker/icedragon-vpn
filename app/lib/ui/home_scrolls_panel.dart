@@ -546,7 +546,10 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
     }
   }
 
-  Future<void> _connectAndOpenTgProxy({String? customLink}) async {
+  Future<void> _connectAndOpenTgProxy({
+    String? customLink,
+    String? entrySecret,
+  }) async {
     if (_connectingTg) return;
     setState(() => _connectingTg = true);
     try {
@@ -592,6 +595,17 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
       }
 
       var link = customLink ?? '';
+      if (entrySecret != null &&
+          entrySecret.isNotEmpty &&
+          _tgStatus != null) {
+        for (final entry in _tgStatus!.proxies) {
+          if (entry.secret.toLowerCase() == entrySecret.toLowerCase() &&
+              entry.tgLink.isNotEmpty) {
+            link = entry.tgLink;
+            break;
+          }
+        }
+      }
       if (link.isEmpty) {
         final latestStats = widget.core.status?.telegramProxy ?? _tgStatus?.stats;
         if (_tgStatus != null && _tgStatus!.proxies.isNotEmpty) {
@@ -1671,7 +1685,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
           key: const Key('proxy_submode_browser'),
           isConnected: isBrowserConnected,
           isStaged: stagedSub == 'browser_extension',
-          accentColor: c.crimsonAccent,
+          accentColor: isBrowserConnected ? c.emeraldActive : c.crimsonAccent,
           onTap: () {
             widget.settings.update(stagedProxySubMode: 'browser_extension');
             _notifyStaged(
@@ -1796,7 +1810,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
           key: const Key('proxy_submode_telegram'),
           isConnected: isTgConnected,
           isStaged: stagedSub == 'telegram',
-          accentColor: c.crimsonAccent,
+          accentColor: isTgConnected ? c.emeraldActive : c.crimsonAccent,
           onTap: () {
             widget.settings.update(stagedProxySubMode: 'telegram');
             _notifyStaged(
@@ -1814,12 +1828,15 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                     AchaemenidSymbolBadge(
                       symbol: AchaemenidSymbol.simurgh,
                       size: 30,
-                      color: c.crimsonAccent,
-                      backgroundColor: c.crimsonAccent.withValues(alpha: 0.12),
+                      color: isTgConnected ? c.emeraldActive : c.crimsonAccent,
+                      backgroundColor: (isTgConnected ? c.emeraldActive : c.crimsonAccent).withValues(alpha: 0.12),
                       borderColor: c.stoneBorder,
                     )
                   else
-                    Icon(Icons.send_rounded, color: c.crimsonAccent),
+                    Icon(
+                      Icons.send_rounded,
+                      color: isTgConnected ? c.emeraldActive : c.crimsonAccent,
+                    ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1973,17 +1990,28 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                isFa
-                                    ? 'پروکسی ${idx + 1} · ${tgEntries[idx].label}'
-                                    : 'Proxy ${idx + 1} · ${tgEntries[idx].label}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.2,
-                                  fontWeight: FontWeight.w700,
-                                  color: entryLocked ? c.textMuted : c.textPrimary,
-                                ),
+                              child: Builder(
+                                builder: (context) {
+                                  final entryPort = Uri.tryParse(
+                                    tgEntries[idx].tgLink,
+                                  )?.queryParameters['port'];
+                                  final portSuffix =
+                                      (entryPort != null && entryPort.isNotEmpty)
+                                      ? ' · :$entryPort'
+                                      : '';
+                                  return Text(
+                                    isFa
+                                        ? 'پروکسی ${idx + 1} · ${tgEntries[idx].label}$portSuffix'
+                                        : 'Proxy ${idx + 1} · ${tgEntries[idx].label}$portSuffix',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.2,
+                                      fontWeight: FontWeight.w700,
+                                      color: entryLocked ? c.textMuted : c.textPrimary,
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                             if (entryLocked)
@@ -2092,6 +2120,7 @@ class _HomeScrollContentState extends State<HomeScrollContent> {
                                       if (!mounted) return;
                                       await _connectAndOpenTgProxy(
                                         customLink: tgEntries[idx].tgLink,
+                                        entrySecret: tgEntries[idx].secret,
                                       );
                                     },
                               child: Text(

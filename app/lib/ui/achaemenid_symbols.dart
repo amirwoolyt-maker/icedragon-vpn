@@ -938,8 +938,11 @@ class PersepolisMerlonFriezePainter extends CustomPainter {
         ..lineTo(x + 28, yOf(0.08))
         ..lineTo(x + unit, yOf(0.08));
     }
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.drawPath(path, fill);
     canvas.drawPath(path, p);
+    canvas.restore();
   }
 
   @override

@@ -33,14 +33,20 @@ void main() {
       expect(saved.announcementAcknowledged, {'sample': 1});
     },
   );
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Ignore transient Windows file locks on temp dir cleanup.
+    }
+  });
 
   test('defaults without a file', () async {
     final s = await AppSettings.load(dir.path);
     expect(s.language, '');
     expect(s.locale, isNull);
     expect(s.themeMode, ThemeMode.system);
-    expect(s.designTheme, AppDesignTheme.original);
+    expect(s.designTheme, AppDesignTheme.achaemenid);
     expect(s.closeAction, CloseAction.ask);
     expect(s.signInMethod, SignInMethod.api);
     expect(s.firstRun, isTrue);
@@ -105,7 +111,7 @@ void main() {
     final s = await AppSettings.load(dir.path);
     expect(s.language, '');
     expect(s.themeMode, ThemeMode.system);
-    expect(s.designTheme, AppDesignTheme.original);
+    expect(s.designTheme, AppDesignTheme.achaemenid);
     expect(s.closeAction, CloseAction.ask);
     expect(s.signInMethod, SignInMethod.api);
   });

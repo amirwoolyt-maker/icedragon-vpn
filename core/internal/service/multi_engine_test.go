@@ -357,4 +357,21 @@ func TestDaemonTGProxyProfilesSmartDNSAndAPIEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), qrPayload) {
 		t.Fatalf("POST /api/qr/decode failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
+
+	// Verify each Telegram proxy entry gets its own distinct port (1443, 1444, ...).
+	entries := buildTGProxyEntries(
+		"127.0.0.1:1443",
+		"",
+		"dd00000000000000000000000000000001",
+		[]string{"dd00000000000000000000000000000002", "dd00000000000000000000000000000003"},
+	)
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 mtproto entries, got %d", len(entries))
+	}
+	if entries[0].Port != 1443 || entries[1].Port != 1444 || entries[2].Port != 1445 {
+		t.Fatalf("expected distinct ports 1443/1444/1445, got %d/%d/%d", entries[0].Port, entries[1].Port, entries[2].Port)
+	}
+	if !strings.Contains(entries[1].TGLink, "port=1444") || !strings.Contains(entries[2].TGLink, "port=1445") {
+		t.Fatalf("expected distinct ports in tg_link, got %q and %q", entries[1].TGLink, entries[2].TGLink)
+	}
 }

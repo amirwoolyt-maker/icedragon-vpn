@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">هخامنش وی پی ان</string>
     <string name="notification_channel">VPN</string>
     <string name="notification_connecting">در حال اتصال…</string>
     <string name="notification_no_network">اتصال اینترنت برقرار نیست</string>
@@ -15,6 +16,6 @@
     <string name="widget_status_off">خاموش · لمس برای اتصال</string>
     <string name="widget_status_connecting">در حال اتصال…</string>
     <string name="widget_status_connected">متصل</string>
-    <string name="quick_tile_vpn">IceDragon VPN</string>
-    <string name="quick_tile_dns">IceDragon DNS</string>
+    <string name="quick_tile_vpn">هخامنش وی پی ان</string>
+    <string name="quick_tile_dns">هخامنش DNS</string>
 </resources>

@@ -71,12 +71,17 @@ type tgProxyEntryView struct {
 	Kind      string `json:"kind"` // "faketls" | "padded" | "socks5"
 	Secret    string `json:"secret,omitempty"`
 	TLSDomain string `json:"tls_domain,omitempty"`
+	Port      int    `json:"port,omitempty"`
 	TGLink    string `json:"tg_link"`
 	TMeLink   string `json:"tme_link,omitempty"`
 	Primary   bool   `json:"primary"`
 }
 
 func buildTGProxyEntries(mtListen, socksListen, primarySecret string, extras []string) []tgProxyEntryView {
+	return buildTGProxyEntriesWithPorts(mtListen, socksListen, primarySecret, extras, nil)
+}
+
+func buildTGProxyEntriesWithPorts(mtListen, socksListen, primarySecret string, extras []string, liveSrv *tgproxy.Server) []tgProxyEntryView {
 	mtHost, mtPort := "127.0.0.1", 1443
 	if h, pStr, err := net.SplitHostPort(strings.TrimSpace(mtListen)); err == nil {
 		if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
@@ -88,6 +93,7 @@ func buildTGProxyEntries(mtListen, socksListen, primarySecret string, extras []s
 	}
 	var out []tgProxyEntryView
 	seen := make(map[string]struct{})
+	mtIdx := 0
 	addSecret := func(sec string, isPrimary bool) {
 		sec = strings.TrimSpace(sec)
 		if sec == "" || tgproxy.IsPlaceholderSecret(sec) {
@@ -115,14 +121,22 @@ func buildTGProxyEntries(mtListen, socksListen, primarySecret string, extras []s
 			kind = "plain"
 			label = "MTProto"
 		}
+		entryPort := mtPort + mtIdx
+		if liveSrv != nil {
+			if p := liveSrv.PortForSecret(parsed.Hex); p > 0 {
+				entryPort = p
+			}
+		}
+		mtIdx++
 		out = append(out, tgProxyEntryView{
 			ID:        key[:min(12, len(key))],
 			Label:     label,
 			Kind:      kind,
 			Secret:    parsed.Hex,
 			TLSDomain: parsed.TLSDomain,
-			TGLink:    tgproxy.BuildTGProxyLink(mtHost, mtPort, parsed.Hex),
-			TMeLink:   tgproxy.BuildTMeProxyLink(mtHost, mtPort, parsed.Hex),
+			Port:      entryPort,
+			TGLink:    tgproxy.BuildTGProxyLink(mtHost, entryPort, parsed.Hex),
+			TMeLink:   tgproxy.BuildTMeProxyLink(mtHost, entryPort, parsed.Hex),
 			Primary:   isPrimary,
 		})
 	}
@@ -283,11 +297,16 @@ func (s *dashboardServer) handleTGProxyStatus(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
-	proxies := buildTGProxyEntries(
+	var liveSrv *tgproxy.Server
+	if eng != nil && eng.tgSrv != nil {
+		liveSrv = eng.tgSrv
+	}
+	proxies := buildTGProxyEntriesWithPorts(
 		stats.ListenAddr,
 		stats.SocksListenAddr,
 		cfg.TelegramProxy.Secret,
 		cfg.TelegramProxy.ExtraSecrets,
+		liveSrv,
 	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config":         cfg.TelegramProxy,
@@ -412,11 +431,13 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 	if socksListen == "" {
 		socksListen = config.DefaultTGSocksListen
 	}
+	var liveSrv *tgproxy.Server
 	var mtLink, tmeLink, socksLink string
 	if eng := s.d.currentEngine(); eng != nil && eng.tgSrv != nil {
 		st := eng.tgSrv.Stats()
 		listen, socksListen = st.ListenAddr, st.SocksListenAddr
 		mtLink, tmeLink, socksLink = st.MTProtoLink, st.TMeLink, st.SocksLink
+		liveSrv = eng.tgSrv
 	} else {
 		if h, pStr, err := net.SplitHostPort(listen); err == nil {
 			if p, err := strconv.Atoi(pStr); err == nil {
@@ -436,7 +457,7 @@ func (s *dashboardServer) handleTGProxySecret(w http.ResponseWriter, r *http.Req
 		"mtproto_link": mtLink,
 		"tme_link":     tmeLink,
 		"socks_link":   socksLink,
-		"proxies":      buildTGProxyEntries(listen, socksListen, cfg.TelegramProxy.Secret, cfg.TelegramProxy.ExtraSecrets),
+		"proxies":      buildTGProxyEntriesWithPorts(listen, socksListen, cfg.TelegramProxy.Secret, cfg.TelegramProxy.ExtraSecrets, liveSrv),
 	})
 }
 

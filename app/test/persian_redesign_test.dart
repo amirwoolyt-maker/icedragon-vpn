@@ -380,27 +380,27 @@ void main() {
         pollInterval: const Duration(hours: 1),
       );
 
-      expect(settings.designTheme, AppDesignTheme.original);
+      expect(settings.designTheme, AppDesignTheme.achaemenid);
 
       await tester.pumpWidget(VpnApp(core: core, settings: settings));
       core.start();
       await tester.pumpAndSettle();
 
       final orb = find.byKey(const Key('power_orb_area'));
-      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
-
-      // Toggle to Ancient Persia 2500y design via Settings (kept clean out of Home top bar)
-      settings.update(designTheme: AppDesignTheme.achaemenid);
-      await tester.pumpAndSettle();
-      expect(settings.designTheme, AppDesignTheme.achaemenid);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
-      expect(tester.takeException(), isNull);
 
-      // Toggle back to Original IceDragon design
+      // Toggle to Original classic design via Settings (kept clean out of Home top bar)
       settings.update(designTheme: AppDesignTheme.original);
       await tester.pumpAndSettle();
       expect(settings.designTheme, AppDesignTheme.original);
       expect(PersianColors.of(tester.element(orb)).isAchaemenid, isFalse);
+      expect(tester.takeException(), isNull);
+
+      // Toggle back to Ancient Persia 2500y default design
+      settings.update(designTheme: AppDesignTheme.achaemenid);
+      await tester.pumpAndSettle();
+      expect(settings.designTheme, AppDesignTheme.achaemenid);
+      expect(PersianColors.of(tester.element(orb)).isAchaemenid, isTrue);
       expect(tester.takeException(), isNull);
 
       // Verify Telegram Proxy card exposes clean 1-button direct Connect & New Proxy builder
@@ -469,6 +469,16 @@ void main() {
       // TelegramProxySettingsPanel should never fabricate a fallback link from
       // the legacy all-zero placeholder secret when core stats haven't provided one.
       final api = FakeApi();
+      api.accountsJson.add({
+        'id': 'moz-3',
+        'email': 'third@example.com',
+        'state': 'ready',
+        'active': false,
+        'devices': [],
+        'devices_max': 5,
+        'traffic_used_bytes': 0,
+        'traffic_limit_bytes': 0,
+      });
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
@@ -726,6 +736,16 @@ void main() {
 
       // 3. Windscribe tab allows unlimited Free/Pro accounts and 1-click switching
       final api = FakeApi();
+      api.accountsJson.add({
+        'id': 'moz-3',
+        'email': 'third@example.com',
+        'state': 'ready',
+        'active': false,
+        'devices': [],
+        'devices_max': 5,
+        'traffic_used_bytes': 0,
+        'traffic_limit_bytes': 0,
+      });
       final settings = AppSettings()
         ..language = 'fa'
         ..showTutorialOnStart = false;
@@ -846,6 +866,16 @@ void main() {
     'Custom timer minutes, Mozilla Free 2-account limit, and ProPage comparison/coin options work cleanly',
     (tester) async {
       final api = FakeApi();
+      api.accountsJson.add({
+        'id': 'moz-3',
+        'email': 'third@example.com',
+        'state': 'ready',
+        'active': false,
+        'devices': [],
+        'devices_max': 5,
+        'traffic_used_bytes': 0,
+        'traffic_limit_bytes': 0,
+      });
       final settings = AppSettings()
         ..language = 'fa'
         ..proActive = true
@@ -912,7 +942,7 @@ void main() {
       );
       ConnectionTimerManager.cancel(settings);
 
-      // 3rd Mozilla account on Free triggers mozilla_limit_dialog
+      // 4th Mozilla account on Free triggers mozilla_limit_dialog (free limit is 3)
       await tester.tap(find.byKey(const Key('try_add_moz_btn')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('mozilla_limit_dialog')), findsOneWidget);
