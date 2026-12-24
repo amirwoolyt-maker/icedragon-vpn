@@ -24,7 +24,6 @@ type dohEndpoint struct {
 var defaultDOHEndpoints = []dohEndpoint{
 	{ip: "1.1.1.1", sni: "cloudflare-dns.com", url: "https://cloudflare-dns.com/dns-query"},
 	{ip: "8.8.8.8", sni: "dns.google", url: "https://dns.google/resolve"},
-	{ip: "9.9.9.9", sni: "dns.quad9.net", url: "https://dns.quad9.net:5053/dns-query"},
 }
 
 // LookupA resolves IPv4 A records for host via encrypted DNS-over-HTTPS
@@ -53,7 +52,7 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 					if err != nil {
 						return nil, err
 					}
-					tc := tls.Client(raw, &tls.Config{ServerName: ep.sni, MinVersion: tls.VersionTLS12})
+					tc := tls.Client(WrapWithMode(raw, Record), &tls.Config{ServerName: ep.sni, MinVersion: tls.VersionTLS12})
 					if err := tc.HandshakeContext(dctx); err != nil {
 						_ = raw.Close()
 						return nil, err
@@ -92,6 +91,7 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 		}
 		decErr := json.NewDecoder(resp.Body).Decode(&doc)
 		_ = resp.Body.Close()
+		c.CloseIdleConnections()
 		cancel()
 		if decErr != nil {
 			lastErr = decErr
@@ -114,14 +114,14 @@ func LookupA(ctx context.Context, host string) ([]string, error) {
 	return nil, lastErr
 }
 
-// DialTLSWithSplit connects to connectAddr, wraps with ClientHello SNI
+// DialTLSWithSplit connects to connectAddr, wraps with ClientHello record-layer
 // splitting, and completes a verified TLS handshake for serverName outside TUN.
 func DialTLSWithSplit(ctx context.Context, connectAddr, serverName string) (net.Conn, error) {
 	raw, err := egress.ClientDialer(5*time.Second).DialContext(ctx, "tcp", connectAddr)
 	if err != nil {
 		return nil, err
 	}
-	tc := tls.Client(WrapWithMode(raw, SNI), &tls.Config{
+	tc := tls.Client(WrapWithMode(raw, Record), &tls.Config{
 		ServerName: serverName,
 		MinVersion: tls.VersionTLS12,
 	})

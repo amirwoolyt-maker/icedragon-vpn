@@ -13,8 +13,10 @@ import (
 	"encoding/asn1"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -588,5 +590,176 @@ func TestClientHandleRekeyChildWithAndWithoutPFS(t *testing.T) {
 	// Deleting IKE SA must be fatal.
 	if _, fatal := ct.handleDelete([]payload{deleteIKEPayload()}); !fatal {
 		t.Fatal("expected Delete(IKE) to be fatal")
+	}
+}
+
+func TestHandleRekeyChildTruncatedPayloadDoesNotPanic(t *testing.T) {
+	suite := ikeSuite{encrID: encrAESGCM16, encrKeyLen: 36, aead: true, prfID: prfHMACSHA384, prfLen: 48, icvLen: 16, dhGroup: dhECP256}
+	esp := espSuite{encrID: encrAESGCM16, encrKeyLen: 36, aead: true, icvLen: 16}
+	ni := bytes.Repeat([]byte{0x01}, 32)
+	nr := bytes.Repeat([]byte{0x02}, 32)
+	keys := deriveIKEKeysWithSuite(suite, ni, nr, bytes.Repeat([]byte{0x03}, 32), 1, 2)
+	mat := deriveESPKeysWithSuite(keys, suite.prfID, esp, nil, ni, nr)
+	ct := &clientTransport{
+		ikeSuite: suite,
+		keys:     keys,
+		esp:      newInitiatorESPWithSuite(0x1111, 0x2222, esp, mat),
+		assigned: net.IPv4(10, 0, 0, 5),
+	}
+	// Truncated REKEY_SA notify payloads (4..7 bytes) must not panic.
+	for _, length := range []int{4, 5, 6, 7} {
+		raw := make([]byte, length)
+		raw[0] = protocolESP
+		raw[1] = 4
+		raw[2] = byte(notifyRekeySA >> 8)
+		raw[3] = byte(notifyRekeySA & 0xff)
+		resp := ct.handleRekeyChild([]payload{{typeID: payloadNotify, data: raw}})
+		kind, _, ok := notifyType(resp[0])
+		if !ok || kind != notifyNoAdditionalSAs {
+			t.Fatalf("len=%d: expected NO_ADDITIONAL_SAS, got ok=%v kind=%d", length, ok, kind)
+		}
+	}
+}
+
+func TestHandshakeCookieRetryAndECP256First(t *testing.T) {
+	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	srvAddr := pc.LocalAddr().(*net.UDPAddr)
+
+	wantCookie := []byte("icedragon-stateless-cookie-42")
+	var reqCount int
+	var firstSPI, secondSPI uint64
+	var sawCookieFirst bool
+	var sawFallbackGroups bool
+	errCh := make(chan error, 1)
+
+	go func() {
+		defer close(errCh)
+		buf := make([]byte, 65535)
+		for i := 0; i < 3; i++ {
+			_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+			n, from, rerr := pc.ReadFromUDP(buf)
+			if rerr != nil {
+				errCh <- rerr
+				return
+			}
+			wire := buf[:n]
+			hdr, perr := parseIKEHeader(wire)
+			if perr != nil {
+				errCh <- perr
+				return
+			}
+			pls, perr := parseMessagePayloads(wire, hdr)
+			if perr != nil {
+				errCh <- perr
+				return
+			}
+			reqCount++
+			switch i {
+			case 0:
+				firstSPI = hdr.initiatorSPI
+				sa, ok := firstPayload(pls, payloadSA)
+				if !ok {
+					errCh <- errors.New("missing SA payload on first init")
+					return
+				}
+				if _, ok := selectIKESuite(sa.data, dhECP256); !ok {
+					errCh <- errors.New("expected ECP-256 proposal on first init")
+					return
+				}
+				if _, ok := selectIKESuite(sa.data, dhMODP3072); ok {
+					errCh <- errors.New("expected ECP-256 alone on first init, but MODP-3072 was also proposed")
+					return
+				}
+				cookieResp, _ := marshalMessage(ikeHeader{
+					initiatorSPI: hdr.initiatorSPI,
+					exchange:     exchangeIKEInit,
+					flags:        flagResponse,
+				}, []payload{notifyPayload(notifyCookie, wantCookie)})
+				_, _ = pc.WriteToUDP(cookieResp, from)
+			case 1:
+				secondSPI = hdr.initiatorSPI
+				if len(pls) > 0 {
+					if kind, data, ok := notifyType(pls[0]); ok && kind == notifyCookie && bytes.Equal(data, wantCookie) {
+						sawCookieFirst = true
+					}
+				}
+				// Reply with NO_PROPOSAL_CHOSEN and a non-zero responderSPI to verify
+				// fallback to the full DH group list runs for non-zero SPIs too.
+				rejResp, _ := marshalMessage(ikeHeader{
+					initiatorSPI: hdr.initiatorSPI,
+					responderSPI: 0x0102030405060708,
+					exchange:     exchangeIKEInit,
+					flags:        flagResponse,
+				}, []payload{notifyPayload(notifyNoProposalChosen, nil)})
+				_, _ = pc.WriteToUDP(rejResp, from)
+			case 2:
+				sa, ok := firstPayload(pls, payloadSA)
+				if !ok {
+					errCh <- errors.New("missing SA payload on fallback init")
+					return
+				}
+				if _, ok := selectIKESuite(sa.data, dhMODP3072); ok {
+					sawFallbackGroups = true
+				}
+				rejResp, _ := marshalMessage(ikeHeader{
+					initiatorSPI: hdr.initiatorSPI,
+					responderSPI: 0x0102030405060708,
+					exchange:     exchangeIKEInit,
+					flags:        flagResponse,
+				}, []payload{notifyPayload(notifyNoProposalChosen, nil)})
+				_, _ = pc.WriteToUDP(rejResp, from)
+			}
+		}
+	}()
+
+	settings, err := resolveClientSettings(context.Background(), Config{
+		Server:                    "127.0.0.1",
+		IKEPort:                   srvAddr.Port,
+		NATTPort:                  srvAddr.Port,
+		LocalID:                   "a",
+		RemoteID:                  "b",
+		PSK:                       "secret",
+		DisableForceEncapsulation: true,
+		Timeout:                   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cliConn.Close()
+	ct := &clientTransport{
+		settings: settings,
+		conn:     cliConn,
+		localIP:  net.IPv4(127, 0, 0, 1),
+		ikeSuite: defaultIKESuite(),
+		done:     make(chan error, 1),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, _, herr := ct.handshake(ctx)
+	if rerr := <-errCh; rerr != nil {
+		t.Fatalf("mock responder error: %v", rerr)
+	}
+	if reqCount != 3 {
+		t.Fatalf("expected 3 IKE_SA_INIT packets (initial + cookie retry + fallback), got %d", reqCount)
+	}
+	if firstSPI != secondSPI {
+		t.Fatalf("expected cookie retry to keep initiator SPI (%#x != %#x)", firstSPI, secondSPI)
+	}
+	if !sawCookieFirst {
+		t.Fatal("expected COOKIE notify as the FIRST payload on retry per RFC 7296 §2.6")
+	}
+	if !sawFallbackGroups {
+		t.Fatal("expected fallback IKE_SA_INIT with full DH group list after NO_PROPOSAL_CHOSEN with non-zero responderSPI")
+	}
+	if herr == nil || !strings.Contains(herr.Error(), "cryptographic proposal") {
+		t.Fatalf("expected final NO_PROPOSAL_CHOSEN after fallback retry, got: %v", herr)
 	}
 }

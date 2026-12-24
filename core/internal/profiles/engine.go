@@ -1051,7 +1051,7 @@ func BatchPingSubset(ctx context.Context, list []Profile, targetIDs []string, pr
 			}
 			defer func() { <-sem }()
 			rtt := pingProfileInternal(ctx, out[idx], probeURL, true)
-			if rtt <= 0 && out[idx].Protocol == ProtoWARP {
+			if rtt <= 0 && out[idx].Protocol == ProtoWARP && out[idx].MASQUE == nil {
 				for _, altPort := range warpFallbackPorts {
 					if altPort == out[idx].Port {
 						continue

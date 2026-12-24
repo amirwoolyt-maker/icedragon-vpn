@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -48,6 +49,24 @@ func (d *osDirectDialer) ListenPacket(ctx context.Context, _ M.Socksaddr) (net.P
 
 var _ N.Dialer = (*osDirectDialer)(nil)
 
+// Windows RASDIALPARAMSW uses #pragma pack(4) (ras.h):
+//
+//	   0: DWORD     dwSize                (4)
+//	   4: WCHAR     szEntryName[257]      (514)
+//	 518: WCHAR     szPhoneNumber[129]    (258)
+//	 776: WCHAR     szCallbackNumber[129] (258)
+//	1034: WCHAR     szUserName[257]       (514)
+//	1548: WCHAR     szPassword[257]       (514)
+//	2062: WCHAR     szDomain[16]          (32)
+//	2094: [2]byte   padding (align 4)
+//	2096: DWORD     dwSubEntry            (4)
+//	2100: ULONG_PTR dwCallbackId          (8 on amd64/arm64, 4 on 386)
+//	2108/2104: DWORD dwIfIndex            (4)
+//	2112/2108: PWSTR szEncPassword        (8 on amd64/arm64, 4 on 386)
+//
+// Total size: 2120 bytes on 64-bit Windows, 2112 bytes on 32-bit Windows.
+// Using byte arrays for pointer-sized fields prevents Go's 8-byte alignment
+// from inflating sizeof(rasDialParams) to 2128 (which fails with RAS error 632).
 type rasDialParams struct {
 	Size              uint32
 	EntryName         [257]uint16
@@ -56,10 +75,11 @@ type rasDialParams struct {
 	Username          [257]uint16
 	Password          [257]uint16
 	Domain            [16]uint16
+	_                 [2]byte
 	SubEntry          uint32
-	CallbackID        uintptr
+	CallbackID        [unsafe.Sizeof(uintptr(0))]byte
 	InterfaceIndex    uint32
-	EncryptedPassword *uint16
+	EncryptedPassword [unsafe.Sizeof(uintptr(0))]byte
 }
 
 var rasSetEntryDialParams = syscall.NewLazyDLL("rasapi32.dll").NewProc("RasSetEntryDialParamsW")
@@ -116,6 +136,26 @@ func startIKEv2Engine(ctx context.Context, p Profile, opts EngineOptions) (*Engi
 	}
 	if strings.TrimSpace(p.IKEv2.Username) == "" || strings.TrimSpace(p.IKEv2.Password) == "" {
 		return nil, fmt.Errorf("profiles: missing Windscribe IKEv2 credentials")
+	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		// Fail fast if another active TUN with fake-IP DNS (198.18.0.0/15) is
+		// intercepting lookups for the IKEv2 server hostname.
+		checkCtx, checkCancel := context.WithTimeout(ctx, 2*time.Second)
+		addrs, lookupErr := net.DefaultResolver.LookupNetIP(checkCtx, "ip4", host)
+		checkCancel()
+		if lookupErr == nil && len(addrs) > 0 {
+			fakePrefix := netip.MustParsePrefix("198.18.0.0/15")
+			allFake := true
+			for _, a := range addrs {
+				if !fakePrefix.Contains(a.Unmap()) {
+					allFake = false
+					break
+				}
+			}
+			if allFake {
+				return nil, fmt.Errorf("profiles: DNS for %s resolved to fake-IP %s from another active VPN/TUN — disable the other TUN before starting Windows IKEv2", host, addrs[0].Unmap())
+			}
+		}
 	}
 	cleanupScript := fmt.Sprintf(`
 $ErrorActionPreference = 'SilentlyContinue'

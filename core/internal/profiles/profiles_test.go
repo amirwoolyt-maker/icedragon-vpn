@@ -245,6 +245,41 @@ func TestWARPRegistrationSubscriptionAndAutoPilot(t *testing.T) {
 	}
 }
 
+func TestAutoPilotPrefersRecordOverSNIAndKeepsPort443(t *testing.T) {
+	if got, port := selectAutoPilotRecommendation(false, true, true, true); got != "record" || port != 443 {
+		t.Fatalf("got (%q, %d), want (record, 443)", got, port)
+	}
+	if got, port := selectAutoPilotRecommendation(false, true, false, true); got != "record" || port != 443 {
+		t.Fatalf("record-only got (%q, %d), want (record, 443)", got, port)
+	}
+	if got, port := selectAutoPilotRecommendation(false, false, true, true); got != "sni" || port != 443 {
+		t.Fatalf("sni-only got (%q, %d), want (sni, 443)", got, port)
+	}
+	if got, port := selectAutoPilotRecommendation(true, true, true, true); got != "off" || port != 443 {
+		t.Fatalf("direct-ok got (%q, %d), want (off, 443)", got, port)
+	}
+	if got, port := selectAutoPilotRecommendation(false, false, false, true); got != "off" || port != 80 {
+		t.Fatalf("all-tls-failed got (%q, %d), want (off, 80)", got, port)
+	}
+
+	// Verify probeAutoPilotDoH rejects non-2xx HTTP status (e.g. 404/415) and accepts 200.
+	badDoH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+	}))
+	defer badDoH.Close()
+	if rtt, err := probeAutoPilotDoH(context.Background(), badDoH.Client(), badDoH.URL); err == nil || rtt >= 0 {
+		t.Fatalf("expected non-2xx DoH to fail, got rtt=%d err=%v", rtt, err)
+	}
+	okDoH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"Status":0}`))
+	}))
+	defer okDoH.Close()
+	if rtt, err := probeAutoPilotDoH(context.Background(), okDoH.Client(), okDoH.URL); err != nil || rtt < 0 {
+		t.Fatalf("expected HTTP 200 DoH to succeed, got rtt=%d err=%v", rtt, err)
+	}
+}
+
 func TestSingBoxEngineEndToEndShadowsocksLoopback(t *testing.T) {
 	// Start a local HTTP target behind our loopback sing-box Shadowsocks server.
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

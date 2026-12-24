@@ -124,7 +124,8 @@ func resolveClientSettings(ctx context.Context, config Config) (clientSettings, 
 	if passwordAuth && !config.SkipVerify && serverName == "" {
 		return clientSettings{}, errors.New("ikev2: ServerName is required when RemoteID is not an IPv4 or FQDN identity")
 	}
-	groups := []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
+	// Propose ECP-256 alone first; clientTransport.handshake falls back on INVALID_KE / NO_PROPOSAL_CHOSEN.
+	groups := []uint16{dhECP256}
 	if config.AllowLegacyMODP1024 {
 		groups = []uint16{dhMODP1024}
 	}

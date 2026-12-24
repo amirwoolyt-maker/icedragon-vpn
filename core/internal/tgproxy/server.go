@@ -121,7 +121,7 @@ func Start(parent context.Context, cfg Config) (*Server, error) {
 		}
 	}
 	if cfg.TLSSplitMode == "" {
-		cfg.TLSSplitMode = hellosplit.SNI
+		cfg.TLSSplitMode = hellosplit.Record
 	}
 
 	mtLn, err := net.Listen("tcp", cfg.ListenAddr)

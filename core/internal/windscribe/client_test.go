@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -234,9 +235,9 @@ func TestLoginServerListAndMultiAccountSwitch(t *testing.T) {
 		t.Fatalf("expected decoded IKEv2 creds, got user=%q pass=%q", freeAcc.IKEv2Username, freeAcc.IKEv2Password)
 	}
 
-	// Protocol switching (IKEv2-500 must use dns_hostname SAN, never raw ovpn_x509)
+	// Protocol switching (IKEv2-500 must use per-node host identity, never generic region loc.dns_hostname or raw ovpn_x509)
 	ikeProfs := BuildProfilesForProtocol(freeAcc, ProtocolIKEv2, 500)
-	if len(ikeProfs) != 1 || ikeProfs[0].Protocol != profiles.ProtoIKEv2 || ikeProfs[0].Port != 500 || ikeProfs[0].Server != "de-001.windscribe.com" {
+	if len(ikeProfs) != 1 || ikeProfs[0].Protocol != profiles.ProtoIKEv2 || ikeProfs[0].Port != 500 || ikeProfs[0].Server != "fra-12-ike.windscribe.com" {
 		t.Fatalf("unexpected IKEv2 profiles: %+v", ikeProfs)
 	}
 	ovProfs := BuildProfilesForProtocol(freeAcc, ProtocolOpenVPNTCP, 443)
@@ -360,10 +361,10 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 	if got := ikeRemoteHostname(legacy); got != "osl-169-ike.windscribe.com" {
 		t.Fatalf("ikeRemoteHostname(legacy) = %q, want osl-169-ike.windscribe.com", got)
 	}
-	withDNS := legacy
-	withDNS.DNSHostname = "no-016.windscribe.com"
-	if got := ikeRemoteHostname(withDNS); got != "no-016.windscribe.com" {
-		t.Fatalf("ikeRemoteHostname(withDNS) = %q, want no-016.windscribe.com", got)
+	withRegionDNS := legacy
+	withRegionDNS.DNSHostname = "no.windscribe.com" // legacy cached loc.dns_hostname must NOT override node hostname
+	if got := ikeRemoteHostname(withRegionDNS); got != "osl-169-ike.windscribe.com" {
+		t.Fatalf("ikeRemoteHostname(withRegionDNS) = %q, want osl-169-ike.windscribe.com", got)
 	}
 
 	// BuildProfilesForProtocol must strictly exclude ProOnly cached nodes on Free accounts.
@@ -374,12 +375,12 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 		IKEv2Username: "u",
 		IKEv2Password: "p",
 		Nodes: []ServerNode{
-			withDNS,
+			withRegionDNS,
 			{Hostname: "tyo-01.windscribe.com", DNSHostname: "jp-001.windscribe.com", IP: "198.51.100.20", Country: "JP", Location: "Japan", ProOnly: true},
 		},
 	}
 	profs := BuildProfilesForProtocol(freeAcc, ProtocolIKEv2, 9999)
-	if len(profs) != 1 || profs[0].CountryCode != "NO" || profs[0].Port != 500 || profs[0].Server != "no-016.windscribe.com" {
+	if len(profs) != 1 || profs[0].CountryCode != "NO" || profs[0].Port != 500 || profs[0].Server != "osl-169-ike.windscribe.com" {
 		t.Fatalf("expected only unlocked NO node normalized to IKEv2:500, got %+v", profs)
 	}
 
@@ -423,12 +424,12 @@ func TestIKEv2HostnameFallbackFreeTierPortsAndProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchLocations failed: %v", err)
 	}
-	if len(nodes) != 1 || nodes[0].City != "Oslo" || nodes[0].DNSHostname != "no-016.windscribe.com" {
-		t.Fatalf("expected only unlocked healthy Oslo node, got %+v", nodes)
+	if len(nodes) != 1 || nodes[0].City != "Oslo" || nodes[0].DNSHostname != "" {
+		t.Fatalf("expected only unlocked healthy Oslo node without region-level DNSHostname, got %+v", nodes)
 	}
 
 	// ProbeProtocols ranks fastest reachable (protocol, port) first.
-	report := ProbeProtocols(context.Background(), freeAcc, withDNS, func(_ context.Context, p profiles.Profile) int {
+	report := ProbeProtocols(context.Background(), freeAcc, withRegionDNS, func(_ context.Context, p profiles.Profile) int {
 		if p.Protocol == profiles.ProtoIKEv2 && p.Port == 500 {
 			return 42
 		}
@@ -556,4 +557,99 @@ func TestRefreshAccountPropagatesErrorsAndGuardsBrokenProfiles(t *testing.T) {
 	if ovProfs[0].OpenVPN.DataCiphersFallback != "AES-128-CBC" || ovProfs[0].OpenVPN.VerifyX509Name != "fra.windscribe.com" {
 		t.Fatalf("unexpected OpenVPN fallback/x509 fields: %+v", ovProfs[0].OpenVPN)
 	}
+}
+
+func TestMiamiSnowIKEv2HostnameAndProxyFallback(t *testing.T) {
+	// Real Windscribe /serverlist/mob-v2 structure for US East -> Miami Snow:
+	// loc.dns_hostname is region-level ("us-east.windscribe.com"), grp.dns_hostname is null,
+	// grp.ovpn_x509 is "mia-206.windscribe.com", and node.hostname is "us-east-188.whiskergalaxy.com".
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{
+			"name":"US East",
+			"country_code":"US",
+			"status":1,
+			"premium_only":0,
+			"dns_hostname":"us-east.windscribe.com",
+			"groups":[{
+				"city":"Miami",
+				"nick":"Snow",
+				"pro":0,
+				"wg_pubkey":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+				"wg_endpoint":"mia-206-wg.whiskergalaxy.com",
+				"ovpn_x509":"mia-206.windscribe.com",
+				"nodes":[{
+					"ip":"23.82.138.110",
+					"ip2":"23.108.49.33",
+					"ip3":"23.108.49.34",
+					"hostname":"us-east-188.whiskergalaxy.com"
+				}]
+			}]
+		}]}`))
+	}))
+	defer srv.Close()
+
+	cl := &Client{AssetsBase: srv.URL, HTTP: srv.Client()}
+	nodes, err := cl.FetchLocations(context.Background(), "default", false)
+	if err != nil {
+		t.Fatalf("FetchLocations(Miami Snow): %v", err)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected 1 node, got %+v", nodes)
+	}
+	if nodes[0].Hostname != "us-east-188.whiskergalaxy.com" || nodes[0].DNSHostname != "" {
+		t.Fatalf("expected per-node hostname without region DNSHostname, got %+v", nodes[0])
+	}
+
+	acc := Account{
+		ID:            "ws_miami",
+		Username:      "u",
+		IKEv2Username: "ike_u",
+		IKEv2Password: "ike_p",
+		Nodes:         nodes,
+	}
+	profs := BuildProfilesForProtocol(acc, ProtocolIKEv2, 500)
+	if len(profs) != 1 || profs[0].IKEv2 == nil {
+		t.Fatalf("expected 1 IKEv2 profile, got %+v", profs)
+	}
+	p := profs[0]
+	if p.Name != "Miami Snow" || p.Port != 500 {
+		t.Fatalf("expected UI name Miami Snow and port 500 preserved, got name=%q port=%d", p.Name, p.Port)
+	}
+	if p.Server != "us-east-188.whiskergalaxy.com" || p.IKEv2.RemoteHost != "us-east-188.whiskergalaxy.com" || p.IKEv2.RemoteIP != "23.82.138.110" {
+		t.Fatalf("unexpected Miami Snow IKEv2 identity: Server=%q RemoteHost=%q RemoteIP=%q", p.Server, p.IKEv2.RemoteHost, p.IKEv2.RemoteIP)
+	}
+
+	// Legacy cached node already carrying stale region loc.dns_hostname must ALSO resolve to node.Hostname.
+	cachedLegacy := nodes[0]
+	cachedLegacy.DNSHostname = "us-east.windscribe.com"
+	if got := ikeRemoteHostname(cachedLegacy); got != "us-east-188.whiskergalaxy.com" {
+		t.Fatalf("expected cached stale region DNSHostname ignored in favor of node.Hostname, got %q", got)
+	}
+
+	// Node with only ovpn_x509 fallback must derive -ike SAN cleanly.
+	x509Only := ServerNode{OVPNX509: "mia-206.windscribe.com"}
+	if got := ikeRemoteHostname(x509Only); got != "mia-206-ike.windscribe.com" {
+		t.Fatalf("expected mia-206-ike.windscribe.com from ovpn_x509 fallback, got %q", got)
+	}
+
+	// Proxy-backed client must fall back directly when local SOCKS5 proxy is unreachable.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadProxyAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	directTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"username":"fallback-ok"}}`))
+	}))
+	defer directTarget.Close()
+
+	proxyCl := NewClientWithProxyAuth(deadProxyAddr, "u", "p")
+	proxyCl.APIBase = directTarget.URL
+	resp, err := proxyCl.HTTP.Get(directTarget.URL)
+	if err != nil {
+		t.Fatalf("expected NewClientWithProxyAuth to fall back direct when proxy is dead, got err=%v", err)
+	}
+	_ = resp.Body.Close()
 }

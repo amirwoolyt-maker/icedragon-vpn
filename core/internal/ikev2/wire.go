@@ -951,7 +951,7 @@ func BuildProbeInit() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups := []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
+	groups := []uint16{dhECP256}
 	return marshalMessage(ikeHeader{
 		initiatorSPI: spi,
 		exchange:     exchangeIKEInit,

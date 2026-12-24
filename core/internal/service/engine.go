@@ -163,7 +163,8 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			}
 			return nil, err
 		}
-		useFrag := cfg.Network.HelloSplit != "" && cfg.Network.HelloSplit != hellosplit.Off
+		useFrag := (cfg.Network.HelloSplit != "" && cfg.Network.HelloSplit != hellosplit.Off) ||
+			prof.Protocol == profiles.ProtoMASQUE || prof.Protocol == profiles.ProtoWARP
 		profEng, err := profiles.StartEngine(context.Background(), prof, profiles.EngineOptions{
 			TLSFragment: useFrag,
 		})

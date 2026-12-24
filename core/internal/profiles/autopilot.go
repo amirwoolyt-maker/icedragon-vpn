@@ -3,12 +3,15 @@ package profiles
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
@@ -42,32 +45,50 @@ type AutoPilotHooks struct {
 	ProbeDoH func(ctx context.Context, rawURL string) (int, error)
 }
 
+func probeAutoPilotDoH(c context.Context, client *http.Client, rawURL string) (int, error) {
+	start := time.Now()
+	req, err := http.NewRequestWithContext(c, http.MethodGet, rawURL+"?name=telegram.org&type=A", nil)
+	if err != nil {
+		return -1, err
+	}
+	req.Header.Set("Accept", "application/dns-json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return -1, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return -1, fmt.Errorf("DoH HTTP %d", resp.StatusCode)
+	}
+	return int(time.Since(start).Milliseconds()), nil
+}
+
 // RunAutoPilot probes TCP 443/80 reachability, TLS HelloSplit compatibility,
 // Telegram Anycast CDN gateways, and DoH resolvers in parallel.
 func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) AutoPilotReport {
 	dialFn := hooks.DialTCP
 	if dialFn == nil {
-		d := &net.Dialer{Timeout: 3500 * time.Millisecond}
 		dialFn = func(c context.Context, addr string) (net.Conn, error) {
-			return d.DialContext(c, "tcp", addr)
+			return egress.ClientDialer(3500*time.Millisecond).DialContext(c, "tcp", addr)
 		}
 	}
 	dohFn := hooks.ProbeDoH
 	if dohFn == nil {
-		client := &http.Client{Timeout: 3500 * time.Millisecond}
+		client := &http.Client{
+			Timeout: 3500 * time.Millisecond,
+			Transport: &http.Transport{
+				DialContext: func(c context.Context, network, addr string) (net.Conn, error) {
+					conn, err := egress.ClientDialer(3500*time.Millisecond).DialContext(c, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
+				},
+			},
+		}
 		dohFn = func(c context.Context, rawURL string) (int, error) {
-			start := time.Now()
-			req, err := http.NewRequestWithContext(c, http.MethodGet, rawURL+"?name=telegram.org&type=A", nil)
-			if err != nil {
-				return -1, err
-			}
-			req.Header.Set("Accept", "application/dns-json")
-			resp, err := client.Do(req)
-			if err != nil {
-				return -1, err
-			}
-			_ = resp.Body.Close()
-			return int(time.Since(start).Milliseconds()), nil
+			return probeAutoPilotDoH(c, client, rawURL)
 		}
 	}
 
@@ -90,13 +111,10 @@ func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) 
 		mode string
 		host string
 	}
-	bestSplit := hellosplit.Off
-	bestSplitRTT := int(^uint(0) >> 1)
-
 	tlsVariants := []tlsTarget{
-		{name: "TLS 443 Direct", mode: hellosplit.Off, host: "cloudflare.com:443"},
-		{name: "TLS 443 HelloSplit SNI", mode: hellosplit.SNI, host: "cloudflare.com:443"},
-		{name: "TLS 443 HelloSplit Record", mode: hellosplit.Record, host: "cloudflare.com:443"},
+		{name: "TLS 443 Direct", mode: hellosplit.Off, host: "api.cloudflareclient.com:443"},
+		{name: "TLS 443 HelloSplit SNI", mode: hellosplit.SNI, host: "api.cloudflareclient.com:443"},
+		{name: "TLS 443 HelloSplit Record", mode: hellosplit.Record, host: "api.cloudflareclient.com:443"},
 	}
 	for _, tv := range tlsVariants {
 		wg.Add(1)
@@ -119,18 +137,6 @@ func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) 
 				return
 			}
 			addCheck(ProbeCheck{Name: v.name, Category: "tls_split", OK: true, LatencyMs: rtt})
-			mu.Lock()
-			if rtt < bestSplitRTT || bestSplit == hellosplit.Off {
-				// Prefer non-split if direct TLS already works fast; switch to split if direct failed
-				if v.mode == hellosplit.Off {
-					bestSplit = hellosplit.Off
-					bestSplitRTT = rtt
-				} else if bestSplitRTT == int(^uint(0)>>1) {
-					bestSplit = v.mode
-					bestSplitRTT = rtt
-				}
-			}
-			mu.Unlock()
 		}(tv)
 	}
 
@@ -177,8 +183,8 @@ func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) 
 	fastestDoHRTT := int(^uint(0) >> 1)
 	dohURLs := []string{
 		"https://cloudflare-dns.com/dns-query",
-		"https://dns.google/dns-query",
-		"https://dns.quad9.net/dns-query",
+		"https://dns.google/resolve",
+		"https://1.0.0.1/dns-query",
 	}
 	for _, u := range dohURLs {
 		wg.Add(1)
@@ -205,26 +211,23 @@ func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) 
 
 	wg.Wait()
 
-	// Ensure SNI split wins if direct TLS failed and SNI split succeeded.
+	// Select HelloSplit mode deterministically (Off > Record > SNI) after all
+	// probes finish so goroutine scheduling never flips the recommendation.
 	sort.Slice(checks, func(i, j int) bool { return checks[i].Name < checks[j].Name })
-	recSplit := bestSplit
-	recPort := 443
 	directTLSOK := false
+	recordSplitOK := false
 	sniSplitOK := false
 	for _, c := range checks {
-		if c.Name == "TLS 443 Direct" && c.OK {
-			directTLSOK = true
+		switch c.Name {
+		case "TLS 443 Direct":
+			directTLSOK = c.OK
+		case "TLS 443 HelloSplit Record":
+			recordSplitOK = c.OK
+		case "TLS 443 HelloSplit SNI":
+			sniSplitOK = c.OK
 		}
-		if c.Name == "TLS 443 HelloSplit SNI" && c.OK {
-			sniSplitOK = true
-		}
 	}
-	if !directTLSOK && sniSplitOK {
-		recSplit = hellosplit.SNI
-	}
-	if !directTLSOK && !sniSplitOK && port80OK {
-		recPort = 80
-	}
+	recSplit, recPort := selectAutoPilotRecommendation(directTLSOK, recordSplitOK, sniSplitOK, port80OK)
 
 	summary := "Standard TLS 443 healthy"
 	if !directTLSOK && recSplit != hellosplit.Off {
@@ -247,4 +250,21 @@ func RunAutoPilot(ctx context.Context, networkSig string, hooks AutoPilotHooks) 
 		Checks:                checks,
 		RanAtUnix:             time.Now().Unix(),
 	}
+}
+
+func selectAutoPilotRecommendation(directTLSOK, recordSplitOK, sniSplitOK, port80OK bool) (string, int) {
+	recSplit := hellosplit.Off
+	switch {
+	case directTLSOK:
+		recSplit = hellosplit.Off
+	case recordSplitOK:
+		recSplit = hellosplit.Record
+	case sniSplitOK:
+		recSplit = hellosplit.SNI
+	}
+	recPort := 443
+	if !directTLSOK && !recordSplitOK && !sniSplitOK && port80OK {
+		recPort = 80
+	}
+	return recSplit, recPort
 }

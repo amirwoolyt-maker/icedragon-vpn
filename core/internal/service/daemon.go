@@ -255,6 +255,9 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 		cfg.TelegramProxy.Secret = sec
 		_ = config.Save(paths.Config, cfg)
 	}
+	if healCachedWindscribeIKEv2Profiles(&cfg) {
+		_ = config.Save(paths.Config, cfg)
+	}
 	proxy.SetUpstreamIPVersion(cfg.Proxy.IPVersion)
 	store, order, err := OpenAccounts(paths, &cfg)
 	if err != nil {

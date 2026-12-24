@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -258,5 +259,116 @@ func TestUserspaceIKEv2EngineEndToEndHTTP(t *testing.T) {
 	}
 	if err := eng.Close(); err != nil {
 		t.Fatalf("eng.Close: %v", err)
+	}
+}
+
+func TestMiamiSnowIKEv2ProfileVerifyCertAndRejectMismatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// Official Miami Snow per-node server identity (`us-east-188.whiskergalaxy.com`)
+	// passed from Windscribe serverlist into buildIKEv2ClientConfig (never `us-east.windscribe.com`).
+	const miamiHost = "us-east-188.whiskergalaxy.com"
+	miamiProf := Profile{
+		ID:       "ws_acc_us_east_188_whiskergalaxy_com",
+		Name:     "Miami Snow",
+		Protocol: ProtoIKEv2,
+		Server:   miamiHost,
+		Port:     500,
+		IKEv2: &IKEv2Config{
+			RemoteHost: miamiHost,
+			RemoteIP:   "23.82.138.110",
+			Username:   "ike_user",
+			Password:   "ike_pass",
+		},
+	}
+	cfgCheck, err := buildIKEv2ClientConfig(miamiProf, EngineOptions{DialTimeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("buildIKEv2ClientConfig(Miami Snow): %v", err)
+	}
+	if cfgCheck.Server != "23.82.138.110" || cfgCheck.RemoteID != miamiHost || cfgCheck.ServerName != miamiHost || cfgCheck.IKEPort != 500 || cfgCheck.DirectNATT {
+		t.Fatalf("unexpected Miami Snow IKEv2 config: Server=%q RemoteID=%q ServerName=%q Port=%d DirectNATT=%v",
+			cfgCheck.Server, cfgCheck.RemoteID, cfgCheck.ServerName, cfgCheck.IKEPort, cfgCheck.DirectNATT)
+	}
+	if cfgCheck.SkipVerify {
+		t.Fatal("certificate verification must stay enabled")
+	}
+
+	// 1. Responder with matching Miami Snow node SAN must succeed.
+	goodCert, goodKey := generateLoopbackIKEv2Cert(t, miamiHost)
+	goodSrv, err := ikev2.NewServer(ikev2.ServerConfig{
+		ListenIP:                "127.0.0.1",
+		PublicIP:                "127.0.0.1",
+		DynamicPorts:            true,
+		Identity:                miamiHost,
+		PasswordUsers:           map[string]string{"ike_user": "ike_pass"},
+		Certificate:             goodCert,
+		PrivateKey:              goodKey,
+		PoolPrefix:              "10.98.0.0/24",
+		UseDigitalSignatureAuth: true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer(good): %v", err)
+	}
+	goodSess, err := goodSrv.Start(ctx)
+	if err != nil {
+		t.Fatalf("goodSrv.Start: %v", err)
+	}
+	defer goodSess.Session.Close()
+
+	loopProf := miamiProf
+	loopProf.Port = goodSess.IKEPort
+	loopProf.IKEv2 = &IKEv2Config{
+		RemoteHost: miamiHost,
+		RemoteIP:   "127.0.0.1",
+		Username:   "ike_user",
+		Password:   "ike_pass",
+	}
+	goodCfg, err := buildIKEv2ClientConfig(loopProf, EngineOptions{DialTimeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("buildIKEv2ClientConfig(loop): %v", err)
+	}
+	goodCfg.Server = "127.0.0.1" // explicit loopback override after checking buildIKEv2ClientConfig resolved Server/RemoteID/ServerName above
+	goodCfg.NATTPort = goodSess.NATTPort
+	goodCfg.CA = goodCert
+	eng, err := startUserspaceIKEv2EngineWithConfig(ctx, loopProf, goodCfg, EngineOptions{DialTimeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("Miami Snow handshake with matching cert failed: %v", err)
+	}
+	_ = eng.Close()
+
+	// 2. Responder presenting a mismatched SAN (even region-level or another node) MUST be rejected.
+	badCert, badKey := generateLoopbackIKEv2Cert(t, "wrong-node.whiskergalaxy.com")
+	badSrv, err := ikev2.NewServer(ikev2.ServerConfig{
+		ListenIP:                "127.0.0.1",
+		PublicIP:                "127.0.0.1",
+		DynamicPorts:            true,
+		Identity:                "wrong-node.whiskergalaxy.com",
+		PasswordUsers:           map[string]string{"ike_user": "ike_pass"},
+		Certificate:             badCert,
+		PrivateKey:              badKey,
+		PoolPrefix:              "10.98.1.0/24",
+		UseDigitalSignatureAuth: true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer(bad): %v", err)
+	}
+	badSess, err := badSrv.Start(ctx)
+	if err != nil {
+		t.Fatalf("badSrv.Start: %v", err)
+	}
+	defer badSess.Session.Close()
+
+	badProf := loopProf
+	badProf.Port = badSess.IKEPort
+	badCfg, err := buildIKEv2ClientConfig(badProf, EngineOptions{DialTimeout: 8 * time.Second})
+	if err != nil {
+		t.Fatalf("buildIKEv2ClientConfig(bad): %v", err)
+	}
+	badCfg.Server = "127.0.0.1"
+	badCfg.NATTPort = badSess.NATTPort
+	badCfg.CA = badCert
+	if _, err := startUserspaceIKEv2EngineWithConfig(ctx, badProf, badCfg, EngineOptions{DialTimeout: 8 * time.Second}); err == nil || !strings.Contains(err.Error(), "does not match certificate") {
+		t.Fatalf("expected hostname mismatch rejection for mismatched cert, got %v", err)
 	}
 }

@@ -132,7 +132,9 @@ type clientTransport struct {
 func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []net.IP, error) {
 	groups := append([]uint16(nil), client.settings.proposedGroups...)
 	if len(groups) == 0 {
-		groups = []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
+		// Propose ECP-256 alone first so strongSwan accepts in 1 RTT instead of
+		// replying INVALID_KE(pref_group=15) to mixed DH proposal lists.
+		groups = []uint16{dhECP256}
 	}
 	activeGroup := groups[0]
 
@@ -141,24 +143,35 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 		from               *net.UDPAddr
 		payloads2          []payload
 		dh                 *dhKeyPair
+		public             []byte
+		spi                uint64
+		cookie             []byte
+		cookieRetries      int
+		invalidKERetries   int
+		proposalFallback   bool
+		reuseInitMaterial  bool
 	)
 
-	// Up to 2 attempts: handles INVALID_KE_PAYLOAD when the server prefers another DH group.
-	for attempt := 0; attempt < 2; attempt++ {
-		spi, err := randomUint64()
-		if err != nil {
-			return nil, 0, nil, err
+	// Up to 5 attempts: handles RFC 7296 §2.6 COOKIE challenge, INVALID_KE_PAYLOAD,
+	// and a single fallback from ECP-256-only to the full DH group list.
+	for attempt := 0; attempt < 5; attempt++ {
+		if !reuseInitMaterial {
+			var err error
+			spi, err = randomUint64()
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			client.initiatorSPI = spi
+			dh, public, err = generateDHKey(activeGroup)
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			client.ni, err = randomBytes(32)
+			if err != nil {
+				return nil, 0, nil, err
+			}
 		}
-		client.initiatorSPI = spi
-		var public []byte
-		dh, public, err = generateDHKey(activeGroup)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		client.ni, err = randomBytes(32)
-		if err != nil {
-			return nil, 0, nil, err
-		}
+		reuseInitMaterial = false
 
 		initRemote := client.settings.ikeAddr
 		initNATT := client.settings.directNATT
@@ -176,15 +189,21 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 			exchange:     exchangeIKEInit,
 			flags:        flagInitiator,
 		}
-		initPayloads := []payload{
+		initPayloads := make([]payload, 0, 8)
+		if len(cookie) > 0 {
+			// RFC 7296 §2.6: COOKIE MUST be the first payload in the retried IKE_SA_INIT.
+			initPayloads = append(initPayloads, notifyPayload(notifyCookie, cookie))
+		}
+		initPayloads = append(initPayloads,
 			ikeProposalsPayload(groups...),
 			keyExchangePayload(activeGroup, public),
-			{typeID: payloadNonce, data: client.ni},
+			payload{typeID: payloadNonce, data: client.ni},
 			notifyPayload(notifyNATSource, natDetectionHash(spi, 0, client.localIP, natSourcePort)),
 			notifyPayload(notifyNATDestination, natDetectionHash(spi, 0, initRemote.IP, initRemote.Port)),
 			notifyPayload(notifyFragmentationSupported, nil),
 			signatureHashAlgsPayload(),
-		}
+		)
+		var err error
 		message1, err = marshalMessage(header, initPayloads)
 		if err != nil {
 			return nil, 0, nil, err
@@ -205,19 +224,45 @@ func (client *clientTransport) handshake(ctx context.Context) (net.IP, int, []ne
 			return nil, 0, nil, err
 		}
 
-		if preferred, ok := invalidKEGroup(payloads2); ok && dhPublicSize(preferred) != 0 && preferred != activeGroup {
+		if header2.responderSPI == 0 {
+			if c, ok := initCookie(payloads2); ok && cookieRetries < 2 {
+				cookieRetries++
+				cookie = c
+				reuseInitMaterial = true
+				continue
+			}
+			if preferred, ok := invalidKEGroup(payloads2); ok && invalidKERetries < 2 && dhPublicSize(preferred) != 0 && preferred != activeGroup {
+				invalidKERetries++
+				activeGroup = preferred
+				groups = []uint16{preferred}
+				continue
+			}
+			if hasNoProposalChosen(payloads2) && !proposalFallback && len(groups) == 1 && groups[0] == dhECP256 {
+				proposalFallback = true
+				groups = []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
+				continue
+			}
+			return nil, 0, nil, errors.New("IKE_SA_INIT response has zero responder SPI")
+		}
+		if preferred, ok := invalidKEGroup(payloads2); ok && invalidKERetries < 2 && dhPublicSize(preferred) != 0 && preferred != activeGroup {
+			invalidKERetries++
 			activeGroup = preferred
 			groups = []uint16{preferred}
 			continue
 		}
-		if header2.responderSPI == 0 {
-			return nil, 0, nil, errors.New("IKE_SA_INIT response has zero responder SPI")
+		if hasNoProposalChosen(payloads2) && !proposalFallback && len(groups) == 1 && groups[0] == dhECP256 {
+			proposalFallback = true
+			groups = []uint16{dhECP256, dhECP384, dhMODP2048, dhMODP3072, dhMODP4096}
+			continue
 		}
 		if err := notifyError(payloads2); err != nil {
 			return nil, 0, nil, err
 		}
 		client.responderSPI = header2.responderSPI
 		break
+	}
+	if client.responderSPI == 0 {
+		return nil, 0, nil, errors.New("IKE_SA_INIT failed to establish responder SPI")
 	}
 
 	sa, ok := firstPayload(payloads2, payloadSA)
@@ -317,6 +362,26 @@ func invalidKEGroup(payloads []payload) (uint16, bool) {
 		}
 	}
 	return 0, false
+}
+
+func initCookie(payloads []payload) ([]byte, bool) {
+	for _, item := range payloads {
+		kind, data, ok := notifyType(item)
+		if ok && kind == notifyCookie && len(data) > 0 {
+			return append([]byte(nil), data...), true
+		}
+	}
+	return nil, false
+}
+
+func hasNoProposalChosen(payloads []payload) bool {
+	for _, item := range payloads {
+		kind, _, ok := notifyType(item)
+		if ok && kind == notifyNoProposalChosen {
+			return true
+		}
+	}
+	return false
 }
 
 func (client *clientTransport) handshakeEAP(ctx context.Context, message1, message2 []byte, remote *net.UDPAddr) (net.IP, int, []net.IP, error) {
@@ -850,7 +915,7 @@ func (client *clientTransport) handleRekeyChild(inner []payload) []payload {
 	var rekeyMatch bool
 	for _, item := range inner {
 		kind, _, ok := notifyType(item)
-		if ok && kind == notifyRekeySA && item.data[0] == protocolESP && item.data[1] == 4 {
+		if ok && kind == notifyRekeySA && len(item.data) >= 8 && item.data[0] == protocolESP && item.data[1] == 4 {
 			oldSPI := binary.BigEndian.Uint32(item.data[4:8])
 			if oldSPI == curESP.outbound.spi || (prevESP != nil && oldSPI == prevESP.outbound.spi) {
 				rekeyMatch = true

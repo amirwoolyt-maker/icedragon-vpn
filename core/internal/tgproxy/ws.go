@@ -154,7 +154,7 @@ func DialWS(ctx context.Context, opts WSDialOptions) (*WSConn, error) {
 		if opts.UseTLSSplit {
 			mode := opts.TLSSplitMode
 			if mode == "" {
-				mode = hellosplit.SNI
+				mode = hellosplit.Record
 			}
 			conn = hellosplit.WrapWithMode(conn, mode)
 		}

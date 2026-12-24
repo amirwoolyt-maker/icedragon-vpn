@@ -62,8 +62,10 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 
 	server := p.Server
 	port := p.Port
-	if p.Protocol == ProtoWARP || port <= 0 || port == 2408 || port == 500 || port == 4500 || port == 1701 {
+	if !isLoopbackServer(server) && !isCommonMASQUEPort(port) {
 		port = defaultMASQUEPort
+	}
+	if p.Protocol == ProtoWARP || (!isLoopbackServer(server) && !strings.HasPrefix(server, "162.159.198.") && !strings.HasPrefix(server, "162.159.199.")) {
 		if !isLoopbackServer(server) && !strings.HasPrefix(server, "162.159.198.") && !strings.HasPrefix(server, "162.159.199.") {
 			server = defaultMASQUEHost
 		}
@@ -88,7 +90,10 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 	raceCtx, cancelRace := context.WithTimeout(ctx, dialTimeout)
 	defer cancelRace()
 
-	useSplit := opts.TLSFragment || p.TLSFragment
+	// ISP DPI resets unsplit ClientHellos as well as SNI/first-byte TCP segmentation
+	// on Cloudflare MASQUE. Record-layer ClientHello splitting is RFC-compliant and
+	// safe on unfiltered networks too, so always enable it for non-loopback H2.
+	useSplit := !isLoopbackServer(server) || opts.TLSFragment || p.TLSFragment
 	pEff := p
 	pEff.Server = server
 	pEff.Port = port
@@ -116,6 +121,9 @@ func startMASQUEEngine(ctx context.Context, p Profile, opts EngineOptions) (*Eng
 		} else if r.err != nil {
 			if r.proto == "h2" {
 				h2Err = r.err
+				if errors.Is(r.err, errMASQUESPKIPinMismatch) {
+					cancelRace()
+				}
 			} else {
 				h3Err = r.err
 			}
@@ -390,7 +398,7 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 	}
 	conn := rawConn
 	if useSplit {
-		conn = hellosplit.WrapWithMode(rawConn, hellosplit.SNI)
+		conn = hellosplit.WrapWithMode(rawConn, hellosplit.Record)
 	}
 	tlsConn := tls.Client(conn, h2TLS)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
@@ -407,7 +415,13 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 	} else {
 		_ = tlsConn.SetDeadline(time.Now().Add(5 * time.Second))
 	}
+	// Cancel blocked frame reads immediately if batchCtx is cancelled by a faster candidate.
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = tlsConn.SetDeadline(time.Now())
+		_ = tlsConn.Close()
+	})
 	if _, err := io.WriteString(tlsConn, http2.ClientPreface); err != nil {
+		stopCancel()
 		_ = tlsConn.Close()
 		return nil, fmt.Errorf("profiles: MASQUE H2 preface %s: %w", remote, err)
 	}
@@ -419,10 +433,12 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 		http2.Setting{ID: http2.SettingEnablePush, Val: 0},
 		http2.Setting{ID: http2.SettingInitialWindowSize, Val: 4 * 1024 * 1024},
 	); err != nil {
+		stopCancel()
 		_ = mc.Close()
 		return nil, fmt.Errorf("profiles: MASQUE H2 settings %s: %w", remote, err)
 	}
 	if err := fr.WriteWindowUpdate(0, 8*1024*1024); err != nil {
+		stopCancel()
 		_ = mc.Close()
 		return nil, fmt.Errorf("profiles: MASQUE H2 window %s: %w", remote, err)
 	}
@@ -444,6 +460,7 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 		EndStream:     false,
 		EndHeaders:    true,
 	}); err != nil {
+		stopCancel()
 		_ = mc.Close()
 		return nil, fmt.Errorf("profiles: MASQUE H2 CONNECT headers %s: %w", remote, err)
 	}
@@ -452,13 +469,18 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 	for status == "" {
 		f, err := fr.ReadFrame()
 		if err != nil {
+			stopCancel()
 			_ = mc.Close()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, fmt.Errorf("profiles: MASQUE H2 CONNECT response %s: %w", remote, err)
 		}
 		switch ff := f.(type) {
 		case *http2.SettingsFrame:
 			if !ff.IsAck() {
 				if err := mc.applyPeerSettings(ff); err != nil {
+					stopCancel()
 					_ = mc.Close()
 					return nil, err
 				}
@@ -466,6 +488,7 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 			}
 		case *http2.WindowUpdateFrame:
 			if err := mc.applyWindowUpdate(ff); err != nil {
+				stopCancel()
 				_ = mc.Close()
 				return nil, err
 			}
@@ -483,13 +506,22 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 			}
 		case *http2.RSTStreamFrame:
 			if ff.StreamID == 1 {
+				stopCancel()
 				_ = mc.Close()
 				return nil, fmt.Errorf("profiles: MASQUE H2 stream reset %s: %v", remote, ff.ErrCode)
 			}
 		case *http2.GoAwayFrame:
+			stopCancel()
 			_ = mc.Close()
 			return nil, fmt.Errorf("profiles: MASQUE H2 goaway %s: %v", remote, ff.ErrCode)
 		}
+	}
+	if !stopCancel() || ctx.Err() != nil {
+		_ = mc.Close()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, context.Canceled
 	}
 	if !strings.HasPrefix(status, "2") {
 		_ = mc.Close()
@@ -499,29 +531,58 @@ func dialSingleMASQUEH2(ctx context.Context, h2TLS *tls.Config, host string, por
 	return mc, nil
 }
 
-func dialMASQUEH2Race(ctx context.Context, h2TLS *tls.Config, primaryHost string, port int, useSplit bool) (*masqueH2Conn, error) {
+func dialMASQUEH2Race(ctx context.Context, h2TLS *tls.Config, primaryHost string, port int, useSplit bool) (*masqueH2Conn, int, error) {
 	candidates := buildMASQUEH2Candidates(primaryHost)
 	const batchSize = 4
-	var lastErr error
 
-	for start := 0; start < len(candidates); start += batchSize {
+	type dialBatch struct {
+		port  int
+		hosts []string
+	}
+	var batches []dialBatch
+	if isCommonMASQUEPort(port) && len(candidates) > 0 {
+		core := candidates[:min(3, len(candidates))]
+		firstCount := min(batchSize, len(candidates))
+		batches = append(batches, dialBatch{port: port, hosts: candidates[:firstCount]})
+		for _, altPort := range []int{defaultMASQUEPort, 4443, 8443} {
+			if altPort != port {
+				batches = append(batches, dialBatch{port: altPort, hosts: core})
+			}
+		}
+		for start := firstCount; start < len(candidates); start += batchSize {
+			end := min(start+batchSize, len(candidates))
+			batches = append(batches, dialBatch{port: port, hosts: candidates[start:end]})
+		}
+	} else {
+		for start := 0; start < len(candidates); start += batchSize {
+			end := min(start+batchSize, len(candidates))
+			batches = append(batches, dialBatch{port: port, hosts: candidates[start:end]})
+		}
+	}
+
+	var lastErr error
+	var fatalErr error
+	for _, b := range batches {
 		if ctx.Err() != nil {
 			break
 		}
-		end := start + batchSize
-		if end > len(candidates) {
-			end = len(candidates)
+		batchTimeout := 2200 * time.Millisecond
+		if b.port != port {
+			batchTimeout = 2 * time.Second
 		}
-		batch := candidates[start:end]
-
-		batchCtx, cancelBatch := context.WithTimeout(ctx, 5*time.Second)
+		if dl, ok := ctx.Deadline(); ok {
+			if rem := time.Until(dl); rem > 0 && rem < batchTimeout {
+				batchTimeout = rem
+			}
+		}
+		batchCtx, cancelBatch := context.WithTimeout(ctx, batchTimeout)
 		type res struct {
 			conn *masqueH2Conn
 			err  error
 		}
-		ch := make(chan res, len(batch))
-		for idx, host := range batch {
-			go func(delay time.Duration, h string) {
+		ch := make(chan res, len(b.hosts))
+		for idx, host := range b.hosts {
+			go func(delay time.Duration, h string, pt int) {
 				if delay > 0 {
 					timer := time.NewTimer(delay)
 					select {
@@ -532,13 +593,13 @@ func dialMASQUEH2Race(ctx context.Context, h2TLS *tls.Config, primaryHost string
 					case <-timer.C:
 					}
 				}
-				c, err := dialSingleMASQUEH2(batchCtx, h2TLS, h, port, useSplit)
+				c, err := dialSingleMASQUEH2(batchCtx, h2TLS, h, pt, useSplit)
 				ch <- res{conn: c, err: err}
-			}(time.Duration(idx)*120*time.Millisecond, host)
+			}(time.Duration(idx)*80*time.Millisecond, host, b.port)
 		}
 
 		var winner *masqueH2Conn
-		for range batch {
+		for range b.hosts {
 			r := <-ch
 			if r.err == nil && r.conn != nil {
 				if winner == nil {
@@ -548,25 +609,33 @@ func dialMASQUEH2Race(ctx context.Context, h2TLS *tls.Config, primaryHost string
 					_ = r.conn.Close()
 				}
 			} else if r.err != nil && !errors.Is(r.err, context.Canceled) {
-				lastErr = r.err
+				if errors.Is(r.err, errMASQUESPKIPinMismatch) {
+					fatalErr = r.err
+					cancelBatch()
+				} else if lastErr == nil || errors.Is(lastErr, context.DeadlineExceeded) || !errors.Is(r.err, context.DeadlineExceeded) {
+					lastErr = r.err
+				}
 			}
 		}
 		cancelBatch()
 		if winner != nil {
-			return winner, nil
+			return winner, b.port, nil
+		}
+		if fatalErr != nil {
+			return nil, b.port, fatalErr
 		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("profiles: MASQUE H2 no reachable endpoints")
 	}
-	return nil, lastErr
+	return nil, port, lastErr
 }
 
 func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, port int, dialTimeout time.Duration, useSplit bool) (*Engine, error) {
 	h2TLS := baseTLS.Clone()
 	h2TLS.NextProtos = []string{"h2"}
 
-	initialConn, err := dialMASQUEH2Race(ctx, h2TLS, p.Server, port, useSplit)
+	initialConn, activePort, err := dialMASQUEH2Race(ctx, h2TLS, p.Server, port, useSplit)
 	if err != nil {
 		return nil, err
 	}
@@ -809,9 +878,10 @@ func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, po
 				}
 
 				dctx, dcancel := context.WithTimeout(runCtx, 10*time.Second)
-				nextConn, derr := dialMASQUEH2Race(dctx, h2TLS, p.Server, port, useSplit)
+				nextConn, nextPort, derr := dialMASQUEH2Race(dctx, h2TLS, p.Server, activePort, useSplit)
 				dcancel()
 				if derr == nil {
+					activePort = nextPort
 					activeMu.Lock()
 					activeConn = nextConn
 					activeMu.Unlock()
@@ -838,9 +908,10 @@ func startMASQUEH2Engine(ctx context.Context, p Profile, baseTLS *tls.Config, po
 			case <-timer.C:
 			}
 			dctx, dcancel := context.WithTimeout(runCtx, 10*time.Second)
-			nextConn, derr := dialMASQUEH2Race(dctx, h2TLS, p.Server, port, useSplit)
+			nextConn, nextPort, derr := dialMASQUEH2Race(dctx, h2TLS, p.Server, activePort, useSplit)
 			dcancel()
 			if derr == nil {
+				activePort = nextPort
 				activeMu.Lock()
 				activeConn = nextConn
 				activeMu.Unlock()

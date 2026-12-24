@@ -296,3 +296,48 @@ func TestWindscribeDashboardUnlimitedMultiAccountEndpoints(t *testing.T) {
 		t.Fatalf("unexpected probe-protocols report: %+v", probeResp)
 	}
 }
+
+func TestHealCachedWindscribeIKEv2Profiles(t *testing.T) {
+	cfg := config.Config{}
+	cfg.ActiveWindscribeID = "ws1"
+	cfg.WindscribeProtocol = windscribe.ProtocolIKEv2
+	cfg.WindscribePort = 500
+	cfg.WindscribeAccounts = []windscribe.Account{{
+		ID:            "ws1",
+		Username:      "u",
+		IKEv2Username: "ike_u",
+		IKEv2Password: "ike_p",
+		Nodes: []windscribe.ServerNode{{
+			Hostname:    "us-east-188.whiskergalaxy.com",
+			DNSHostname: "us-east.windscribe.com",
+			OVPNX509:    "mia-206.windscribe.com",
+			IP:          "23.82.138.110",
+			City:        "Miami",
+			Nick:        "Snow",
+			Country:     "US",
+			Location:    "US East",
+		}},
+	}}
+	cfg.Profiles = []profiles.Profile{{
+		ID:        "ws_ws1_us_east_188_whiskergalaxy_com",
+		Name:      "Miami Snow",
+		Protocol:  profiles.ProtoIKEv2,
+		Server:    "us-east.windscribe.com",
+		Port:      500,
+		LatencyMs: 77,
+		Source:    windscribe.ProfileSourceTag,
+		IKEv2: &profiles.IKEv2Config{
+			RemoteHost: "us-east.windscribe.com",
+			RemoteIP:   "23.82.138.110",
+			Username:   "ike_u",
+			Password:   "ike_p",
+		},
+	}}
+	if !healCachedWindscribeIKEv2Profiles(&cfg) {
+		t.Fatal("expected healCachedWindscribeIKEv2Profiles to repair stale region host")
+	}
+	p := cfg.Profiles[0]
+	if p.Server != "us-east-188.whiskergalaxy.com" || p.IKEv2.RemoteHost != "us-east-188.whiskergalaxy.com" || p.LatencyMs != 77 {
+		t.Fatalf("unexpected healed profile: %+v", p)
+	}
+}

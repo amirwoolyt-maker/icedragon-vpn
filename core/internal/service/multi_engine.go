@@ -167,7 +167,7 @@ func startTGProxyServer(cfg config.Config) (*tgproxy.Server, error) {
 	splitMode := cfg.Network.HelloSplit
 	useSplit := tgCfg.UseTLSSplit || (splitMode != "" && splitMode != hellosplit.Off)
 	if splitMode == "" || splitMode == hellosplit.Off {
-		splitMode = hellosplit.SNI
+		splitMode = hellosplit.Record
 	}
 	return tgproxy.Start(context.Background(), tgproxy.Config{
 		ListenAddr:          listen,
@@ -634,6 +634,16 @@ func (s *dashboardServer) handleProfilesPing(w http.ResponseWriter, r *http.Requ
 		if t, ok := testedByID[latest.Profiles[i].ID]; ok {
 			latest.Profiles[i].LatencyMs = t.LatencyMs
 			latest.Profiles[i].LastTestedAt = t.LastTestedAt
+			if t.Port > 0 {
+				latest.Profiles[i].Port = t.Port
+			}
+			if t.Server != "" {
+				latest.Profiles[i].Server = t.Server
+			}
+			if t.MASQUE != nil {
+				cp := *t.MASQUE
+				latest.Profiles[i].MASQUE = &cp
+			}
 		}
 	}
 	var fastestID string

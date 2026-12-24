@@ -11,9 +11,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +170,69 @@ func TestMASQUELoopbackHTTP3ConnectIPAndSPKIPin(t *testing.T) {
 	if badEng, err := StartEngine(context.Background(), badProf, EngineOptions{DialTimeout: 2 * time.Second}); err == nil {
 		_ = badEng.Close()
 		t.Fatal("expected SPKI pin mismatch to reject MASQUE handshake")
+	}
+}
+
+func TestNormalizeMASQUESNIAndPort(t *testing.T) {
+	if got := normalizeMASQUESNI("consumer-masque.cloudflareclient.com"); got != defaultMASQUESNI {
+		t.Fatalf("normalizeMASQUESNI(legacy) = %q, want %q", got, defaultMASQUESNI)
+	}
+	if got := normalizeMASQUESNI("CONSUMER-MASQUE.CLOUDFLARECLIENT.COM"); got != defaultMASQUESNI {
+		t.Fatalf("normalizeMASQUESNI(legacy upper) = %q, want %q", got, defaultMASQUESNI)
+	}
+	if got := normalizeMASQUESNI(""); got != defaultMASQUESNI {
+		t.Fatalf("normalizeMASQUESNI(empty) = %q, want %q", got, defaultMASQUESNI)
+	}
+	if got := normalizeMASQUESNI("custom.example.com"); got != "custom.example.com" {
+		t.Fatalf("normalizeMASQUESNI(custom) = %q, want custom.example.com", got)
+	}
+
+	for _, wgPort := range []int{-1, 0, 500, 1701, 2408, 4500, 51820} {
+		if got := normalizeMASQUEPort(wgPort); got != 443 {
+			t.Fatalf("normalizeMASQUEPort(%d) = %d, want 443", wgPort, got)
+		}
+	}
+	for _, validPort := range []int{443, 4443, 8443, 80} {
+		if got := normalizeMASQUEPort(validPort); got != validPort {
+			t.Fatalf("normalizeMASQUEPort(%d) = %d, want %d", validPort, got, validPort)
+		}
+	}
+
+	parsed, err := parseMASQUEURI("warp-masque://dGVzdGtleQ==@162.159.198.2:2408?sni=consumer-masque.cloudflareclient.com#Legacy")
+	if err != nil {
+		t.Fatalf("parseMASQUEURI failed: %v", err)
+	}
+	if parsed.Port != 443 || parsed.SNI != defaultMASQUESNI || parsed.MASQUE.SNI != defaultMASQUESNI {
+		t.Fatalf("parseMASQUEURI did not normalize legacy SNI/port: port=%d sni=%q masque.sni=%q", parsed.Port, parsed.SNI, parsed.MASQUE.SNI)
+	}
+	parsed.Port = 2408
+	parsed.MASQUE.SNI = legacyMASQUESNI
+	built := BuildMASQUEShareURI(parsed)
+	if !strings.Contains(built, "@162.159.198.2:443?") || !strings.Contains(built, "sni="+defaultMASQUESNI) {
+		t.Fatalf("BuildMASQUEShareURI did not normalize legacy SNI/port: %s", built)
+	}
+
+	cliPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliPKCS8, _ := x509.MarshalPKCS8PrivateKey(cliPriv)
+	tlsCfg, err := buildMASQUETLSConfig(&MASQUEConfig{
+		PrivateKeyPKCS8: base64.StdEncoding.EncodeToString(cliPKCS8),
+		EndpointPinSPKI: base64.StdEncoding.EncodeToString([]byte("wrong-spki-pin-material-0123456789")),
+		SNI:             legacyMASQUESNI,
+	})
+	if err != nil {
+		t.Fatalf("buildMASQUETLSConfig failed: %v", err)
+	}
+	if tlsCfg.ServerName != defaultMASQUESNI {
+		t.Fatalf("tlsCfg.ServerName = %q, want %q", tlsCfg.ServerName, defaultMASQUESNI)
+	}
+	srvPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
+	tmpl := &x509.Certificate{SerialNumber: serial, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	certDER, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &srvPriv.PublicKey, srvPriv)
+	if verr := tlsCfg.VerifyPeerCertificate([][]byte{certDER}, nil); !errors.Is(verr, errMASQUESPKIPinMismatch) {
+		t.Fatalf("VerifyPeerCertificate error = %v, want errMASQUESPKIPinMismatch", verr)
 	}
 }

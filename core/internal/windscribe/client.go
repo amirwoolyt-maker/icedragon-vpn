@@ -218,33 +218,46 @@ type ServerNode struct {
 	WGPort      int    `json:"wg_port,omitempty"`
 }
 
-// ikeRemoteHostname returns a certificate-matching DNS hostname for Windscribe
-// IKEv2 responders. Windscribe IKEv2 certs list `<loc>.windscribe.com`
-// (loc.dns_hostname, e.g. `no-016.windscribe.com`) and `<node>-ike.windscribe.com`
-// (e.g. `osl-169-ike.windscribe.com`) — NOT the plain OpenVPN CN (`osl-169.windscribe.com`).
+// ikeRemoteHostname returns the official per-server DNS hostname for Windscribe
+// IKEv2 responders (`node.hostname`, e.g. `us-east-188.whiskergalaxy.com`), falling
+// back to group-level `dns_hostname` or `-ike`-suffixed `ovpn_x509`
+// (`mia-206.windscribe.com` -> `mia-206-ike.windscribe.com`), and NEVER using
+// the generic region-level `loc.dns_hostname` (`us-east.windscribe.com`).
 func ikeRemoteHostname(node ServerNode) string {
+	host := strings.TrimSpace(node.Hostname)
+	if host != "" {
+		if _, err := netip.ParseAddr(host); err == nil {
+			return host
+		}
+		lowerHost := strings.ToLower(host)
+		if !strings.HasSuffix(lowerHost, ".whiskergalaxy.com") {
+			if dot := strings.IndexByte(host, '.'); dot > 0 {
+				label := host[:dot]
+				rest := host[dot:]
+				lowerLabel := strings.ToLower(label)
+				if !strings.HasSuffix(lowerLabel, "-ike") && isCityNodeLabel(lowerLabel) {
+					return label + "-ike" + rest
+				}
+			}
+		}
+		return host
+	}
 	if dns := strings.TrimSpace(node.DNSHostname); dns != "" {
 		return dns
 	}
-	host := strings.TrimSpace(node.Hostname)
-	if host == "" {
-		host = strings.TrimSpace(node.OVPNX509)
-	}
-	if host == "" {
+	ovpn := strings.TrimSpace(node.OVPNX509)
+	if ovpn == "" {
 		return ""
 	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return host
-	}
-	if dot := strings.IndexByte(host, '.'); dot > 0 {
-		label := host[:dot]
-		rest := host[dot:]
+	if dot := strings.IndexByte(ovpn, '.'); dot > 0 {
+		label := ovpn[:dot]
+		rest := ovpn[dot:]
 		lowerLabel := strings.ToLower(label)
 		if !strings.HasSuffix(lowerLabel, "-ike") && isCityNodeLabel(lowerLabel) {
 			return label + "-ike" + rest
 		}
 	}
-	return host
+	return ovpn
 }
 
 // isCityNodeLabel matches Windscribe node labels such as "osl-169" or "fra-12"
@@ -326,7 +339,7 @@ type Client struct {
 }
 
 // NewClient constructs a Windscribe API client backed by the IceDragon DoH resolver,
-// TLS HelloSplit SNI fragmentation, and dialer.
+// TLS HelloSplit Record fragmentation, and dialer.
 func NewClient() *Client {
 	return NewClientWithProxy("")
 }
@@ -340,7 +353,6 @@ func NewClientWithProxy(socksProxyAddr string) *Client {
 // NewClientWithProxyAuth constructs a Windscribe API client that uses an authenticated
 // local SOCKS5 tunnel proxy (if provided) and falls back to DoH + HelloSplit Record fragmentation.
 func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
-	d := egress.ClientDialer(12 * time.Second)
 	var tunnelDialer xproxy.ContextDialer
 	if addr := strings.TrimSpace(socksProxyAddr); addr != "" {
 		var auth *xproxy.Auth
@@ -372,10 +384,12 @@ func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 						tctx, tcancel := context.WithTimeout(ctx, capTimeout(12*time.Second))
 						conn, err := tunnelDialer.DialContext(tctx, network, addr)
 						tcancel()
-						if err != nil {
-							return nil, err
+						if err == nil {
+							return conn, nil
 						}
-						return conn, nil
+						if ctx.Err() != nil {
+							return nil, ctx.Err()
+						}
 					}
 					if ctx.Err() != nil {
 						return nil, ctx.Err()
@@ -386,8 +400,7 @@ func NewClientWithProxyAuth(socksProxyAddr, user, password string) *Client {
 					if ctx.Err() != nil {
 						return nil, ctx.Err()
 					}
-					directDialer := d
-					directDialer.Timeout = capTimeout(12 * time.Second)
+					directDialer := egress.ClientDialer(capTimeout(12 * time.Second))
 					conn, err := directDialer.DialContext(ctx, network, addr)
 					if err != nil {
 						return nil, err
@@ -1170,7 +1183,7 @@ func (c *Client) FetchLocations(ctx context.Context, locHash string, isPremium b
 			if !isPremium && (grpPro || len(grp.Nodes) == 0) {
 				continue
 			}
-			dnsHost := fallbackStr(grp.DNSHostname, loc.DNSHostname)
+			dnsHost := strings.TrimSpace(grp.DNSHostname)
 			for _, node := range grp.Nodes {
 				if node.Status != nil && *node.Status != 1 {
 					continue

@@ -17,6 +17,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
+	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/hellosplit"
 )
 
 const (
@@ -40,7 +41,11 @@ var newDoHClient = func() *http.Client {
 		Transport: &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return egress.Dialer(queryTimeout).DialContext(ctx, network, address)
+				conn, err := egress.Dialer(queryTimeout).DialContext(ctx, network, address)
+				if err != nil {
+					return nil, err
+				}
+				return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 			},
 			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			ForceAttemptHTTP2:   true,

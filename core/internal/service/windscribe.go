@@ -131,6 +131,47 @@ func syncWindscribeProfiles(cfg *config.Config) int {
 	return syncWindscribeProfilesWithActivate(cfg, false)
 }
 
+// healCachedWindscribeIKEv2Profiles updates existing cached ws_ IKEv2 profiles
+// on startup if they still hold a stale region hostname (e.g. us-east.windscribe.com)
+// instead of the per-node identity (e.g. us-east-188.whiskergalaxy.com).
+func healCachedWindscribeIKEv2Profiles(cfg *config.Config) bool {
+	if cfg == nil || len(cfg.WindscribeAccounts) == 0 || len(cfg.Profiles) == 0 {
+		return false
+	}
+	active := findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID)
+	if active == nil {
+		active = &cfg.WindscribeAccounts[0]
+	}
+	rebuilt := windscribe.BuildProfilesForProtocol(*active, windscribe.ProtocolIKEv2, cfg.EffectiveWindscribePort())
+	if len(rebuilt) == 0 {
+		return false
+	}
+	byID := make(map[string]profiles.Profile, len(rebuilt))
+	for _, rp := range rebuilt {
+		byID[rp.ID] = rp
+	}
+	changed := false
+	for i := range cfg.Profiles {
+		p := &cfg.Profiles[i]
+		if !strings.EqualFold(p.Source, windscribe.ProfileSourceTag) || p.Protocol != profiles.ProtoIKEv2 || p.IKEv2 == nil {
+			continue
+		}
+		rp, ok := byID[p.ID]
+		if !ok || rp.IKEv2 == nil {
+			continue
+		}
+		if p.Server != rp.Server && rp.Server != "" {
+			p.Server = rp.Server
+			changed = true
+		}
+		if p.IKEv2.RemoteHost != rp.IKEv2.RemoteHost && rp.IKEv2.RemoteHost != "" {
+			p.IKEv2.RemoteHost = rp.IKEv2.RemoteHost
+			changed = true
+		}
+	}
+	return changed
+}
+
 func syncWindscribeProfilesWithActivate(cfg *config.Config, activateProfile bool) int {
 	var active *windscribe.Account
 	if cfg.ActiveWindscribeID != "" {

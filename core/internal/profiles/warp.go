@@ -96,8 +96,8 @@ type warpAttemptSpec struct {
 
 // RegisterWARP registers a fresh WireGuard Cloudflare WARP account (with optional
 // WARP+ license key) and returns a ready-to-connect Profile. When client/baseURL
-// are omitted, it automatically tries modern Cloudflare device endpoints plus SNI
-// ClientHello splitting and Cloudflare Anycast bootstrap IPs for censored ISPs.
+// are omitted, it automatically tries modern Cloudflare device endpoints plus
+// record-layer ClientHello splitting and Cloudflare Anycast bootstrap IPs for censored ISPs.
 func RegisterWARP(ctx context.Context, client *http.Client, baseURL, licenseKey string) (Profile, error) {
 	// Keep total registration + probe + MASQUE enrollment comfortably inside
 	// the Flutter client's 60s _slow request timeout.
@@ -311,7 +311,7 @@ func registerWARPRaw(ctx context.Context, client *http.Client, baseURL, pubB64, 
 			label += "@" + spec.bootstrap
 		}
 		if spec.useSplit {
-			label += "+sni"
+			label += "+record"
 		}
 		errs = append(errs, label+": "+err.Error())
 		if customBase != "" && len(errs) >= 2 {
@@ -421,10 +421,8 @@ func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Clie
 	if u != nil {
 		serverName = u.Hostname()
 	}
-	baseDialer := egress.ClientDialer(3 * time.Second)
-	baseDialer.KeepAlive = 15 * time.Second
 	tr := &http.Transport{
-		ForceAttemptHTTP2:   false, // SNI ClientHello split uses clean TLS over HTTP/1.1 or standard ALPN
+		ForceAttemptHTTP2:   false, // Record-layer ClientHello split uses clean TLS over HTTP/1.1 or standard ALPN
 		TLSHandshakeTimeout: 3500 * time.Millisecond,
 		TLSClientConfig: &tls.Config{
 			ServerName: serverName,
@@ -439,12 +437,14 @@ func buildWARPHTTPClient(endpoint, bootstrapIP string, useSplit bool) *http.Clie
 				}
 				target = net.JoinHostPort(bootstrapIP, port)
 			}
+			baseDialer := egress.ClientDialer(3 * time.Second)
+			baseDialer.KeepAlive = 15 * time.Second
 			conn, err := baseDialer.DialContext(ctx, network, target)
 			if err != nil {
 				return nil, err
 			}
 			if useSplit {
-				return hellosplit.WrapWithMode(conn, hellosplit.SNI), nil
+				return hellosplit.WrapWithMode(conn, hellosplit.Record), nil
 			}
 			return conn, nil
 		},

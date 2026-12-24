@@ -33,7 +33,34 @@ const (
 	// Live probes of 162.159.198.2:443 and 162.159.199.2:443 confirm the edge
 	// certificate SAN/CN is "masque.cloudflareclient.com" (self-signed).
 	defaultMASQUESNI = "masque.cloudflareclient.com"
+	legacyMASQUESNI  = "consumer-masque.cloudflareclient.com"
 )
+
+var errMASQUESPKIPinMismatch = errors.New("profiles: MASQUE endpoint SPKI pin mismatch")
+
+func normalizeMASQUESNI(sni string) string {
+	s := strings.TrimSpace(sni)
+	if s == "" || strings.EqualFold(s, legacyMASQUESNI) {
+		return defaultMASQUESNI
+	}
+	return s
+}
+
+func isCommonMASQUEPort(port int) bool {
+	switch port {
+	case 443, 4443, 8443, 80:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeMASQUEPort(port int) int {
+	if isCommonMASQUEPort(port) {
+		return port
+	}
+	return defaultMASQUEPort
+}
 
 var masqueFallbackEndpoints = []string{
 	"162.159.198.2",
@@ -210,10 +237,8 @@ func enrollMASQUEForRegistration(ctx context.Context, reg warpRegResult, fallbac
 
 	peer := enrolled.Config.Peers[0]
 	host, port := parseWARPEndpoint(peer.Endpoint.V4, peer.Endpoint.Host, peer.Endpoint.Ports, defaultMASQUEHost, defaultMASQUEPort)
-	// MASQUE runs on HTTP/2+HTTP/3 port 443 rather than WireGuard 2408.
-	if port == 2408 || port == 0 {
-		port = defaultMASQUEPort
-	}
+	// MASQUE runs on HTTP/2+HTTP/3 TLS ports (443/4443/8443/80), never WireGuard/IKEv2 ports.
+	port = normalizeMASQUEPort(port)
 	addrs := extractWARPAddresses(enrolled.Config.Interface.Addresses.V4, enrolled.Config.Interface.Addresses.V6)
 	var pinB64 string
 	if hadEnrolledPeers {
@@ -266,7 +291,7 @@ func BuildMASQUEShareURI(p Profile) string {
 		q.Set("address", strings.Join(p.MASQUE.LocalAddresses, ","))
 	}
 	if p.MASQUE.SNI != "" {
-		q.Set("sni", p.MASQUE.SNI)
+		q.Set("sni", normalizeMASQUESNI(p.MASQUE.SNI))
 	}
 	if p.MASQUE.MTU > 0 {
 		q.Set("mtu", strconv.Itoa(int(p.MASQUE.MTU)))
@@ -274,6 +299,8 @@ func BuildMASQUEShareURI(p Profile) string {
 	port := p.Port
 	if port <= 0 {
 		port = defaultMASQUEPort
+	} else if !isLoopbackServer(p.Server) {
+		port = normalizeMASQUEPort(port)
 	}
 	u := &url.URL{
 		Scheme:   "warp-masque",
@@ -309,19 +336,21 @@ func parseMASQUEURI(raw string) (Profile, error) {
 	if mtu <= 0 {
 		mtu = 1280
 	}
-	sni := q.Get("sni")
-	if sni == "" {
-		sni = defaultMASQUESNI
-	}
+	sni := normalizeMASQUESNI(q.Get("sni"))
 	name := unescapeName(u.Fragment)
 	if name == "" {
 		name = fmt.Sprintf("MASQUE · %s", u.Hostname())
 	}
+	server := u.Hostname()
+	port := parsePort(u.Port(), defaultMASQUEPort)
+	if !isLoopbackServer(server) {
+		port = normalizeMASQUEPort(port)
+	}
 	p := Profile{
 		Name:           name,
 		Protocol:       ProtoMASQUE,
-		Server:         u.Hostname(),
-		Port:           parsePort(u.Port(), defaultMASQUEPort),
+		Server:         server,
+		Port:           port,
 		RawURI:         raw,
 		TLS:            true,
 		SNI:            sni,
@@ -384,10 +413,7 @@ func buildMASQUETLSConfig(cfg *MASQUEConfig) (*tls.Config, error) {
 		wantPinHash = sum[:]
 	}
 
-	sni := cfg.SNI
-	if sni == "" {
-		sni = defaultMASQUESNI
-	}
+	sni := normalizeMASQUESNI(cfg.SNI)
 
 	return &tls.Config{
 		Certificates: []tls.Certificate{{
@@ -409,7 +435,7 @@ func buildMASQUETLSConfig(cfg *MASQUEConfig) (*tls.Config, error) {
 			if len(wantPinHash) > 0 {
 				gotHash := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 				if subtle.ConstantTimeCompare(gotHash[:], wantPinHash) != 1 {
-					return errors.New("profiles: MASQUE endpoint SPKI pin mismatch")
+					return errMASQUESPKIPinMismatch
 				}
 				return nil
 			}
