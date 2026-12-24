@@ -9,7 +9,7 @@ import "io"
 // IPv6 gets an unreachable rule for IPv6 (tunstack.Config.BlockIPv6).
 // Nothing is left to do here.
 
-func startFilters(uint32, []string, bool) (io.Closer, error) { return nopCloser{}, nil }
+func startFilters(uint32, []string, bool, bool) (io.Closer, error) { return nopCloser{}, nil }
 
 func restoreFilters() error { return nil }
 

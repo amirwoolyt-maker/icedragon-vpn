@@ -93,17 +93,21 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 				if ip := net.ParseIP(srv); ip != nil && ip.IsLoopback() {
 					isLoopback = true
 				}
-				if prof.Protocol == profiles.ProtoWireGuard && !isLoopback {
-					// sing-box starts WireGuard lazily without a handshake; probe real
-					// tunnel reachability before reporting Connected.
-					probeCtx, cancelProbe := context.WithTimeout(attempt.ctx, 6*time.Second)
+				if (prof.Protocol == profiles.ProtoWireGuard || prof.Protocol == profiles.ProtoOpenVPN) && !isLoopback {
+					// sing-box WireGuard is lazy and OpenVPN connects its control channel asynchronously;
+					// verify real tunnel reachability before reporting Connected.
+					probeBudget := 6 * time.Second
+					if prof.Protocol == profiles.ProtoOpenVPN {
+						probeBudget = 9 * time.Second
+					}
+					probeCtx, cancelProbe := context.WithTimeout(attempt.ctx, probeBudget)
 					probeErr := engine.profileEng.ProbeTunnel(probeCtx, "1.1.1.1:443")
 					cancelProbe()
 					if probeErr != nil {
 						if attempt.ctx.Err() != nil {
 							return
 						}
-						logx.Warn("WireGuard readiness probe failed server=%s err=%s", srv, logx.Err(probeErr))
+						logx.Warn("VPN tunnel readiness probe failed proto=%s server=%s err=%s", prof.Protocol, srv, logx.Err(probeErr))
 						d.noteConnectFailure(engine, attempt, proxy.FailureOther, false)
 						select {
 						case <-d.stop:

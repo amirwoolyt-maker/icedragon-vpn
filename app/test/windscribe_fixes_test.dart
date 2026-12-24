@@ -156,11 +156,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ws_port_54783')), findsOneWidget);
 
-    // Check official OpenVPN TCP includes 587 & 8080.
+    // Check official OpenVPN TCP includes 22, 587, 3306 & 8080.
     await tester.tap(find.byKey(const Key('ws_proto_openvpn_tcp')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ws_port_22')), findsOneWidget);
     expect(find.byKey(const Key('ws_port_587')), findsOneWidget);
+    expect(find.byKey(const Key('ws_port_3306')), findsOneWidget);
     expect(find.byKey(const Key('ws_port_8080')), findsOneWidget);
+
+    // Check official Stealth includes 8443 & 3306, and WStunnel uses 443.
+    await tester.tap(find.byKey(const Key('ws_proto_stealth')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ws_port_8443')), findsOneWidget);
+    expect(find.byKey(const Key('ws_port_3306')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('ws_proto_wstunnel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ws_port_443')), findsOneWidget);
+    expect(find.byKey(const Key('ws_port_8443')), findsNothing);
 
     // Tap "Find Best Protocol & Port" and apply ranked chip.
     await tester.tap(find.byKey(const Key('ws_probe_protocols_btn')));

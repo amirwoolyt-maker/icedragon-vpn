@@ -281,6 +281,7 @@ class TunState {
       serviceVersion = _str(j['service_version']),
       installed = _bool(j['installed']),
       programsSupported = _bool(j['programs_supported']),
+      killSwitch = _bool(j['kill_switch']),
       refusedUdp = _str(j['refused_udp']);
 
   /// off, starting, on, or error.
@@ -297,6 +298,9 @@ class TunState {
   /// Programs can skip the VPN here (the core's tun.programs: Windows and
   /// Linux).
   final bool programsSupported;
+
+  /// Windows WFP kill switch + DNS/DoT leak guard enabled in config.
+  final bool killSwitch;
 
   /// The file name of the last program whose UDP (a call or a game) the
   /// running TUN refused, while it does not skip the VPN; "" for none.

@@ -20,11 +20,13 @@ import (
 // session is one core's TUN: the adapter, then its routes and stack and
 // the DNS filters.
 type session struct {
-	owner   *tunapi.Conn
-	server  *Server
-	dev     device
-	filters io.Closer
-	dns     *tun.FakeDNS
+	owner      *tunapi.Conn
+	server     *Server
+	dev        device
+	filterMu   sync.Mutex
+	filters    io.Closer
+	killSwitch atomic.Bool
+	dns        *tun.FakeDNS
 	dial    tun.Dialer
 	// associate opens a UDP association with the core, for the UDP it takes:
 	// udpPorts.
@@ -104,6 +106,7 @@ func newSession(s *Server, owner *tunapi.Conn, client string, protocol int, m tu
 		ctx:      ctx,
 		cancel:   cancel,
 	}
+	sess.killSwitch.Store(m.KillSwitch)
 	sess.setPrograms(m.Programs)
 	cfg := tunstack.Config{
 		Name:  AdapterName,
@@ -149,12 +152,37 @@ func (s *session) route() error {
 	if err := s.dev.Start(); err != nil {
 		return err
 	}
-	filters, err := s.server.startFilters(s.index, s.trusted, s.noIPv6)
+	s.filterMu.Lock()
+	filters, err := s.server.startFilters(s.index, s.trusted, s.noIPv6, s.killSwitch.Load())
+	if err == nil {
+		s.filters = filters
+	}
+	s.filterMu.Unlock()
 	if err != nil {
 		return err
 	}
-	s.filters = filters
 	go s.watch()
+	return nil
+}
+
+// setKillSwitch toggles Windows WFP kill switch rules on a running TUN session
+// atomically without dropping the active adapter.
+func (s *session) setKillSwitch(enabled bool) error {
+	s.filterMu.Lock()
+	defer s.filterMu.Unlock()
+	s.killSwitch.Store(enabled)
+	if s.filters == nil {
+		return nil
+	}
+	next, err := s.server.startFilters(s.index, s.trusted, s.noIPv6, enabled)
+	if err != nil {
+		return err
+	}
+	prev := s.filters
+	s.filters = next
+	if prev != nil {
+		_ = prev.Close()
+	}
 	return nil
 }
 
@@ -189,8 +217,12 @@ func (s *session) close() {
 			}
 			clearEgress()
 		}
-		if s.filters != nil {
-			if err := s.filters.Close(); err != nil {
+		s.filterMu.Lock()
+		filters := s.filters
+		s.filters = nil
+		s.filterMu.Unlock()
+		if filters != nil {
+			if err := filters.Close(); err != nil {
 				logx.Warn("removing the DNS filters failed err=%s", logx.Err(err))
 			}
 		}

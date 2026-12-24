@@ -4280,6 +4280,60 @@ void main() {
       expect(find.text('Starting TUN mode…'), findsNothing);
       await done(tester, core);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets(
+      'toggles Windows WFP Kill Switch from Connection and TUN settings',
+      (tester) async {
+        final (api, core, _) = await pumpTun(
+          tester,
+          mode: 'tun',
+          tun: {
+            'state': 'on',
+            'installed': true,
+            'programs_supported': true,
+            'kill_switch': true,
+          },
+        );
+        await tester.tap(find.byKey(const Key('util_settings_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Connection'));
+        await tester.pumpAndSettle();
+        final connToggle = find.byKey(
+          const Key('windows_kill_switch_connection_toggle'),
+        );
+        expect(connToggle, findsOneWidget);
+        await tester.ensureVisible(connToggle);
+        await tester.pumpAndSettle();
+        await tester.tap(connToggle);
+        await tester.pumpAndSettle();
+        expect(
+          (api.config['tun'] as Map<String, Object?>)['kill_switch'],
+          isTrue,
+        );
+
+        await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(BackButtonIcon));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('TUN settings'));
+        await tester.pumpAndSettle();
+        final tunToggle = find.byKey(const Key('windows_kill_switch_tun_toggle'));
+        expect(tunToggle, findsOneWidget);
+        await tester.ensureVisible(tunToggle);
+        await tester.pumpAndSettle();
+        await tester.tap(tunToggle);
+        await tester.pumpAndSettle();
+        expect(
+          (api.config['tun'] as Map<String, Object?>)['kill_switch'],
+          isFalse,
+        );
+
+        await done(tester, core);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
   });
 
   test('the computer uses the VPN with the system proxy or a running TUN', () {
@@ -4288,7 +4342,12 @@ void main() {
           'state': {'phase': 'running'},
           'system_proxy': mode,
           'tun_supported': true,
-          'tun': {'state': tun, 'installed': true, 'service_version': '1.2.3'},
+          'tun': {
+            'state': tun,
+            'installed': true,
+            'kill_switch': true,
+            'service_version': '1.2.3',
+          },
         });
     expect(status('set').computerUsesVpn, isTrue);
     expect(status('clear').computerUsesVpn, isFalse);
@@ -4296,6 +4355,7 @@ void main() {
     expect(status('tun', 'on').computerUsesVpn, isTrue);
     final tun = status('tun', 'on').tun!;
     expect(tun.installed, isTrue);
+    expect(tun.killSwitch, isTrue);
     expect(tun.serviceVersion, '1.2.3');
     expect(CoreStatus.fromJson({}).tun, isNull);
   });

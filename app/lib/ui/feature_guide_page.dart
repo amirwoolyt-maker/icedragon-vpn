@@ -137,6 +137,15 @@ class FeatureGuidePage extends StatelessWidget {
             ),
             const Divider(height: 20),
             _StatusRow(
+              icon: Icons.check_circle_rounded,
+              color: StatusColors.good,
+              title: isFa ? 'ویندسکرایب کامل (Stealth / WStunnel) + Kill Switch ویندوز' : 'Full Windscribe (Stealth / WStunnel) + Windows WFP Kill Switch',
+              subtitle: isFa
+                  ? 'پشتیبانی کامل IKEv2، WireGuard، OpenVPN UDP/TCP، Stealth (TLS) و WStunnel همراه با تست بهترین پروتکل/پورت، جابه‌جایی خودکار در تغییر شبکه و Kill Switch واقعی ویندوز (WFP + جلوگیری از نشت DNS/DoT).'
+                  : 'Full IKEv2, WireGuard, OpenVPN UDP/TCP, Stealth (TLS) & WStunnel with smart protocol probing, auto-reconnect on network switches, and Windows WFP Kill Switch + DNS/DoT leak guard.',
+            ),
+            const Divider(height: 20),
+            _StatusRow(
               icon: Icons.info_rounded,
               color: StatusColors.busy,
               title: isFa ? 'محدودیت شفاف (فرمت بسته)' : 'Honest Limitations',

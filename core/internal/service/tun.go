@@ -50,6 +50,7 @@ type TunStatus struct {
 	// RefusedUDPPath is its executable.
 	RefusedUDP     string `json:"refused_udp,omitempty"`
 	RefusedUDPPath string `json:"refused_udp_path,omitempty"`
+	KillSwitch     bool   `json:"kill_switch,omitempty"`
 }
 
 // tunProgramsSupported: TunStatus.ProgramsSupported.
@@ -208,6 +209,9 @@ func (d *Daemon) TunPrograms() []config.TunProgram {
 	return slices.Clone(d.config().Tun.Programs)
 }
 
+// TunKillSwitch reports whether Windows WFP kill switch protection is enabled.
+func (d *Daemon) TunKillSwitch() bool { return d.config().Tun.KillSwitch }
+
 // NoteRefusedUDP records the program (its file name, and its executable)
 // whose UDP (a call or a game) the TUN refused; the TUN service tells once
 // per program while it runs.
@@ -237,6 +241,7 @@ func (d *Daemon) tunStatus(cfg config.Config) *TunStatus {
 	d.tun.mu.Unlock()
 	s.Installed = d.TunInstalled != nil && d.TunInstalled()
 	s.ProgramsSupported = tunProgramsSupported
+	s.KillSwitch = cfg.Tun.KillSwitch
 	// Once it skips the VPN, by name or by a pattern, there is nothing left
 	// to offer.
 	if s.State == TunOn && !slices.ContainsFunc(programs, func(p config.TunProgram) bool {

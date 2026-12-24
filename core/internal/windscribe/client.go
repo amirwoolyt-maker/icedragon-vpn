@@ -51,6 +51,8 @@ const (
 	ProtocolWireGuard  = "wireguard"
 	ProtocolOpenVPNUDP = "openvpn_udp"
 	ProtocolOpenVPNTCP = "openvpn_tcp"
+	ProtocolStealth    = "stealth"
+	ProtocolWStunnel   = "wstunnel"
 )
 
 var (
@@ -111,6 +113,10 @@ func NormalizeProtocol(raw string) string {
 		return ProtocolOpenVPNUDP
 	case "openvpn_tcp", "tcp":
 		return ProtocolOpenVPNTCP
+	case "stealth", "stunnel":
+		return ProtocolStealth
+	case "wstunnel", "ws_tunnel", "ws":
+		return ProtocolWStunnel
 	default:
 		return ProtocolIKEv2
 	}
@@ -121,7 +127,7 @@ func DefaultPortForProtocol(proto string) int {
 	switch NormalizeProtocol(proto) {
 	case ProtocolIKEv2:
 		return 500
-	case ProtocolWireGuard, ProtocolOpenVPNUDP, ProtocolOpenVPNTCP:
+	case ProtocolWireGuard, ProtocolOpenVPNUDP, ProtocolOpenVPNTCP, ProtocolStealth, ProtocolWStunnel:
 		return 443
 	default:
 		return 500
@@ -129,7 +135,7 @@ func DefaultPortForProtocol(proto string) int {
 }
 
 // ValidPortsForProtocol returns Windscribe's official supported port list for
-// the given protocol mode.
+// the given protocol mode matching Windscribe's PortMap API.
 func ValidPortsForProtocol(proto string) []int {
 	switch NormalizeProtocol(proto) {
 	case ProtocolIKEv2:
@@ -137,9 +143,13 @@ func ValidPortsForProtocol(proto string) []int {
 	case ProtocolWireGuard:
 		return []int{443, 80, 53, 123, 1194, 65142}
 	case ProtocolOpenVPNUDP:
-		return []int{443, 1194, 80, 53, 123, 54783}
+		return []int{443, 80, 53, 123, 1194, 54783}
 	case ProtocolOpenVPNTCP:
-		return []int{443, 1194, 80, 123, 587, 8080, 54783}
+		return []int{443, 587, 21, 22, 80, 123, 143, 3306, 8080, 54783, 1194}
+	case ProtocolStealth:
+		return []int{443, 587, 21, 22, 80, 123, 143, 3306, 8080, 54783, 8443}
+	case ProtocolWStunnel:
+		return []int{443}
 	default:
 		return []int{500}
 	}
@@ -1351,15 +1361,36 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 			}
 			out = append(out, p)
 
-		case ProtocolOpenVPNUDP, ProtocolOpenVPNTCP:
+		case ProtocolOpenVPNUDP, ProtocolOpenVPNTCP, ProtocolStealth, ProtocolWStunnel:
 			if strings.TrimSpace(acc.OVPNCA) == "" || strings.TrimSpace(acc.OVPNPassword) == "" {
 				continue
 			}
 			netProto := "udp"
-			if proto == ProtocolOpenVPNTCP {
+			transport := ""
+			transportHost := ""
+			transportPath := ""
+			noteLabel := "OpenVPN UDP"
+			var serverAddr string
+			switch proto {
+			case ProtocolOpenVPNUDP:
+				serverAddr = fallbackStr(node.IP2, fallbackStr(node.IP, node.Hostname))
+			case ProtocolOpenVPNTCP:
 				netProto = "tcp"
+				noteLabel = "OpenVPN TCP"
+				serverAddr = fallbackStr(node.IP2, fallbackStr(node.IP, node.Hostname))
+			case ProtocolStealth:
+				netProto = "tcp"
+				transport = "stunnel"
+				noteLabel = "Stealth"
+				serverAddr = fallbackStr(node.IP3, fallbackStr(node.IP2, fallbackStr(node.IP, node.Hostname)))
+			case ProtocolWStunnel:
+				netProto = "tcp"
+				transport = "wstunnel"
+				noteLabel = "WStunnel"
+				serverAddr = fallbackStr(node.Hostname, fallbackStr(node.IP, node.IP3))
+				transportHost = fallbackStr(node.Hostname, serverAddr)
+				transportPath = "/tcp/127.0.0.1/1194"
 			}
-			serverAddr := fallbackStr(node.IP, fallbackStr(node.IP2, node.Hostname))
 			if serverAddr == "" {
 				continue
 			}
@@ -1372,7 +1403,7 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 				CountryCode:    strings.ToUpper(strings.TrimSpace(node.Country)),
 				CountryName:    strings.TrimSpace(node.Location),
 				Source:         ProfileSourceTag,
-				CapabilityNote: accountNote(acc) + " · OpenVPN " + strings.ToUpper(netProto),
+				CapabilityNote: accountNote(acc) + " · " + noteLabel,
 				OpenVPN: &profiles.OpenVPNConfig{
 					Mode:                "tls",
 					Network:             netProto,
@@ -1388,6 +1419,9 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 					Auth:                fallbackStr(acc.OVPNAuth, "SHA512"),
 					Username:            fallbackStr(acc.OVPNUsername, acc.Username),
 					Password:            acc.OVPNPassword,
+					Transport:           transport,
+					TransportHost:       transportHost,
+					TransportPath:       transportPath,
 				},
 			}
 			out = append(out, p)
@@ -1396,7 +1430,7 @@ func BuildProfilesForProtocol(acc Account, rawProto string, rawPort int) []profi
 			if acc.WGPrivateKey == "" || len(acc.WGAllowedIPs) == 0 || node.WGPubKey == "" {
 				continue
 			}
-			serverHost := fallbackStr(node.IP2, fallbackStr(node.IP3, fallbackStr(node.WGEndpoint, fallbackStr(node.IP, node.Hostname))))
+			serverHost := fallbackStr(node.IP3, fallbackStr(node.IP2, fallbackStr(node.WGEndpoint, fallbackStr(node.IP, node.Hostname))))
 			if serverHost == "" {
 				continue
 			}
@@ -1587,7 +1621,7 @@ func ProbeProtocols(
 		prof  profiles.Profile
 	}
 	var cands []candidate
-	for _, proto := range []string{ProtocolIKEv2, ProtocolWireGuard, ProtocolOpenVPNTCP, ProtocolOpenVPNUDP} {
+	for _, proto := range []string{ProtocolIKEv2, ProtocolWireGuard, ProtocolStealth, ProtocolWStunnel, ProtocolOpenVPNTCP, ProtocolOpenVPNUDP} {
 		for _, port := range ValidPortsForProtocol(proto) {
 			built := BuildProfilesForProtocol(singleAcc, proto, port)
 			if len(built) == 0 {
@@ -1605,7 +1639,7 @@ func ProbeProtocols(
 	}
 
 	results := make([]ProtocolProbeResult, len(cands))
-	workers := 10
+	workers := 12
 	if len(cands) < workers {
 		workers = len(cands)
 	}
@@ -1624,10 +1658,8 @@ func ProbeProtocols(
 			}
 			perTimeout := 4500 * time.Millisecond
 			switch cand.proto {
-			case ProtocolWireGuard:
+			case ProtocolWireGuard, ProtocolOpenVPNUDP, ProtocolOpenVPNTCP, ProtocolStealth, ProtocolWStunnel:
 				perTimeout = 8 * time.Second
-			case ProtocolOpenVPNUDP, ProtocolOpenVPNTCP:
-				perTimeout = 13 * time.Second
 			}
 			pctx, cancel := context.WithTimeout(ctx, perTimeout)
 			rtt := probeFn(pctx, cand.prof)

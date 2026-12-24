@@ -5,12 +5,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +34,15 @@ import (
 	"github.com/sagernet/sing-box/dns/transport/local"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/direct"
+	"github.com/sagernet/sing-box/protocol/openvpn"
 	ss "github.com/sagernet/sing-box/protocol/shadowsocks"
+	"github.com/sagernet/sing-box/transport/v2raywebsocket"
+	"github.com/sagernet/sing/common/auth"
+	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/bufio"
 	sjson "github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badoption"
+	"github.com/sagernet/ws"
 )
 
 func TestParseAllSupportedFormatsAndNPVTRefusal(t *testing.T) {
@@ -871,5 +881,258 @@ func TestWireGuardShareURIRoundTripSpecialChars(t *testing.T) {
 	}
 	if got := extParsed[0].WireGuard.PrivateKey; got != wantExt {
 		t.Fatalf("extURI WireGuard PrivateKey = %q, want %q", got, wantExt)
+	}
+}
+
+func TestOpenVPNPortDirectiveWaitReadyStealthAndWStunnelEndToEnd(t *testing.T) {
+	// 1. Verify separate `port <N>` directive overrides default 1194 even when placed after `remote`.
+	sepOVPN := strings.Join([]string{
+		"client",
+		"dev tun",
+		"remote 198.51.100.77",
+		"port 443",
+		"proto tcp-client",
+		"<ca>",
+		"-----BEGIN CERTIFICATE-----",
+		"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+		"-----END CERTIFICATE-----",
+		"</ca>",
+	}, "\n")
+	sepParsed, err := ParseInput(sepOVPN)
+	if err != nil || len(sepParsed) != 1 || sepParsed[0].Port != 443 || sepParsed[0].OpenVPN == nil || sepParsed[0].OpenVPN.Network != "tcp" {
+		t.Fatalf("ParseInput(separate port directive) failed: err=%v parsed=%+v", err, sepParsed)
+	}
+
+	// 2. Generate self-signed OpenVPN CA + server cert (with ServerAuth EKU & SAN) + outer TLS cert.
+	genCert := func(cn string, isCA bool, parentCert *x509.Certificate, parentKey *ecdsa.PrivateKey) (string, string, *x509.Certificate, *ecdsa.PrivateKey) {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(time.Now().UnixNano()),
+			Subject:      pkix.Name{CommonName: cn},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+			DNSNames:     []string{cn},
+			IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		}
+		if isCA {
+			tmpl.IsCA = true
+			tmpl.BasicConstraintsValid = true
+			tmpl.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageCRLSign
+		} else {
+			tmpl.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment
+			tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+		}
+		signerCert, signerKey := tmpl, key
+		if parentCert != nil {
+			signerCert, signerKey = parentCert, parentKey
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, signerCert, &key.PublicKey, signerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsedCert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyBytes, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes}))
+		return certPEM, keyPEM, parsedCert, key
+	}
+
+	caPEM, _, caCert, caKey := genCert("test-ovpn-ca", true, nil, nil)
+	srvCertPEM, srvKeyPEM, _, _ := genCert("ovpn-loopback.windscribe.com", false, caCert, caKey)
+
+	targetHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("OVPN_E2E_OK"))
+	}))
+	defer targetHTTP.Close()
+	_, targetPort, _ := net.SplitHostPort(strings.TrimPrefix(targetHTTP.URL, "http://"))
+	tunProbeURL := "http://" + net.JoinHostPort("10.99.0.1", targetPort)
+
+	// Allocate loopback TCP port for authentic in-process sing-box OpenVPN TCP server.
+	ovProbe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovPort := ovProbe.Addr().(*net.TCPAddr).Port
+	_ = ovProbe.Close()
+
+	inReg := inbound.NewRegistry()
+	outReg := outbound.NewRegistry()
+	direct.RegisterOutbound(outReg)
+	epReg := endpoint.NewRegistry()
+	openvpn.RegisterEndpoint(epReg)
+	dnsReg := dns.NewTransportRegistry()
+	local.RegisterTransport(dnsReg)
+	boxCtx := box.Context(context.Background(), inReg, outReg, epReg, dnsReg, boxService.NewRegistry(), certificate.NewRegistry())
+
+	listenAddr := badoption.Addr(netip.MustParseAddr("127.0.0.1"))
+	poolNet := netip.MustParsePrefix("10.99.0.1/24")
+	ovServer, err := box.New(box.Options{
+		Context: boxCtx,
+		Options: option.Options{
+			Log: &option.LogOptions{Disabled: true},
+			DNS: &option.DNSOptions{
+				RawDNSOptions: option.RawDNSOptions{
+					Servers: []option.DNSServerOptions{{Type: "local", Tag: "local", Options: &option.LocalDNSServerOptions{}}},
+					Final:   "local",
+				},
+			},
+			Endpoints: []option.Endpoint{{
+				Type: "openvpn-server",
+				Tag:  "ovpn-srv",
+				Options: &option.OpenVPNServerEndpointOptions{
+					ListenOptions: option.ListenOptions{Listen: &listenAddr, ListenPort: uint16(ovPort)},
+					Mode:          "tls",
+					Network:       "tcp",
+					Address:       badoption.Listable[netip.Prefix]{poolNet},
+					Users:         []auth.User{{Username: "ovuser", Password: "ovpass"}},
+					DataCiphers:   badoption.Listable[string]{"AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305"},
+					TLS: &option.OpenVPNInboundTLSOptions{
+						Certificate:             badoption.Listable[string]{srvCertPEM},
+						Key:                     badoption.Listable[string]{srvKeyPEM},
+						ClientCertificate:       badoption.Listable[string]{caPEM},
+						VerifyClientCertificate: "none",
+						RemoteCertificateTLS:    "none",
+					},
+				},
+			}},
+			Outbounds: []option.Outbound{{Type: "direct", Tag: "direct", Options: &option.DirectOutboundOptions{}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create OpenVPN server failed: %v", err)
+	}
+	if err := ovServer.Start(); err != nil {
+		t.Fatalf("start OpenVPN server failed: %v", err)
+	}
+	defer ovServer.Close()
+
+	baseOVPN := Profile{
+		ID:       "ovpn_e2e",
+		Name:     "OpenVPN E2E",
+		Protocol: ProtoOpenVPN,
+		Server:   "127.0.0.1",
+		Port:     ovPort,
+		OpenVPN: &OpenVPNConfig{
+			Mode:           "tls",
+			Network:        "tcp",
+			Servers:        []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(ovPort))},
+			CA:             caPEM,
+			VerifyX509Name: "ovpn-loopback.windscribe.com",
+			DataCiphers:    []string{"AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305"},
+			Username:       "ovuser",
+			Password:       "ovpass",
+		},
+	}
+
+	// 2a. Plain OpenVPN TCP: PingProfile must wait for async OpenVPN handshake (not fail with "endpoint is not ready yet")!
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if rtt := PingProfile(ctx, baseOVPN, tunProbeURL); rtt <= 0 {
+		t.Fatalf("PingProfile(OpenVPN TCP) failed: got rtt=%d (async OpenVPN handshake not awaited)", rtt)
+	}
+
+	// 2b. Start TLS Stealth wrapper listener forwarding decrypted TLS bytes -> OpenVPN TCP server.
+	outerTLS, err := tls.X509KeyPair([]byte(srvCertPEM), []byte(srvKeyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stunnelLn, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{outerTLS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stunnelLn.Close()
+	go func() {
+		for {
+			c, aerr := stunnelLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(src net.Conn) {
+				defer src.Close()
+				dst, derr := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ovPort)))
+				if derr != nil {
+					return
+				}
+				defer dst.Close()
+				go io.Copy(dst, src)
+				_, _ = io.Copy(src, dst)
+			}(c)
+		}
+	}()
+	stunnelPort := stunnelLn.Addr().(*net.TCPAddr).Port
+	stealthProf := baseOVPN
+	stealthProf.ID = "ovpn_stealth_e2e"
+	stealthProf.Port = stunnelPort
+	stealthCfg := *baseOVPN.OpenVPN
+	stealthCfg.Servers = []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(stunnelPort))}
+	stealthCfg.Transport = "stunnel"
+	stealthProf.OpenVPN = &stealthCfg
+	if rtt := PingProfile(ctx, stealthProf, tunProbeURL); rtt <= 0 {
+		t.Fatalf("PingProfile(OpenVPN Stealth) failed: got rtt=%d", rtt)
+	}
+
+	// 2c. Start WStunnel WSS server wrapping WebSocket Binary frames -> OpenVPN TCP server.
+	var gotWSPath string
+	wsHTTP := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotWSPath = r.URL.Path
+		conn, brw, _, uerr := ws.UpgradeHTTP(r, w)
+		if uerr != nil {
+			t.Logf("ws.UpgradeHTTP err: %v", uerr)
+			return
+		}
+		var underlying net.Conn = conn
+		if brw != nil && brw.Reader.Buffered() > 0 {
+			b := buf.NewSize(brw.Reader.Buffered())
+			_, _ = b.ReadFullFrom(brw.Reader, b.FreeLen())
+			underlying = bufio.NewCachedConn(conn, b)
+		}
+		wsConn := v2raywebsocket.NewConn(underlying, nil, ws.StateServerSide)
+		defer wsConn.Close()
+		dst, derr := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ovPort)))
+		if derr != nil {
+			return
+		}
+		defer dst.Close()
+		go io.Copy(dst, wsConn)
+		_, _ = io.Copy(wsConn, dst)
+	}))
+	wsHTTP.TLS = &tls.Config{Certificates: []tls.Certificate{outerTLS}}
+	wsHTTP.StartTLS()
+	defer wsHTTP.Close()
+
+	wsAddr := strings.TrimPrefix(wsHTTP.URL, "https://")
+	wsHost, wsPortStr, _ := net.SplitHostPort(wsAddr)
+	wsPort, _ := strconv.Atoi(wsPortStr)
+	wsProf := baseOVPN
+	wsProf.ID = "ovpn_wstunnel_e2e"
+	wsProf.Server = wsHost
+	wsProf.Port = wsPort
+	wsCfg := *baseOVPN.OpenVPN
+	wsCfg.Servers = []string{wsAddr}
+	wsCfg.Transport = "wstunnel"
+	wsCfg.TransportHost = "ovpn-loopback.windscribe.com"
+	wsCfg.TransportPath = "/tcp/127.0.0.1/1194"
+	wsProf.OpenVPN = &wsCfg
+	if rtt := PingProfile(ctx, wsProf, tunProbeURL); rtt <= 0 {
+		if eng, eerr := StartEngine(ctx, wsProf, EngineOptions{DisableMASQUEEnroll: true}); eerr != nil {
+			t.Fatalf("PingProfile(OpenVPN WStunnel) failed: got rtt=%d startErr=%v", rtt, eerr)
+		} else {
+			werr := eng.WaitReady(ctx)
+			_, derr := eng.OpenTunnelContext(ctx, strings.TrimPrefix(tunProbeURL, "http://"))
+			_ = eng.Close()
+			t.Fatalf("PingProfile(OpenVPN WStunnel) failed: got rtt=%d waitErr=%v dialErr=%v", rtt, werr, derr)
+		}
+	}
+	if gotWSPath != "/tcp/127.0.0.1/1194" {
+		t.Fatalf("WStunnel path = %q, want /tcp/127.0.0.1/1194", gotWSPath)
 	}
 }

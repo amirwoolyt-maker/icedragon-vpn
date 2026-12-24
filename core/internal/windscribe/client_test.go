@@ -653,3 +653,86 @@ func TestMiamiSnowIKEv2HostnameAndProxyFallback(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 }
+
+func TestWindscribeStealthWStunnelAndPortMap(t *testing.T) {
+	if NormalizeProtocol("stunnel") != ProtocolStealth || NormalizeProtocol("stealth") != ProtocolStealth {
+		t.Fatal("expected stunnel/stealth to normalize to stealth")
+	}
+	if NormalizeProtocol("ws") != ProtocolWStunnel || NormalizeProtocol("wstunnel") != ProtocolWStunnel {
+		t.Fatal("expected ws/wstunnel to normalize to wstunnel")
+	}
+	for _, p := range []int{21, 22, 143, 3306, 443, 587, 80, 123, 8080, 54783} {
+		if NormalizePortForProtocol(ProtocolOpenVPNTCP, p) != p {
+			t.Fatalf("expected openvpn_tcp port %d to be valid", p)
+		}
+		if NormalizePortForProtocol(ProtocolStealth, p) != p {
+			t.Fatalf("expected stealth port %d to be valid", p)
+		}
+	}
+	if NormalizePortForProtocol(ProtocolStealth, 8443) != 8443 {
+		t.Fatal("expected stealth port 8443 to be valid")
+	}
+	if NormalizePortForProtocol(ProtocolWStunnel, 443) != 443 || NormalizePortForProtocol(ProtocolWStunnel, 80) != 443 {
+		t.Fatal("expected wstunnel to normalize strictly to official port 443")
+	}
+
+	node := ServerNode{
+		Hostname: "us-east-188.whiskergalaxy.com",
+		OVPNX509: "mia-206.windscribe.com",
+		IP:       "23.82.138.110",
+		IP2:      "23.108.49.33",
+		IP3:      "23.108.49.34",
+		WGPubKey: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+		Country:  "US",
+		Location: "US East",
+		City:     "Miami",
+		Nick:     "Snow",
+	}
+	acc := Account{
+		ID:           "ws_ports",
+		Username:     "u",
+		WGPrivateKey: "priv",
+		WGAllowedIPs: []string{"100.64.0.2/32"},
+		OVPNCA:       "CA-PEM",
+		OVPNUsername: "ou",
+		OVPNPassword: "op",
+		Nodes:        []ServerNode{node},
+	}
+
+	udp := BuildProfilesForProtocol(acc, ProtocolOpenVPNUDP, 54783)
+	if len(udp) != 1 || udp[0].Server != node.IP2 || udp[0].OpenVPN == nil || udp[0].OpenVPN.Network != "udp" {
+		t.Fatalf("expected OpenVPN UDP to target ip2 (%s), got %+v", node.IP2, udp)
+	}
+	tcp := BuildProfilesForProtocol(acc, ProtocolOpenVPNTCP, 3306)
+	if len(tcp) != 1 || tcp[0].Server != node.IP2 || tcp[0].Port != 3306 || tcp[0].OpenVPN.Network != "tcp" {
+		t.Fatalf("expected OpenVPN TCP:3306 to target ip2, got %+v", tcp)
+	}
+	wg := BuildProfilesForProtocol(acc, ProtocolWireGuard, 65142)
+	if len(wg) != 1 || wg[0].Server != node.IP3 {
+		t.Fatalf("expected WireGuard to prefer ip3 (%s), got %+v", node.IP3, wg)
+	}
+	stealth := BuildProfilesForProtocol(acc, ProtocolStealth, 8443)
+	if len(stealth) != 1 || stealth[0].Server != node.IP3 || stealth[0].Port != 8443 ||
+		stealth[0].OpenVPN == nil || stealth[0].OpenVPN.Transport != "stunnel" || stealth[0].OpenVPN.Network != "tcp" {
+		t.Fatalf("unexpected Stealth profile: %+v", stealth)
+	}
+	ws := BuildProfilesForProtocol(acc, ProtocolWStunnel, 443)
+	if len(ws) != 1 || ws[0].Server != node.Hostname || ws[0].Port != 443 ||
+		ws[0].OpenVPN == nil || ws[0].OpenVPN.Transport != "wstunnel" ||
+		ws[0].OpenVPN.TransportPath != "/tcp/127.0.0.1/1194" || ws[0].OpenVPN.TransportHost != node.Hostname {
+		t.Fatalf("unexpected WStunnel profile: %+v", ws)
+	}
+
+	report := ProbeProtocols(context.Background(), acc, node, func(_ context.Context, p profiles.Profile) int {
+		if p.OpenVPN != nil && p.OpenVPN.Transport == "wstunnel" && p.Port == 443 {
+			return 55
+		}
+		if p.OpenVPN != nil && p.OpenVPN.Transport == "stunnel" && p.Port == 8443 {
+			return 80
+		}
+		return -1
+	})
+	if report.BestProtocol != ProtocolWStunnel || report.BestPort != 443 || report.BestMs != 55 {
+		t.Fatalf("expected ProbeProtocols to rank wstunnel:443 first, got %+v", report)
+	}
+}

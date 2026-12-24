@@ -170,6 +170,10 @@ type Tun struct {
 	// adapter), MinTunMTU to MaxTunMTU; 0 keeps each one's own (1500 on the
 	// phone, 9000 on the desktop).
 	MTU int `json:"mtu,omitempty"`
+	// KillSwitch blocks all outbound IPv4/IPv6/DNS traffic outside the TUN
+	// adapter (and trusted core binaries/loopback/DHCP) on Windows WFP so
+	// nothing leaks if the tunnel drops or reconnects.
+	KillSwitch bool `json:"kill_switch,omitempty"`
 }
 
 // The bounds of tun.mtu: IPv6 needs 1280.

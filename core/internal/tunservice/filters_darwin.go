@@ -51,7 +51,7 @@ func systemDNS() macDNS {
 
 // startFilters sets the TUN's DNS server on every network service, and
 // blocks IPv6 outside an adapter that has none.
-func startFilters(_ uint32, _ []string, blockIPv6 bool) (io.Closer, error) {
+func startFilters(_ uint32, _ []string, blockIPv6 bool, _ bool) (io.Closer, error) {
 	if blockIPv6 {
 		if err := os.WriteFile(filepath.Join(stateDir, ipv6BlockedFile), nil, 0o644); err != nil {
 			return nil, err

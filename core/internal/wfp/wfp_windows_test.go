@@ -66,4 +66,21 @@ func TestStartNeedsAdministratorRights(t *testing.T) {
 		s.Close()
 		t.Fatal("the filters were added without administrator rights")
 	}
+	ks, err := Start(Rules{Interface: 1, KillSwitch: true})
+	if err == nil {
+		ks.Close()
+		t.Fatal("kill switch filters were added without administrator rights")
+	}
+}
+
+func TestKillSwitchWeightHierarchy(t *testing.T) {
+	if !(weightPrograms > weightLoopback &&
+		weightLoopback > weightInterface &&
+		weightInterface > weightDHCP &&
+		weightDHCP > weightBlockDNS &&
+		weightBlockDNS > weightBlockIPv6 &&
+		weightBlockIPv6 > weightKillSwitch) {
+		t.Fatalf("invalid WFP weight precedence: prog=%d loop=%d iface=%d dhcp=%d dns=%d v6=%d ks=%d",
+			weightPrograms, weightLoopback, weightInterface, weightDHCP, weightBlockDNS, weightBlockIPv6, weightKillSwitch)
+	}
 }

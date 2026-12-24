@@ -465,7 +465,7 @@ func (s *dashboardServer) handleWindscribeProbeProtocols(w http.ResponseWriter, 
 		}
 		wgCancel()
 	}
-	probeCtx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+	probeCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	report := windscribe.ProbeProtocols(probeCtx, probeAcc, node, windscribeProtocolProbeFn)
 	writeJSON(w, http.StatusOK, report)

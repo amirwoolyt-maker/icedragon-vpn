@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import worker from "./worker.js";
+import worker, { isRelevantVPNQuestion } from "./worker.js";
 
 function makeMockKV() {
   const store = new Map();
@@ -441,5 +441,10 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     assert.ok(sys.includes("هخامنش وی پی ان"));
     assert.ok(sys.includes("اکانت موزیلا: تا ۳ عدد رایگان"));
     assert.ok(sys.includes("کل پوشه افزونه را انتخاب کنید"));
+    assert.ok(sys.includes("Stealth") && sys.includes("WStunnel"));
+    assert.ok(!sys.includes("هنوز اضافه نشده‌اند"));
+    assert.ok(sys.includes("Kill Switch") && sys.includes("WFP"));
+    assert.equal(isRelevantVPNQuestion("Kill Switch ویندوز چطور کار میکنه؟"), true);
+    assert.equal(isRelevantVPNQuestion("WStunnel روی چه پورتی وصله؟"), true);
   });
 });

@@ -42,11 +42,12 @@ func (d *fakeDevice) Start() error {
 func (d *fakeDevice) Close() error { d.closed.Store(true); return nil }
 
 type fakeFilters struct {
-	mu        sync.Mutex
-	index     uint32
-	programs  []string
-	blockIPv6 bool
-	closed    bool
+	mu         sync.Mutex
+	index      uint32
+	programs   []string
+	blockIPv6  bool
+	killSwitch bool
+	closed     bool
 }
 
 func (f *fakeFilters) Close() error { f.mu.Lock(); f.closed = true; f.mu.Unlock(); return nil }
@@ -94,8 +95,8 @@ func newHarness(t *testing.T, cfg Config) *harness {
 		h.devices <- d
 		return d, nil
 	}
-	h.s.startFilters = func(index uint32, programs []string, blockIPv6 bool) (io.Closer, error) {
-		f := &fakeFilters{index: index, programs: programs, blockIPv6: blockIPv6}
+	h.s.startFilters = func(index uint32, programs []string, blockIPv6 bool, killSwitch bool) (io.Closer, error) {
+		f := &fakeFilters{index: index, programs: programs, blockIPv6: blockIPv6, killSwitch: killSwitch}
 		h.filters <- f
 		return f, nil
 	}
@@ -587,4 +588,53 @@ func TestDNSOverTCPIsAnsweredWithoutTheCore(t *testing.T) {
 		t.Fatalf("answered %q", name)
 	}
 	f.app.Close()
+}
+
+func TestKillSwitchFilterLifecycleAndLiveToggle(t *testing.T) {
+	h := newHarness(t, Config{})
+	c := h.dial(t)
+	hello(t, c)
+	openKS := openMessage
+	openKS.KillSwitch = true
+	if reply := roundTrip(t, c, openKS); reply.Type != tunapi.TypeOpened {
+		t.Fatalf("open(kill_switch=true): %+v", reply)
+	}
+	if reply := roundTrip(t, c, tunapi.Message{Type: tunapi.TypeRoute}); reply.Type != tunapi.TypeRouted {
+		t.Fatalf("route: %+v", reply)
+	}
+	f1 := <-h.filters
+	if !f1.killSwitch {
+		t.Fatal("expected initial WFP filters to enable KillSwitch")
+	}
+
+	// Disable kill switch live via TypeKillSwitch; old filter must close after replacement opens.
+	if reply := roundTrip(t, c, tunapi.Message{Type: tunapi.TypeKillSwitch, KillSwitch: false}); reply.Type != tunapi.TypeKillSwitchSet {
+		t.Fatalf("kill_switch false: %+v", reply)
+	}
+	f2 := <-h.filters
+	if f2.killSwitch {
+		t.Fatal("expected updated WFP filters with KillSwitch=false")
+	}
+	f1.mu.Lock()
+	f1Closed := f1.closed
+	f1.mu.Unlock()
+	if !f1Closed {
+		t.Fatal("expected previous filter set to close when live toggling KillSwitch")
+	}
+
+	// Re-enable live via TypeKillSwitch.
+	if reply := roundTrip(t, c, tunapi.Message{Type: tunapi.TypeKillSwitch, KillSwitch: true}); reply.Type != tunapi.TypeKillSwitchSet {
+		t.Fatalf("kill_switch true: %+v", reply)
+	}
+	f3 := <-h.filters
+	if !f3.killSwitch {
+		t.Fatal("expected re-enabled KillSwitch=true filter set")
+	}
+	roundTrip(t, c, tunapi.Message{Type: tunapi.TypeClose})
+	f3.mu.Lock()
+	f3Closed := f3.closed
+	f3.mu.Unlock()
+	if !f3Closed {
+		t.Fatal("expected final KillSwitch filter set to close on session close")
+	}
 }

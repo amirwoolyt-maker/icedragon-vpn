@@ -68,7 +68,7 @@ type Server struct {
 	cfg Config
 	// Replaced in tests.
 	openDevice   func(tunstack.Config) (device, error)
-	startFilters func(index uint32, programs []string, blockIPv6 bool) (io.Closer, error)
+	startFilters func(index uint32, programs []string, blockIPv6 bool, killSwitch bool) (io.Closer, error)
 	adapterUp    func(index uint32) bool
 	clientPath   func(net.Conn) (string, error)
 	// allowed reports whether a client may use the service (a Unix
@@ -246,7 +246,7 @@ func (s *Server) serveConn(raw net.Conn) {
 			out = s.update(m.Path)
 		case tunapi.TypeUninstall:
 			out = s.uninstall()
-		case tunapi.TypeOpen, tunapi.TypeRoute, tunapi.TypeClose, tunapi.TypePrograms, tunapi.TypeSetDNS, tunapi.TypeClearDNS:
+		case tunapi.TypeOpen, tunapi.TypeRoute, tunapi.TypeClose, tunapi.TypePrograms, tunapi.TypeKillSwitch, tunapi.TypeSetDNS, tunapi.TypeClearDNS:
 			if !compatible {
 				out = tunapi.Errorf(tunapi.CodeProtocol, "no common protocol")
 				break
@@ -258,6 +258,8 @@ func (s *Server) serveConn(raw net.Conn) {
 				out = s.route(c)
 			case tunapi.TypePrograms:
 				out = s.programs(c, m.Programs)
+			case tunapi.TypeKillSwitch:
+				out = s.killSwitch(c, m.KillSwitch)
 			case tunapi.TypeSetDNS:
 				out = s.setSystemDNS(c, m.DNSServers)
 			case tunapi.TypeClearDNS:
@@ -365,6 +367,17 @@ func (s *Server) programs(c *tunapi.Conn, programs []tunapi.Program) tunapi.Mess
 	}
 	sess.setPrograms(programs)
 	return tunapi.Message{Type: tunapi.TypeProgramsSet}
+}
+
+func (s *Server) killSwitch(c *tunapi.Conn, enabled bool) tunapi.Message {
+	sess := s.sessionOf(c)
+	if sess == nil || sess.dev == nil {
+		return tunapi.Errorf(tunapi.CodeBadRequest, "open the TUN session first")
+	}
+	if err := sess.setKillSwitch(enabled); err != nil {
+		return tunapi.Errorf(tunapi.CodeRouteFailed, "updating kill switch filters: %s", err)
+	}
+	return tunapi.Message{Type: tunapi.TypeKillSwitchSet}
 }
 
 // sessionOf is c's session, or nil.

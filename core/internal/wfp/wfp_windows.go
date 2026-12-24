@@ -21,6 +21,9 @@ type Rules struct {
 	// computer): IPv6 then has no route into it, and must not leave
 	// outside it either.
 	BlockIPv6 bool
+	// KillSwitch blocks all outbound IPv4/IPv6 connections outside the TUN
+	// adapter (preserving loopback, trusted core binaries, and DHCP renewals).
+	KillSwitch bool
 }
 
 // Session holds the filters until Close.
@@ -31,11 +34,13 @@ type Session struct {
 // The filters' weights in their sublayer: the highest matching one
 // decides.
 const (
-	weightPrograms  = 15
-	weightLoopback  = 14
-	weightInterface = 13
-	weightBlockDNS  = 12
-	weightBlockIPv6 = 11
+	weightPrograms   = 15
+	weightLoopback   = 14
+	weightInterface  = 13
+	weightDHCP       = 12
+	weightBlockDNS   = 11
+	weightBlockIPv6  = 10
+	weightKillSwitch = 9
 )
 
 // Start adds the filters in one transaction.
@@ -152,12 +157,30 @@ func addFilters(engine windows.Handle, r Rules) error {
 	}}); err != nil {
 		return err
 	}
-	if err := add("permit the TUN adapter", weightInterface, fwpActionPermit, 0, []fwpmFilterCondition0{{
-		fieldKey:       fwpmConditionLocalInterfaceIndex,
-		matchType:      fwpMatchEqual,
-		conditionValue: fwpValue0{typ: fwpUint32, value: uintptr(r.Interface)},
-	}}); err != nil {
-		return err
+	if r.Interface != 0 {
+		if err := add("permit the TUN adapter", weightInterface, fwpActionPermit, 0, []fwpmFilterCondition0{{
+			fieldKey:       fwpmConditionLocalInterfaceIndex,
+			matchType:      fwpMatchEqual,
+			conditionValue: fwpValue0{typ: fwpUint32, value: uintptr(r.Interface)},
+		}}); err != nil {
+			return err
+		}
+	}
+	if r.KillSwitch {
+		if err := addTo([]windows.GUID{fwpmLayerALEAuthConnectV4}, "permit DHCPv4 for kill switch", weightDHCP, fwpActionPermit, 0, []fwpmFilterCondition0{{
+			fieldKey:       fwpmConditionIPRemotePort,
+			matchType:      fwpMatchEqual,
+			conditionValue: fwpValue0{typ: fwpUint16, value: 67},
+		}}); err != nil {
+			return err
+		}
+		if err := addTo([]windows.GUID{fwpmLayerALEAuthConnectV6}, "permit DHCPv6 for kill switch", weightDHCP, fwpActionPermit, 0, []fwpmFilterCondition0{{
+			fieldKey:       fwpmConditionIPRemotePort,
+			matchType:      fwpMatchEqual,
+			conditionValue: fwpValue0{typ: fwpUint16, value: 547},
+		}}); err != nil {
+			return err
+		}
 	}
 	if err := add("block DNS outside the TUN adapter", weightBlockDNS, fwpActionBlock, 0, []fwpmFilterCondition0{{
 		fieldKey:       fwpmConditionIPRemotePort,
@@ -166,8 +189,22 @@ func addFilters(engine windows.Handle, r Rules) error {
 	}}); err != nil {
 		return err
 	}
-	if r.BlockIPv6 {
-		return addTo([]windows.GUID{fwpmLayerALEAuthConnectV6}, "block IPv6 outside the TUN adapter", weightBlockIPv6, fwpActionBlock, 0, nil)
+	if err := add("block DoT DNS outside the TUN adapter", weightBlockDNS, fwpActionBlock, 0, []fwpmFilterCondition0{{
+		fieldKey:       fwpmConditionIPRemotePort,
+		matchType:      fwpMatchEqual,
+		conditionValue: fwpValue0{typ: fwpUint16, value: 853},
+	}}); err != nil {
+		return err
+	}
+	if r.BlockIPv6 && !r.KillSwitch {
+		if err := addTo([]windows.GUID{fwpmLayerALEAuthConnectV6}, "block IPv6 outside the TUN adapter", weightBlockIPv6, fwpActionBlock, 0, nil); err != nil {
+			return err
+		}
+	}
+	if r.KillSwitch {
+		if err := add("block non-TUN outbound traffic (kill switch)", weightKillSwitch, fwpActionBlock, 0, nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }

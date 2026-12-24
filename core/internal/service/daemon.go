@@ -606,20 +606,7 @@ func (d *Daemon) networkChange(up bool) {
 		return
 	}
 	if engine.profileEng != nil {
-		go func(eng *proxyEngine) {
-			err := eng.profileEng.Reconnect()
-			if d.currentEngine() != eng {
-				return
-			}
-			if err == nil {
-				if eng.tgSrv != nil {
-					eng.tgSrv.ResetPool()
-				}
-				d.autoTestProfile(eng, d.stop, "network changed")
-				return
-			}
-			d.RequestRestart()
-		}(engine)
+		go d.reconnectProfileOnNewNetwork(engine, change)
 		return
 	}
 	if engine.listener == nil && engine.tgSrv != nil {
@@ -678,6 +665,145 @@ func (d *Daemon) watchNetwork() {
 // takes a moment), and a first failure must not leave the old session,
 // which belongs to the network that is gone, in place. Tests shorten them.
 var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+var (
+	pingProfileReconnect       = profiles.PingProfile
+	batchPingProfilesReconnect = profiles.BatchPingSubset
+	probeWindscribeReconnect   = windscribe.ProbeProtocols
+	reconnectProbeTimeout      = 5 * time.Second
+)
+
+// reconnectProfileOnNewNetwork retries and heals active profile/Windscribe
+// connections after an interface/network transition, automatically switching
+// to an unblocked Windscribe protocol/port or healthy Auto-Pilot server when needed.
+func (d *Daemon) reconnectProfileOnNewNetwork(engine *proxyEngine, change uint64) {
+	if engine == nil || engine.profileEng == nil {
+		return
+	}
+	activeProf := engine.profileEng.Profile()
+	srv := strings.TrimSpace(activeProf.Server)
+	isLoopback := strings.EqualFold(srv, "localhost")
+	if ip := net.ParseIP(srv); ip != nil && ip.IsLoopback() {
+		isLoopback = true
+	}
+
+	for stepIdx, wait := range networkSettleSteps {
+		if wait > 0 {
+			select {
+			case <-d.stop:
+				return
+			case <-time.After(wait):
+			}
+		}
+		if d.networkChanges.Load() != change || d.currentEngine() != engine {
+			return
+		}
+		if engine.tgSrv != nil {
+			engine.tgSrv.ResetPool()
+		}
+		if isLoopback {
+			if err := engine.profileEng.Reconnect(); err == nil {
+				d.autoTestProfile(engine, d.stop, "network changed")
+				return
+			}
+			d.RequestRestart()
+			return
+		}
+
+		// 1. Try in-place network reset + live reachability check.
+		if err := engine.profileEng.Reconnect(); err == nil {
+			pctx, pcancel := context.WithTimeout(context.Background(), reconnectProbeTimeout)
+			perr := engine.profileEng.ProbeTunnel(pctx, "1.1.1.1:443")
+			pcancel()
+			if perr == nil {
+				logx.Info("reconnected profile in-place on new network id=%s", activeProf.ID)
+				d.autoTestProfile(engine, d.stop, "network changed")
+				return
+			}
+		}
+		if d.networkChanges.Load() != change || d.currentEngine() != engine {
+			return
+		}
+
+		// 2. Check if a clean fresh socket/handshake on the active profile succeeds.
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 8*time.Second)
+		rtt := pingProfileReconnect(pingCtx, activeProf, "")
+		pingCancel()
+		if d.networkChanges.Load() != change || d.currentEngine() != engine {
+			return
+		}
+		if rtt > 0 {
+			logx.Info("restarting reachable profile after network change id=%s rtt=%dms", activeProf.ID, rtt)
+			d.RequestRestart()
+			return
+		}
+
+		// 3. Smart Windscribe failover: probe working protocol/port on the new network.
+		cfg := d.config()
+		isWindscribe := strings.HasPrefix(activeProf.ID, "ws_") || strings.EqualFold(activeProf.Source, windscribe.ProfileSourceTag)
+		if isWindscribe && len(cfg.WindscribeAccounts) > 0 {
+			var acc *windscribe.Account
+			if cfg.ActiveWindscribeID != "" {
+				acc = findWindscribeAccount(cfg.WindscribeAccounts, cfg.ActiveWindscribeID)
+			}
+			if acc == nil {
+				acc = &cfg.WindscribeAccounts[0]
+			}
+			if node, ok := windscribe.SelectProbeNode(*acc, activeProf.ID); ok {
+				wsCtx, wsCancel := context.WithTimeout(context.Background(), 18*time.Second)
+				report := probeWindscribeReconnect(wsCtx, *acc, node, windscribeProtocolProbeFn)
+				wsCancel()
+				if d.networkChanges.Load() != change || d.currentEngine() != engine {
+					return
+				}
+				if report.BestProtocol != "" &&
+					(report.BestProtocol != cfg.EffectiveWindscribeProtocol() || report.BestPort != cfg.EffectiveWindscribePort()) {
+					latest := d.config()
+					latest.WindscribeProtocol = windscribe.NormalizeProtocol(report.BestProtocol)
+					latest.WindscribePort = windscribe.NormalizePortForProtocol(latest.WindscribeProtocol, report.BestPort)
+					syncWindscribeProfilesWithActivate(&latest, true)
+					if _, uerr := d.updateSettings(latest, nil); uerr == nil {
+						logx.Info("smart network reconnect switched Windscribe to %s:%d (%dms)",
+							latest.WindscribeProtocol, latest.WindscribePort, report.BestMs)
+						return
+					}
+				}
+			}
+		}
+
+		// 4. Smart Auto-Pilot failover across saved V2Ray/WARP/VPN profiles.
+		if cfg.AutoPilotEnabled && len(cfg.Profiles) > 1 {
+			scanCtx, scanCancel := context.WithTimeout(context.Background(), 12*time.Second)
+			tested := batchPingProfilesReconnect(scanCtx, cfg.Profiles, nil, "", 6)
+			scanCancel()
+			if d.networkChanges.Load() != change || d.currentEngine() != engine {
+				return
+			}
+			if best, ok := profiles.SelectFastest(tested); ok && best.ID != "" && best.ID != activeProf.ID {
+				latest := d.config()
+				latest.ActiveProfileID = best.ID
+				for i := range latest.Profiles {
+					for _, tp := range tested {
+						if latest.Profiles[i].ID == tp.ID {
+							latest.Profiles[i].LatencyMs = tp.LatencyMs
+							latest.Profiles[i].LastTestedAt = tp.LastTestedAt
+							break
+						}
+					}
+				}
+				if _, uerr := d.updateSettings(latest, nil); uerr == nil {
+					logx.Info("smart network reconnect switched Auto-Pilot profile to %q (%dms)", best.Name, best.LatencyMs)
+					return
+				}
+			}
+		}
+
+		// Final settle step: still restart active profile once as fallback.
+		if stepIdx == len(networkSettleSteps)-1 {
+			d.RequestRestart()
+		}
+	}
+}
 
 // reconnectOnNewNetwork opens a new upstream session on the network that
 // came back, retrying while it settles, until a later network change,

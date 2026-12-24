@@ -67,6 +67,9 @@ const (
 	TypeDNSSet     = "dns_set"
 	TypeClearDNS   = "clear_dns"
 	TypeDNSCleared = "dns_cleared"
+	// TypeKillSwitch updates Windows WFP kill switch rules on a running TUN session.
+	TypeKillSwitch    = "kill_switch"
+	TypeKillSwitchSet = "kill_switch_set"
 )
 
 // Error codes (Message.Code of TypeError and TypeFailed).
@@ -129,6 +132,8 @@ type Message struct {
 	UDPPorts []PortRange `json:"udp_ports,omitempty"`
 	// MTU (open) is the adapter's MTU (tun.mtu); 0 keeps the service's own.
 	MTU int `json:"mtu,omitempty"`
+	// KillSwitch (open, kill_switch) enables strict WFP kill switch filters.
+	KillSwitch bool `json:"kill_switch,omitempty"`
 	// DNSServers (set_dns, protocol 4) holds the OS DNS server IPs to apply.
 	DNSServers []string `json:"dns_servers,omitempty"`
 	// Code and Message (error, failed) say why.

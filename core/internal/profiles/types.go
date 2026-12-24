@@ -68,6 +68,9 @@ type OpenVPNConfig struct {
 	Auth                string   `json:"auth,omitempty"`
 	Username            string   `json:"username,omitempty"`
 	Password            string   `json:"password,omitempty"`
+	Transport           string   `json:"transport,omitempty"`      // "", "stunnel", "wstunnel"
+	TransportHost       string   `json:"transport_host,omitempty"` // SNI / HTTP Host for outer stunnel/wstunnel
+	TransportPath       string   `json:"transport_path,omitempty"` // WebSocket path (e.g. "/tcp/127.0.0.1/1194")
 }
 
 // AmneziaWGParams holds AmneziaWG junk-packet obfuscation parameters when imported

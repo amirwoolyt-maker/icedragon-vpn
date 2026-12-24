@@ -22,12 +22,14 @@ type fakeHost struct {
 	wanted   atomic.Bool
 	mu       sync.Mutex
 	log      []string
-	status   service.TunStatus
-	programs []config.TunProgram
-	refused  []string
+	status     service.TunStatus
+	programs   []config.TunProgram
+	killSwitch atomic.Bool
+	refused    []string
 }
 
-func (h *fakeHost) TunMTU() int { return 0 }
+func (h *fakeHost) TunMTU() int        { return 0 }
+func (h *fakeHost) TunKillSwitch() bool { return h.killSwitch.Load() }
 
 func (h *fakeHost) TunPrograms() []config.TunProgram {
 	h.mu.Lock()
@@ -519,5 +521,55 @@ func TestAnotherCopysTUNMakesItBusy(t *testing.T) {
 	waitState(t, host, service.TunError, service.TunCodeBusy)
 	if got := host.steps(); got != "listen unlisten" {
 		t.Fatalf("steps %q", got)
+	}
+}
+
+func TestTunSyncAppliesAndUpdatesKillSwitch(t *testing.T) {
+	host, svc := setup(t, true)
+	host.killSwitch.Store(true)
+	gotKS := make(chan bool, 4)
+	svc.handlers <- func(c *tunapi.Conn) {
+		expect(t, c, tunapi.TypeHello)
+		c.Send(tunapi.Hello("2.0.0"))
+		open := expect(t, c, tunapi.TypeOpen)
+		gotKS <- open.KillSwitch
+		c.Send(tunapi.Message{Type: tunapi.TypeOpened, Interface: &tunapi.Interface{Name: "Hakhamanesh", Index: 7, LUID: 9}})
+		expect(t, c, tunapi.TypeRoute)
+		c.Send(tunapi.Message{Type: tunapi.TypeRouted})
+		for {
+			m, err := c.Receive()
+			if err != nil {
+				return
+			}
+			switch m.Type {
+			case tunapi.TypeKillSwitch:
+				gotKS <- m.KillSwitch
+				_ = c.Send(tunapi.Message{Type: tunapi.TypeKillSwitchSet})
+			case tunapi.TypeClose:
+				_ = c.Send(tunapi.Message{Type: tunapi.TypeClosed})
+				return
+			}
+		}
+	}
+	host.wanted.Store(true)
+	stop := runSync(t, host, "")
+	defer stop()
+	waitState(t, host, service.TunOn, "")
+	select {
+	case initial := <-gotKS:
+		if !initial {
+			t.Fatal("expected TypeOpen to carry KillSwitch=true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for TypeOpen KillSwitch")
+	}
+	host.killSwitch.Store(false)
+	select {
+	case toggled := <-gotKS:
+		if toggled {
+			t.Fatal("expected live TypeKillSwitch update with false")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for live TypeKillSwitch toggle")
 	}
 }

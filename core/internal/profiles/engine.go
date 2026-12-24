@@ -18,6 +18,7 @@ import (
 
 	"github.com/amirwoolyt-maker/icedragon-vpn/core/internal/egress"
 	box "github.com/sagernet/sing-box"
+	boxAdapter "github.com/sagernet/sing-box/adapter"
 	boxCertificate "github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/adapter/inbound"
@@ -123,6 +124,7 @@ func newBoxContext(base context.Context) context.Context {
 	hysteria2.RegisterOutbound(outReg)
 	tuic.RegisterOutbound(outReg)
 	registerAWGOutbound(outReg)
+	registerOVPNWrapOutbound(outReg)
 	registerEgressOutbound(outReg)
 
 	epReg := endpoint.NewRegistry()
@@ -234,6 +236,12 @@ func StartEngine(ctx context.Context, p Profile, opts EngineOptions) (*Engine, e
 		boxInst: b,
 		dialer:  d,
 		timeout: timeout,
+		reconnectFn: func() error {
+			if r := b.Router(); r != nil {
+				r.ResetNetwork()
+			}
+			return nil
+		},
 	}
 
 	// Automatic UDP-block bypass for legacy/saved Cloudflare WARP WireGuard profiles:
@@ -341,8 +349,61 @@ func (e *Engine) OpenTunnel(authority string) (net.Conn, error) {
 	return e.OpenTunnelContext(ctx, authority)
 }
 
+// WaitReady blocks until asynchronous endpoints (specifically OpenVPN control
+// channels) reach Connected state or fail, returning immediately for synchronous protocols.
+func (e *Engine) WaitReady(ctx context.Context) error {
+	e.mu.RLock()
+	closed := e.closed
+	b := e.boxInst
+	e.mu.RUnlock()
+	if closed {
+		return net.ErrClosed
+	}
+	if b == nil {
+		return nil
+	}
+	ep, ok := b.Endpoint().Get("proxy")
+	if !ok {
+		return nil
+	}
+	ovEp, ok := ep.(boxAdapter.OpenVPNEndpoint)
+	if !ok {
+		return nil
+	}
+	for {
+		ch := ovEp.StatusUpdated()
+		st := ovEp.OpenVPNStatus()
+		switch st.State {
+		case boxAdapter.OpenVPNStateConnected:
+			return nil
+		case boxAdapter.OpenVPNStateError:
+			msg := strings.TrimSpace(st.Error)
+			if msg == "" {
+				msg = "connection failed"
+			}
+			return errors.New("openvpn: " + msg)
+		case boxAdapter.OpenVPNStateAuthPending:
+			return errors.New("openvpn: server requested interactive authentication challenge")
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		e.mu.RLock()
+		stillClosed := e.closed
+		e.mu.RUnlock()
+		if stillClosed {
+			return net.ErrClosed
+		}
+	}
+}
+
 // OpenTunnelContext opens a TCP connection through the active profile honoring ctx.
 func (e *Engine) OpenTunnelContext(ctx context.Context, authority string) (net.Conn, error) {
+	if err := e.WaitReady(ctx); err != nil {
+		return nil, err
+	}
 	e.mu.RLock()
 	closed := e.closed
 	dialer := e.dialer
@@ -383,6 +444,9 @@ func (e *Engine) OpenUDP(authority, _ string) (*PacketTunnel, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if err := e.WaitReady(ctx); err != nil {
+		return nil, err
+	}
 	pc, err := dialer.ListenPacket(ctx, dst)
 	if err != nil {
 		return nil, err
@@ -501,7 +565,32 @@ func BuildSingBoxOptions(ctx context.Context, p Profile, engineOpts EngineOption
 			return option.Options{}, err
 		}
 		if ovOpts, ok := ep.Options.(*option.OpenVPNClientEndpointOptions); ok {
-			ovOpts.DialerOptions.Detour = tagEgressDirect
+			wrapMode := ""
+			var wrapHost, wrapPath string
+			if p.OpenVPN != nil {
+				wrapMode = strings.ToLower(strings.TrimSpace(p.OpenVPN.Transport))
+				wrapHost = strings.TrimSpace(p.OpenVPN.TransportHost)
+				wrapPath = strings.TrimSpace(p.OpenVPN.TransportPath)
+			}
+			if wrapMode == "stunnel" || wrapMode == "wstunnel" {
+				ovOpts.Network = "tcp"
+				for i := range ovOpts.Servers {
+					ovOpts.Servers[i].Network = "tcp"
+				}
+				ovOpts.DialerOptions.Detour = tagOpenVPNWrap
+				opts.Outbounds = append([]option.Outbound{{
+					Type: typeOpenVPNWrapOutbound,
+					Tag:  tagOpenVPNWrap,
+					Options: &ovpnWrapOptions{
+						DialerOptions: option.DialerOptions{Detour: tagEgressDirect},
+						Mode:          wrapMode,
+						ServerName:    wrapHost,
+						Path:          wrapPath,
+					},
+				}}, opts.Outbounds...)
+			} else {
+				ovOpts.DialerOptions.Detour = tagEgressDirect
+			}
 		}
 		opts.Endpoints = []option.Endpoint{ep}
 		return opts, nil
@@ -854,7 +943,7 @@ func buildOpenVPNEndpoint(p Profile) (option.Endpoint, error) {
 		tlsOpts = nil
 	}
 	return option.Endpoint{
-		Type: "openvpn",
+		Type: "openvpn-client",
 		Tag:  "proxy",
 		Options: &option.OpenVPNClientEndpointOptions{
 			Mode:                mode,

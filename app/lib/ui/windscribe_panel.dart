@@ -249,6 +249,8 @@ class _WindscribeAccountsSectionState extends State<WindscribeAccountsSection> {
     'wireguard' => 'WireGuard',
     'openvpn_udp' => 'OpenVPN UDP',
     'openvpn_tcp' => 'OpenVPN TCP',
+    'stealth' => 'Stealth',
+    'wstunnel' => 'WStunnel',
     _ => id.toUpperCase(),
   };
 
@@ -536,6 +538,8 @@ class _WindscribeProtocolBar extends StatelessWidget {
     'wireguard' => 'WG',
     'openvpn_udp' => 'OVPN UDP',
     'openvpn_tcp' => 'OVPN TCP',
+    'stealth' => 'Stealth',
+    'wstunnel' => 'WStunnel',
     _ => id.toUpperCase(),
   };
 
@@ -548,12 +552,16 @@ class _WindscribeProtocolBar extends StatelessWidget {
       ('wireguard', 'WireGuard (443)', 443),
       ('openvpn_udp', 'UDP (443)', 443),
       ('openvpn_tcp', 'TCP (443)', 443),
+      ('stealth', 'Stealth (443)', 443),
+      ('wstunnel', 'WStunnel (443)', 443),
     ];
     final portChoices = switch (protocol) {
       'ikev2' => const [500],
       'wireguard' => const [443, 80, 53, 123, 1194, 65142],
-      'openvpn_udp' => const [443, 1194, 80, 53, 123, 54783],
-      'openvpn_tcp' => const [443, 1194, 80, 123, 587, 8080, 54783],
+      'openvpn_udp' => const [443, 80, 53, 123, 1194, 54783],
+      'openvpn_tcp' => const [443, 587, 21, 22, 80, 123, 143, 3306, 8080, 54783, 1194],
+      'stealth' => const [443, 587, 21, 22, 80, 123, 143, 3306, 8080, 54783, 8443],
+      'wstunnel' => const [443],
       _ => const [500],
     };
     final okResults = (probeReport?.results ?? const <WindscribeProbeResult>[])
@@ -690,12 +698,25 @@ class _WindscribeProtocolBar extends StatelessWidget {
               ),
             ],
           ],
-          if (protocol == 'ikev2') ...[
+          if (protocol == 'ikev2' ||
+              protocol == 'stealth' ||
+              protocol == 'wstunnel') ...[
             const SizedBox(height: 6),
             Text(
-              isFa
-                  ? 'حالت پیش‌فرض روی IKEv2 (پورت 500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500 بسته بود، از دکمه «تست بهترین پروتکل و پورت» کمک بگیرید.'
-                  : 'Default IKEv2 (UDP 500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500, use Find Best Protocol & Port.',
+              switch (protocol) {
+                'stealth' =>
+                  isFa
+                      ? 'پروتکل Stealth ترافیک OpenVPN را درون لایه رمزنگاری TLS پنهان می‌کند تا شبیه ترافیک عادی HTTPS شود و فیلترینگ DPI را دور بزند.'
+                      : 'Stealth wraps OpenVPN inside a randomized TLS (stunnel) stream to mimic HTTPS and bypass deep packet inspection.',
+                'wstunnel' =>
+                  isFa
+                      ? 'پروتکل WStunnel ترافیک OpenVPN را روی WebSocket امن (WSS پورت 443) ارسال می‌کند؛ ایده‌آل برای اینترنت‌های بسیار محدود.'
+                      : 'WStunnel encapsulates OpenVPN over secure WebSockets (WSS port 443) for heavily restricted networks.',
+                _ =>
+                  isFa
+                      ? 'حالت پیش‌فرض روی IKEv2 (پورت 500) است و هم در اندروید (هسته خالص داخلی) و هم در ویندوز متصل می‌شود؛ اگر در اینترنت شما UDP 500 بسته بود، از دکمه «تست بهترین پروتکل و پورت» کمک بگیرید.'
+                      : 'Default IKEv2 (UDP 500) connects on both Android (pure-Go userspace) and Windows; if your ISP blocks UDP 500, use Find Best Protocol & Port.',
+              },
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
                 color: scheme.onSurfaceVariant,

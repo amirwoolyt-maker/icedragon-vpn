@@ -1183,6 +1183,27 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                   onTap: () => AndroidCore.openVpnSettings(),
                 ),
+              if (!Platform.isAndroid && (_core.status?.tunSupported ?? false))
+                SwitchListTile(
+                  key: const Key('windows_kill_switch_connection_toggle'),
+                  secondary: const Icon(Icons.security_rounded),
+                  title: Text(
+                    Localizations.localeOf(context).languageCode == 'fa'
+                        ? 'قطع خودکار اینترنت (Kill Switch) و محافظت از نشت DNS'
+                        : 'Windows Kill Switch & DNS Leak Guard',
+                  ),
+                  subtitle: Text(
+                    Localizations.localeOf(context).languageCode == 'fa'
+                        ? 'در حالت TUN، تمام ترافیک غیرتونل و درخواست‌های مستقیم DNS/DoT (پورت ۵۳ و ۸۵۳) از فایروال ویندوز (WFP) مسدود می‌شود.'
+                        : 'Blocks non-tunnel traffic and direct DNS/DoT (ports 53 & 853) via Windows WFP while TUN is active.',
+                  ),
+                  value: _bool(['tun', 'kill_switch']),
+                  onChanged: _saving
+                      ? null
+                      : (v) => _save({
+                            ['tun', 'kill_switch']: v,
+                          }),
+                ),
               _Expand(
                 icon: Icons.key_outlined,
                 title: l.proxyLogin,
@@ -1868,13 +1889,37 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: Icons.vpn_lock_rounded,
             // The home page's card when a program's call or game was
             // refused.
-            child: _Row(
-              icon: Icons.call_rounded,
-              label: l.udpNoticeSetting,
-              child: Switch(
-                value: s.udpNotice,
-                onChanged: (v) => s.update(udpNotice: v),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Row(
+                  icon: Icons.security_rounded,
+                  label: Localizations.localeOf(context).languageCode == 'fa'
+                      ? 'Kill Switch و محافظت از نشت DNS (فایروال WFP)'
+                      : 'Kill Switch & DNS Leak Guard (WFP)',
+                  value: Localizations.localeOf(context).languageCode == 'fa'
+                      ? 'مسدودسازی ترافیک غیرتونل و پورت‌های DNS/DoT (53 و 853) هنگام روشن بودن TUN'
+                      : 'Block non-tunnel traffic and direct DNS/DoT (53/853) while TUN is active',
+                  child: Switch(
+                    key: const Key('windows_kill_switch_tun_toggle'),
+                    value: _bool(['tun', 'kill_switch']),
+                    onChanged: _saving
+                        ? null
+                        : (v) => _save({
+                              ['tun', 'kill_switch']: v,
+                            }),
+                  ),
+                ),
+                const Divider(height: 1),
+                _Row(
+                  icon: Icons.call_rounded,
+                  label: l.udpNoticeSetting,
+                  child: Switch(
+                    value: s.udpNotice,
+                    onChanged: (v) => s.update(udpNotice: v),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 16),

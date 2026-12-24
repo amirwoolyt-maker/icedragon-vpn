@@ -762,6 +762,15 @@ func parseOpenVPN(raw string) (Profile, error) {
 	var curBlock string
 	var blockBuf strings.Builder
 
+	type ovpnRemote struct {
+		host         string
+		port         string
+		explicitPort bool
+		net          string
+	}
+	var rawRemotes []ovpnRemote
+	globalPort := ""
+
 	sc := bufio.NewScanner(strings.NewReader(raw))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -822,16 +831,19 @@ func parseOpenVPN(raw string) (Profile, error) {
 		switch strings.ToLower(fields[0]) {
 		case "remote":
 			if len(fields) >= 2 {
-				port := "1194"
-				if len(fields) >= 3 {
-					port = fields[2]
+				r := ovpnRemote{host: fields[1]}
+				if len(fields) >= 3 && parsePort(fields[2], 0) > 0 {
+					r.port = fields[2]
+					r.explicitPort = true
 				}
-				ov.Servers = append(ov.Servers, net.JoinHostPort(fields[1], port))
-				remProto := ""
 				if len(fields) >= 4 {
-					remProto = normalizeOVPNProto(fields[3])
+					r.net = normalizeOVPNProto(fields[3])
 				}
-				ov.ServerNetworks = append(ov.ServerNetworks, remProto)
+				rawRemotes = append(rawRemotes, r)
+			}
+		case "port":
+			if len(fields) >= 2 && parsePort(fields[1], 0) > 0 {
+				globalPort = fields[1]
 			}
 		case "proto":
 			if len(fields) >= 2 {
@@ -886,8 +898,22 @@ func parseOpenVPN(raw string) (Profile, error) {
 		}
 	}
 
-	if len(ov.Servers) == 0 {
+	if len(rawRemotes) == 0 {
 		return Profile{}, errors.New("profiles: OpenVPN config missing remote directive")
+	}
+	fallbackPort := "1194"
+	if globalPort != "" {
+		fallbackPort = globalPort
+	}
+	ov.Servers = make([]string, 0, len(rawRemotes))
+	ov.ServerNetworks = make([]string, 0, len(rawRemotes))
+	for _, r := range rawRemotes {
+		rp := r.port
+		if !r.explicitPort {
+			rp = fallbackPort
+		}
+		ov.Servers = append(ov.Servers, net.JoinHostPort(r.host, rp))
+		ov.ServerNetworks = append(ov.ServerNetworks, r.net)
 	}
 	// Keep ov.Network aligned with the first remote entry that specifies a
 	// protocol if present (never overwritten by later fallback remote lines).
