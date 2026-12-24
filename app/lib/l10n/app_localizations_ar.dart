@@ -10,7 +10,7 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
-  String get appTitle => 'IceDragon VPN';
+  String get appTitle => 'هخامنش';
 
   @override
   String get navOverview => 'نظرة عامة';

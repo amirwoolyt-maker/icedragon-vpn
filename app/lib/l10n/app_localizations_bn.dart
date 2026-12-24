@@ -10,7 +10,7 @@ class AppLocalizationsBn extends AppLocalizations {
   AppLocalizationsBn([String locale = 'bn']) : super(locale);
 
   @override
-  String get appTitle => 'IceDragon VPN';
+  String get appTitle => 'هخامنش';
 
   @override
   String get navOverview => 'সারসংক্ষেপ';

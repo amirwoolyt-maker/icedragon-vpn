@@ -10,7 +10,7 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
-  String get appTitle => 'IceDragon VPN';
+  String get appTitle => 'هخامنش';
 
   @override
   String get navOverview => '概览';
@@ -1624,7 +1624,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   AppLocalizationsZhHant() : super('zh_Hant');
 
   @override
-  String get appTitle => 'IceDragon VPN';
+  String get appTitle => 'هخامنش';
 
   @override
   String get navOverview => '總覽';

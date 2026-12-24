@@ -48,7 +48,7 @@ DENSITY = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
 DOT_GOOD = (63, 225, 176)   # emerald green
 DOT_BAD = (226, 40, 80)     # red
 DOT_SET = (96, 165, 250)    # blue
-DARK_BG = (1, 8, 26)        # master icon background
+DARK_BG = (11, 26, 47)      # master icon background (#0B1A2F)
 
 
 def load_master():
@@ -192,16 +192,19 @@ def generate_android(master):
 
 def generate_extension(master):
     # 5. Extension icons (16, 32, 48, 128) and off-state variants
-    os.makedirs(EXTENSION, exist_ok=True)
+    targets = [
+        EXTENSION,
+        os.path.abspath(os.path.join(APP, '..', 'extension', 'chrome', 'assets', 'icons')),
+        os.path.abspath(os.path.join(APP, '..', 'extension', 'firefox', 'assets', 'icons')),
+    ]
     ext_sizes = [16, 32, 48, 128]
-    for s in ext_sizes:
-        # Normal
-        icon = resize_image(master, s, sharpen=True)
-        icon.save(os.path.join(EXTENSION, f'icon{s}.png'), optimize=True)
-
-        # Off-state (grayscale/muted)
-        icon_off = make_grayscale(icon)
-        icon_off.save(os.path.join(EXTENSION, f'icon-off{s}.png'), optimize=True)
+    for folder in targets:
+        os.makedirs(folder, exist_ok=True)
+        for s in ext_sizes:
+            icon = resize_image(master, s, sharpen=True)
+            icon.save(os.path.join(folder, f'icon{s}.png'), optimize=True)
+            icon_off = make_grayscale(icon)
+            icon_off.save(os.path.join(folder, f'icon-off{s}.png'), optimize=True)
 
 
 def make_rounded_tray(img, radius_ratio=0.22):

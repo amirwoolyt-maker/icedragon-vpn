@@ -950,13 +950,13 @@ class PersepolisMerlonFriezePainter extends CustomPainter {
       old.color != color || old.inverted != inverted;
 }
 
-/// Calm, architectural Persepolis (Takht-e Jamshid) Heritage backdrop:
+/// Calm, architectural Persepolis (Takht-e Jamshid) + live VPN Network backdrop:
 /// - Deep Lapis Lazuli (`#0B1A2F`) midnight canvas (or sunlit Persepolis limestone in light mode)
-/// - Dedicated Persepolis fluted-column twilight artwork (`persepolis_desktop.jpg` on wide screens,
-///   `persepolis_mobile.jpg` on portrait mobile screens) framed along the outer edges / lower horizon
-///   with a smooth protective center mask so UI cards and text remain 100% uncluttered and legible
+/// - Dedicated Persepolis & Encrypted Network artwork (`persepolis_desktop.jpg` on wide screens,
+///   `persepolis_mobile.jpg` on portrait mobile screens) cleanly visible under a balanced vignette
+/// - Live animated glowing VPN data-tunnel arcs & drifting encrypted packets (pauses when animations disabled)
 /// - Sub-8% (`4.5%`) Persepolis relief line-art & subtle corner guardian emblem.
-class AchaemenidBackdrop extends StatelessWidget {
+class AchaemenidBackdrop extends StatefulWidget {
   const AchaemenidBackdrop({
     super.key,
     required this.child,
@@ -977,14 +977,62 @@ class AchaemenidBackdrop extends StatelessWidget {
   final Color? accentColor;
 
   @override
+  State<AchaemenidBackdrop> createState() => _AchaemenidBackdropState();
+}
+
+class _AchaemenidBackdropState extends State<AchaemenidBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _skyCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _skyCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 16),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncSkyAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant AchaemenidBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncSkyAnimation();
+  }
+
+  void _syncSkyAnimation() {
+    final disableAnims = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (!widget.enabled || disableAnims) {
+      if (_skyCtrl.isAnimating) _skyCtrl.stop();
+    } else if (!_skyCtrl.isAnimating) {
+      _skyCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _skyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!enabled) return child;
+    if (!widget.enabled) return widget.child;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final top = topColor ?? (isDark ? const Color(0xFF0B1A2F) : theme.scaffoldBackgroundColor);
-    final bottom = bottomColor ??
+    final top =
+        widget.topColor ??
+        (isDark ? const Color(0xFF0B1A2F) : theme.scaffoldBackgroundColor);
+    final bottom =
+        widget.bottomColor ??
         (isDark ? const Color(0xFF081426) : const Color(0xFFEAE0CC));
-    final gold = accentColor ?? theme.colorScheme.primary;
+    final gold = widget.accentColor ?? theme.colorScheme.primary;
+    final turquoise = isDark ? const Color(0xFF2AA6A0) : const Color(0xFF1B8680);
     // Strictly under 8% opacity for architectural relief lines.
     final stoneLine = gold.withValues(alpha: isDark ? 0.045 : 0.055);
 
@@ -1006,11 +1054,11 @@ class AchaemenidBackdrop extends StatelessWidget {
           return Stack(
             fit: StackFit.passthrough,
             children: [
-              // 1. Dedicated Persepolis Columns Background (Desktop landscape vs Mobile portrait)
+              // 1. Dedicated Persepolis + Encrypted Mesh VPN Background
               Positioned.fill(
                 child: IgnorePointer(
                   child: Opacity(
-                    opacity: isDark ? 0.44 : 0.14,
+                    opacity: isDark ? 0.72 : 0.20,
                     child: Image.asset(
                       assetPath,
                       fit: BoxFit.cover,
@@ -1021,9 +1069,8 @@ class AchaemenidBackdrop extends StatelessWidget {
                   ),
                 ),
               ),
-              // 2. Protective Center & Text Readability Vignette Mask:
-              // Keeps the center workspace calm & high-contrast while letting the
-              // Persepolis columns frame the outer edges (desktop) and bottom horizon (mobile).
+              // 2. Balanced Vignette Mask: reveals the encrypted VPN mesh & columns while
+              // preserving crisp readability for central cards and typography.
               Positioned.fill(
                 child: IgnorePointer(
                   child: DecoratedBox(
@@ -1032,31 +1079,47 @@ class AchaemenidBackdrop extends StatelessWidget {
                           ? LinearGradient(
                               begin: Alignment.centerLeft,
                               end: Alignment.centerRight,
-                              stops: const [0.0, 0.24, 0.50, 0.76, 1.0],
+                              stops: const [0.0, 0.22, 0.50, 0.78, 1.0],
                               colors: [
-                                top.withValues(alpha: isDark ? 0.18 : 0.45),
-                                top.withValues(alpha: isDark ? 0.80 : 0.88),
-                                top.withValues(alpha: isDark ? 0.92 : 0.95),
-                                top.withValues(alpha: isDark ? 0.80 : 0.88),
-                                top.withValues(alpha: isDark ? 0.18 : 0.45),
+                                top.withValues(alpha: isDark ? 0.14 : 0.42),
+                                top.withValues(alpha: isDark ? 0.48 : 0.80),
+                                top.withValues(alpha: isDark ? 0.62 : 0.88),
+                                top.withValues(alpha: isDark ? 0.48 : 0.80),
+                                top.withValues(alpha: isDark ? 0.14 : 0.42),
                               ],
                             )
                           : LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
-                              stops: const [0.0, 0.58, 0.82, 1.0],
+                              stops: const [0.0, 0.48, 0.78, 1.0],
                               colors: [
-                                top.withValues(alpha: isDark ? 0.90 : 0.94),
-                                top.withValues(alpha: isDark ? 0.82 : 0.90),
-                                top.withValues(alpha: isDark ? 0.42 : 0.72),
-                                bottom.withValues(alpha: isDark ? 0.22 : 0.60),
+                                top.withValues(alpha: isDark ? 0.64 : 0.90),
+                                top.withValues(alpha: isDark ? 0.56 : 0.84),
+                                top.withValues(alpha: isDark ? 0.30 : 0.66),
+                                bottom.withValues(alpha: isDark ? 0.16 : 0.54),
                               ],
                             ),
                     ),
                   ),
                 ),
               ),
-              // 3. Faint (< 8% opacity) Persepolis architectural cornice & margin lines
+              // 3. Live Animated VPN Meridian & Encrypted Packet Streams
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _skyCtrl,
+                    builder: (context, _) => CustomPaint(
+                      painter: _VpnSkyStreamPainter(
+                        progress: _skyCtrl.value,
+                        turquoise: turquoise,
+                        gold: gold,
+                        isDark: isDark,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // 4. Faint (< 8% opacity) Persepolis architectural cornice & margin lines
               Positioned.fill(
                 child: IgnorePointer(
                   child: CustomPaint(
@@ -1068,7 +1131,7 @@ class AchaemenidBackdrop extends StatelessWidget {
                   ),
                 ),
               ),
-              // 4. Restrained corner relief watermark (< 5% opacity, out of text path)
+              // 5. Restrained corner relief watermark (< 5% opacity, out of text path)
               Positioned(
                 top: 38,
                 right: -24,
@@ -1076,7 +1139,7 @@ class AchaemenidBackdrop extends StatelessWidget {
                   child: Opacity(
                     opacity: isDark ? 0.045 : 0.05,
                     child: AchaemenidSymbolIcon(
-                      symbol: watermark,
+                      symbol: widget.watermark,
                       size: 188,
                       color: gold,
                       accentColor: theme.colorScheme.secondary,
@@ -1085,13 +1148,87 @@ class AchaemenidBackdrop extends StatelessWidget {
                   ),
                 ),
               ),
-              child,
+              widget.child,
             ],
           );
         },
       ),
     );
   }
+}
+
+class _VpnSkyStreamPainter extends CustomPainter {
+  _VpnSkyStreamPainter({
+    required this.progress,
+    required this.turquoise,
+    required this.gold,
+    required this.isDark,
+  });
+
+  final double progress;
+  final Color turquoise;
+  final Color gold;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final baseAlpha = isDark ? 0.22 : 0.14;
+
+    final arc1 = Path()
+      ..moveTo(-w * 0.05, h * 0.34)
+      ..quadraticBezierTo(w * 0.48, h * 0.06, w * 1.05, h * 0.28);
+    final arc2 = Path()
+      ..moveTo(-w * 0.05, h * 0.56)
+      ..quadraticBezierTo(w * 0.52, h * 0.24, w * 1.05, h * 0.52);
+
+    canvas.drawPath(
+      arc1,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..color = turquoise.withValues(alpha: baseAlpha * 0.65),
+    );
+    canvas.drawPath(
+      arc2,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85
+        ..color = gold.withValues(alpha: baseAlpha * 0.5),
+    );
+
+    // Subtle animated encrypted packet pulses traveling along the tunnel arcs
+    void drawPacket(Path path, double tOffset, Color col, double radius) {
+      for (final metric in path.computeMetrics()) {
+        final t = (progress + tOffset) % 1.0;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final pos = tangent.position;
+        canvas.drawCircle(
+          pos,
+          radius * 3.0,
+          Paint()..color = col.withValues(alpha: baseAlpha * 0.38),
+        );
+        canvas.drawCircle(
+          pos,
+          radius,
+          Paint()..color = col.withValues(alpha: math.min(0.85, baseAlpha * 2.4)),
+        );
+      }
+    }
+
+    drawPacket(arc1, 0.0, turquoise, 2.3);
+    drawPacket(arc1, 0.52, gold, 1.8);
+    drawPacket(arc2, 0.28, turquoise, 2.0);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VpnSkyStreamPainter old) =>
+      old.progress != progress ||
+      old.turquoise != turquoise ||
+      old.gold != gold ||
+      old.isDark != isDark;
 }
 
 class _PersepolisWallPainter extends CustomPainter {

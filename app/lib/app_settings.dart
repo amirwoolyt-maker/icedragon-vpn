@@ -303,9 +303,10 @@ class AppSettings extends ChangeNotifier {
         s.themeStyle =
             AppThemeStyle.values.asNameMap()[j['theme_style']] ??
             AppThemeStyle.aurora;
-        s.designTheme =
-            AppDesignTheme.values.asNameMap()[j['design_theme']] ??
-            AppDesignTheme.achaemenid;
+        s.designTheme = j['design_theme_v2_default'] == true
+            ? (AppDesignTheme.values.asNameMap()[j['design_theme']] ??
+                AppDesignTheme.achaemenid)
+            : AppDesignTheme.achaemenid;
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
@@ -667,6 +668,7 @@ class AppSettings extends ChangeNotifier {
         'theme': themeMode.name,
         'theme_style': themeStyle.name,
         'design_theme': designTheme.name,
+        'design_theme_v2_default': true,
         'close': closeAction.name,
         'signin_method': signInMethod.name,
         'welcome_done': !firstRun,

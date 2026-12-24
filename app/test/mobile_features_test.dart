@@ -132,7 +132,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(tester.takeException(), isNull);
-    expect(find.text('هخامنش وی پی ان'), findsOneWidget);
+    expect(find.text('هخامنش'), findsOneWidget);
     expect(find.byType(LiveSpeedCard), findsOneWidget);
     expect(find.byType(SessionDurationText), findsOneWidget);
     expect(find.byKey(const Key('vpn_cat_all')), findsNothing);
@@ -200,7 +200,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('هخامنش وی پی ان'), findsOneWidget);
+    expect(find.text('هخامنش'), findsOneWidget);
     expect(find.text('@icedragon_lair', skipOffstage: false), findsOneWidget);
     expect(find.text('Telegram', skipOffstage: false), findsOneWidget);
     expect(find.textContaining('Unofficial', skipOffstage: false), findsNothing);

@@ -1784,7 +1784,7 @@ class _HomePalette {
   static _HomePalette resolve(
     Brightness brightness,
     AppThemeStyle style, [
-    AppDesignTheme designTheme = AppDesignTheme.original,
+    AppDesignTheme designTheme = AppDesignTheme.achaemenid,
   ]) {
     if (designTheme == AppDesignTheme.original) {
       if (brightness == Brightness.light) return originalDay;
@@ -2834,12 +2834,8 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
     if (!_pulseCtrl.isAnimating) {
       _pulseCtrl.repeat(reverse: true);
     }
-    final activeOrb = widget.on || widget.busy || widget.confirming;
-    final isOriginal = !PersianColors.of(context).isAchaemenid;
-    if (activeOrb || isOriginal) {
-      if (!_spinCtrl.isAnimating) _spinCtrl.repeat();
-    } else if (_spinCtrl.isAnimating) {
-      _spinCtrl.stop();
+    if (!_spinCtrl.isAnimating) {
+      _spinCtrl.repeat();
     }
   }
 
@@ -2864,13 +2860,15 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
     final orbStops = persian.isAchaemenid
         ? (on
               ? (p.dark
-                    ? const [Color(0xFF17455C), Color(0xFF12304E)]
-                    : const [Color(0xFFE5F4F2), Color(0xFFD6ECE9)])
+                    ? const [Color(0xFF1F7A74), Color(0xFF0E3E4B)]
+                    : const [Color(0xFFDCF5F2), Color(0xFFB5E6E0)])
               : activeOrb
               ? (p.dark
-                    ? const [Color(0xFF1D385C), Color(0xFF13294A)]
-                    : const [Color(0xFFF8EFE0), Color(0xFFEDE0C7)])
-              : p.discOff)
+                    ? const [Color(0xFF4C3E18), Color(0xFF183153)]
+                    : const [Color(0xFFFAF0DC), Color(0xFFEBD9B8)])
+              : (p.dark
+                    ? const [Color(0xFF1D3E69), Color(0xFF0B1C34)]
+                    : const [Color(0xFFFFFFFF), Color(0xFFE8DEC8)]))
         : (on
               ? [Color.lerp(accent, Colors.white, 0.22)!, accent]
               : activeOrb
@@ -2888,22 +2886,27 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // 12-petal Achaemenid Persepolis Lotus Rosette behind the seal (Achaemenid mode).
+            // Gently rotating 12-petal Achaemenid Persepolis Lotus Rosette (Achaemenid mode).
             if (persian.isAchaemenid)
               Positioned.fill(
                 child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: LotusRosettePainter(
-                      ringColor: accent,
-                      goldColor: persian.goldAccent,
-                      active: activeOrb,
-                      connecting: widget.busy || widget.confirming,
+                  child: AnimatedBuilder(
+                    animation: _spinCtrl,
+                    builder: (context, _) => Transform.rotate(
+                      angle: _spinCtrl.value * 2 * math.pi * (activeOrb ? 1.0 : 0.25),
+                      child: CustomPaint(
+                        painter: LotusRosettePainter(
+                          ringColor: accent,
+                          goldColor: persian.goldAccent,
+                          active: activeOrb,
+                          connecting: widget.busy || widget.confirming,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            // Precision architectural radar bezel only in Original IceDragon mode;
-            // Achaemenid mode showcases the 12-petal Persepolis Lotus Rosette cleanly.
+            // Precision architectural radar bezel in Original IceDragon mode.
             if (!persian.isAchaemenid)
               Positioned.fill(
                 child: IgnorePointer(
@@ -2918,7 +2921,7 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                   ),
                 ),
               ),
-            // Animated breathing aura + expanding concentric pulse rings.
+            // Animated breathing aura + expanding concentric pulse rings + orbital sweep.
             AnimatedBuilder(
               animation: Listenable.merge([_pulseCtrl, _spinCtrl]),
               builder: (context, _) {
@@ -2943,18 +2946,14 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
             ),
             AnimatedContainer(
               duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOutCubic,
               width: disc,
               height: disc,
               decoration: BoxDecoration(
-                shape: persian.isAchaemenid
-                    ? BoxShape.rectangle
-                    : BoxShape.circle,
-                borderRadius: persian.isAchaemenid
-                    ? BorderRadius.circular(42 * scale)
-                    : null,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  center: const Alignment(-0.32, -0.36),
+                  radius: 1.05,
                   colors: orbStops,
                 ),
                 border: Border.all(
@@ -2963,103 +2962,98 @@ class _PowerOrbState extends State<_PowerOrb> with TickerProviderStateMixin {
                             ? persian.emeraldActive
                             : activeOrb
                             ? persian.bronzeAccent
-                            : p.discOffEdge)
+                            : persian.goldAccent.withValues(alpha: 0.72))
                       : (on
                             ? Colors.white.withValues(alpha: 0.45)
                             : activeOrb
                             ? accent.withValues(alpha: 0.72)
                             : p.discOffEdge),
-                  width: activeOrb ? 2.2 : 1.5,
+                  width: activeOrb ? 2.6 : 1.9,
                 ),
                 boxShadow: [
                   BoxShadow(
                     color: activeOrb
                         ? accent.withValues(
                             alpha: persian.isAchaemenid
-                                ? (on ? 0.34 : 0.22)
+                                ? (on ? 0.52 : 0.34)
                                 : (on ? 0.55 : 0.38),
                           )
-                        : (p.dark ? Colors.black : const Color(0xFF1E293B))
-                              .withValues(alpha: p.dark ? 0.50 : 0.12),
-                    blurRadius: persian.isAchaemenid
-                        ? (activeOrb ? 26 : 16)
-                        : (activeOrb ? 40 : 24),
-                    offset: const Offset(0, 10),
+                        : (persian.isAchaemenid
+                              ? persian.goldAccent.withValues(
+                                  alpha: p.dark ? 0.16 : 0.14,
+                                )
+                              : (p.dark ? Colors.black : const Color(0xFF1E293B))
+                                    .withValues(alpha: p.dark ? 0.50 : 0.12)),
+                    blurRadius: activeOrb ? 34 : 20,
+                    spreadRadius: activeOrb ? 2 : 0,
+                    offset: const Offset(0, 6),
                   ),
                 ],
               ),
               child: Material(
                 type: MaterialType.transparency,
-                shape: persian.isAchaemenid
-                    ? RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(42 * scale),
-                      )
-                    : const CircleBorder(),
+                shape: const CircleBorder(),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   autofocus: widget.autofocus,
                   onTap: widget.busy ? null : widget.onPressed,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Stack(
+                    alignment: Alignment.center,
                     children: [
-                      if (persian.isAchaemenid) ...[
-                        AchaemenidSymbolIcon(
-                          symbol: on
-                              ? AchaemenidSymbol.immortalShield
-                              : activeOrb
-                              ? AchaemenidSymbol.simurgh
-                              : AchaemenidSymbol.faravahar,
-                          size: 48 * scale,
-                          color: PersianColors.ensureReadableOnStops(
-                            on
-                                ? (p.dark
-                                      ? const Color(0xFFF3E9D2)
-                                      : persian.emeraldActive)
-                                : activeOrb
-                                ? persian.bronzeAccent
-                                : persian.goldAccent,
-                            orbStops,
+                      // Inner sculpted bezel ring for glass-medallion depth
+                      Container(
+                        width: disc * 0.80,
+                        height: disc * 0.80,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: (on
+                                    ? persian.emeraldActive
+                                    : activeOrb
+                                    ? persian.bronzeAccent
+                                    : persian.goldAccent)
+                                .withValues(alpha: activeOrb ? 0.46 : 0.24),
+                            width: 1.2,
                           ),
-                          accentColor: PersianColors.ensureReadableOnStops(
-                            on
-                                ? persian.emeraldActive
-                                : activeOrb
-                                ? persian.goldAccent
-                                : persian.crimsonAccent,
-                            orbStops,
-                          ),
-                          strokeWidth: 1.75 * scale,
                         ),
-                        SizedBox(height: 5 * scale),
-                        Icon(
+                      ),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchInCurve: Curves.easeOutBack,
+                        switchOutCurve: Curves.easeIn,
+                        child: Icon(
                           on
-                              ? Icons.verified_user_outlined
-                              : activeOrb
+                              ? Icons.power_settings_new_rounded
+                              : (widget.busy || widget.confirming)
                               ? Icons.sync_rounded
                               : Icons.power_settings_new_rounded,
-                          size: 17 * scale,
-                          color: PersianColors.ensureReadableOnStops(
-                            on
-                                ? persian.emeraldActive
-                                : activeOrb
-                                ? persian.bronzeAccent
-                                : persian.crimsonAccent,
-                            orbStops,
+                          key: ValueKey<String>(
+                            on ? 'on' : (activeOrb ? 'busy' : 'off'),
                           ),
-                        ),
-                      ] else
-                        Icon(
-                          Icons.power_settings_new_rounded,
                           size: 56 * scale,
-                          color: (on || activeOrb)
-                              ? PersianColors.contrastForegroundForGradient(
+                          color: persian.isAchaemenid
+                              ? PersianColors.ensureReadableOnStops(
+                                  on
+                                      ? (p.dark
+                                            ? const Color(0xFFF3E9D2)
+                                            : const Color(0xFF0A4D49))
+                                      : activeOrb
+                                      ? persian.bronzeAccent
+                                      : (p.dark
+                                            ? persian.goldAccent
+                                            : const Color(0xFF8F6912)),
                                   orbStops,
                                 )
-                              : PersianColors.ensureReadableOnStops(
-                                  p.dark ? p.muted : p.idle,
-                                  orbStops,
-                                ),
+                              : ((on || activeOrb)
+                                    ? PersianColors.contrastForegroundForGradient(
+                                        orbStops,
+                                      )
+                                    : PersianColors.ensureReadableOnStops(
+                                        p.dark ? p.muted : p.idle,
+                                        orbStops,
+                                      )),
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -3142,8 +3136,8 @@ class _OrbHaloPainter extends CustomPainter {
         ),
     );
 
-    // 4. Orbital arc & luminous spark dot (always smoothly orbiting in Original mode)
-    if (!achaemenid || connecting) {
+    // 4. Orbital arc & luminous spark dot (smoothly orbiting in both themes)
+    {
       final startAngle = spin * 2 * math.pi;
       final sweepRect = Rect.fromCircle(center: center, radius: ringRadius);
       final arcSpan = connecting

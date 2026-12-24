@@ -10,7 +10,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'هخامنش وی پی ان';
+  String get appTitle => 'هخامنش';
 
   @override
   String get navOverview => 'Overview';
