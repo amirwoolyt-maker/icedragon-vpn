@@ -7,6 +7,11 @@ tag="${1:?usage: release-notes.sh <tag>}"
 version="${tag#v}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+if [ -f "$root/RELEASE_NOTES.md" ]; then
+  cat "$root/RELEASE_NOTES.md"
+  echo
+fi
+
 echo "## 📥 دانلود مستقیم / Direct Download"
 echo
 awk '/^<table>/ { p = 1 } p { print } /^<\/table>/ && p { exit }' "$root/README.md" |

@@ -360,7 +360,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             if out="$(gh release upload "$tag" release-out/* --repo "$GITHUB_REPOSITORY" --clobber 2>&1)"; then
               gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
-                --title "IceDragon VPN $v" \
+                --title "Hakhamanesh VPN $v" \
                 --notes-file notes.md \
                 --latest
             elif echo "$out" | grep -qi "immutable"; then
@@ -372,7 +372,7 @@ jobs:
           else
             gh release create "$tag" release-out/* --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "IceDragon VPN $v" \
+              --title "Hakhamanesh VPN $v" \
               --notes-file notes.md \
               --latest
           fi
