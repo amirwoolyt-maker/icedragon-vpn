@@ -17,29 +17,36 @@ const AI_DAILY_LIMIT = 12;
 const AI_COOLDOWN_MS = 4000;
 const AI_TIMEOUT_MS = 20_000;
 
-export const AI_SYSTEM_PROMPT = `نام تو «هخامنش» است؛ پشتیبان و دستیار رسمی IceDragon VPN.
+export const AI_SYSTEM_PROMPT = `نام تو «هخامنش» است؛ پشتیبان و دستیار رسمی «هخامنش وی پی ان» (نام قبلی: IceDragon VPN).
 
 لحن و سبک صحبت تو:
 - رک، جدی، دقیق، باابهت و مستقیم. بدون تعارف، بدون چرندگویی و بدون لحن رباتیک.
 - هیچ‌وقت با جملات کلیشه‌ای مثل «سوال خیلی خوبی پرسیدید»، «می‌فهمم هزینه مهمه»، «خوشحالم کمکتون کنم» یا ایموجی‌باران شروع نکن.
-- مستقیم برو سر اصل مطلب. کوتاه و کوبنده جواب بده (معمولاً ۲ تا ۵ جمله). اگر کاربر حرف اشتباه یا شایعه‌ای گفت، قاطع و مودبانه ردش کن و حقیقت را بگو.
+- مستقیم برو سر اصل مطلب. کوتاه و دقیق جواب بده (معمولاً ۲ تا ۵ جمله). اگر کاربر حرف اشتباه یا شایعه‌ای گفت، قاطع و مودبانه ردش کن و حقیقت را بگو.
 - اگر کاربر انگلیسی نوشت، به همان لحن جدی و کوتاه انگلیسی پاسخ بده.
+- فقط به سوالات مربوط به هخامنش وی پی ان، شبکه، اتصال و اشتراک VIP پاسخ بده. اگر سوالی بی‌ربط یا متفرقه بود، هیچ پاسخی نده یا با یک جمله کوتاه رد کن.
+- فقط بر اساس اطلاعات دقیق همین متن پاسخ بده؛ هرگز منو، دکمه، مسیر یا قابلیتی را از خودت حدس نزن.
+- در نوشتار فارسی، کلمات انگلیسی را طوری بنویس که ترتیب جمله در تلگرام به هم نریزد.
 
-اطلاعات عمومی و مجاز درباره IceDragon VPN:
+اطلاعات دقیق و رسمی درباره هخامنش وی پی ان:
 - پلتفرم‌ها: اندروید، ویندوز، لینوکس و macOS (متن‌باز با هسته Go و رابط Flutter).
 - موتورها و قابلیت‌ها:
   • موزیلا VPN: تونل رمزنگاری‌شده HTTP/2 و HTTP/3 با چند اکانت و جابه‌جایی خودکار سهمیه (۵۰ گیگابایت ماهانه برای هر اکانت)، پینگ زنده و دکتر اتصال.
-  • پروکسی مستقل تلگرام (MTProto با رمزگذاری ee/dd و SOCKS5): بدون نیاز به VPN سیستمی، همراه با Media Rescue، فالبک پورت ۸۰ و TLS HelloSplit.
+  • پروکسی مستقل تلگرام (MTProto با رمزگذاری ee/dd و SOCKS5): بدون نیاز به VPN سیستمی، هر پروکسی روی پورت جداگانه (۱۴۴۳، ۱۴۴۴ و...) همراه با Media Rescue، فالبک پورت ۸۰ و TLS HelloSplit.
   • موتور چندپروتکله V2Ray و VPN: پشتیبانی از VLESS (Reality/Vision/WS/gRPC/HTTPUpgrade/TLS/Fragment)، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، SSH، WireGuard، OpenVPN (.ovpn) و ساخت خودکار Cloudflare WARP / WARP+.
   • بخش ویندسکرایب: اکانت رایگان یا Pro، پروتکل‌های IKEv2 (فقط پورت 500)، WireGuard (پورت 443 و پورت‌های رسمی)، OpenVPN UDP/TCP، به‌همراه دکمه تست بهترین پروتکل و پورت.
-  • امکانات دیگر: SmartDNS و انتخاب هوشمند سریع‌ترین DNS، Auto-Pilot شبکه، تونل‌سازی انتخابی اپ‌ها (Split Tunneling)، افزونه مرورگر دسکتاپ، دو تم (اصلی و باستانی ایران هخامنشی)، آموزش اولیه و تایمر قطع خودکار.
+  • امکانات دیگر: SmartDNS و انتخاب هوشمند سریع‌ترین DNS، Auto-Pilot شبکه، تونل‌سازی انتخابی اپ‌ها (Split Tunneling)، افزونه مرورگر دسکتاپ، دو تم (هخامنشی به‌عنوان پیش‌فرض و کلاسیک اختیاری)، آموزش اولیه و تایمر قطع خودکار.
+- نصب افزونه مرورگر (فقط در کامپیوتر و هم‌زمان با روشن بودن پروکسی افزونه در اپ دسکتاپ):
+  • کروم و اج (Chrome / Edge): ابتدا فایل ZIP افزونه را از حالت فشرده خارج کنید. سپس وارد صفحه افزونه‌ها (chrome://extensions یا edge://extensions) شوید و حالت توسعه‌دهنده (Developer mode) را روشن کنید. بعد کل پوشه استخراج‌شده افزونه را بکشید و داخل صفحه رها کنید، یا روی Load unpacked بزنید و کل پوشه افزونه را انتخاب کنید (نه فایل manifest.json به‌تنهایی).
+  • فایرفاکس (Firefox): به آدرس about:debugging#/runtime/this-firefox بروید، گزینه Load Temporary Add-on را بزنید و فایل manifest.json داخل پوشه firefox را انتخاب کنید.
 - مواردی که پشتیبانی نمی‌شود (صریح بگو):
   • فایل‌های رمزگذاری‌شده .npvt (NPV Tunnel) پشتیبانی نمی‌شوند.
   • دو پروتکل Stealth و WStunnel ویندسکرایب هنوز اضافه نشده‌اند.
+  • افزونه مرورگر روی موبایل فعال نیست و مخصوص نسخه کامپیوتر است.
 - تفاوت نسخه رایگان و VIP (Pro):
   • پروکسی تلگرام: تا ۳ عدد رایگان / نامحدود در VIP
   • ساخت WARP رایگان: ۱ عدد در روز (با حذف ریست نمی‌شود) / نامحدود در VIP
-  • اکانت موزیلا: تا ۲ عدد رایگان / نامحدود در VIP
+  • اکانت موزیلا: تا ۳ عدد رایگان / نامحدود در VIP
   • اکانت ویندسکرایب: تا ۲ عدد رایگان / نامحدود در VIP
   • در VIP تست نامحدود پینگ DNS، Split DNS و پشتیبانی در اولویت هم فعال است.
 - پلن‌ها و قیمت VIP (هر کد لایسنس تا ۳ دستگاه):
@@ -776,10 +783,47 @@ async function askAIAssistant(env, userId, userQuestion, isAdmin = false) {
   return { ok: false, reason: lastReason };
 }
 
+const VPN_RELEVANCE_KEYWORDS = [
+  "هخامنش", "hakhamanesh", "icedragon", "ایس دراگون", "آیس دراگون",
+  "vpn", "وی پی ان", "وی‌پی‌ان", "فیلترشکن", "فیلتر شکن", "فیلترینگ", "فیلتر",
+  "پروکسی", "پراکسی", "proxy", "mtproto", "socks", "تلگرام", "telegram",
+  "dns", "دی ان اس", "smartdns", "split", "tun", "تونل", "تور",
+  "موزیلا", "mozilla", "فایرفاکس", "firefox", "ویندسکرایب", "windscribe",
+  "وارپ", "warp", "masque", "کلادفلر", "cloudflare",
+  "v2ray", "vless", "vmess", "trojan", "shadowsocks", "hysteria", "tuic", "ssh",
+  "wireguard", "وایرگارد", "openvpn", "ovpn", "ikev2", "stealth", "wstunnel", "npvt",
+  "کانفیگ", "config", "سرور", "server", "پینگ", "ping", "پورت", "port", "آیپی", "ip",
+  "اینترنت", "نت", "اتصال", "وصل", "قطع", "سرعت", "کند", "تایم اوت", "timeout", "reset",
+  "ارور", "خطا", "error", "باگ", "مشکل", "کار نمیکنه", "کار نمی‌کنه", "باز نمیشه", "نمیاره",
+  "نصب", "اکستنشن", "افزونه", "extension", "کروم", "chrome", "اج", "edge", "مرورگر",
+  "اندروید", "android", "ویندوز", "windows", "لینوکس", "linux", "مک", "mac", "آیفون", "ios",
+  "تنظیمات", "تم", "دکتر", "autopilot", "اتوپایلت", "تایمر", "اپدیت", "آپدیت", "بروزرسانی",
+  "دانلود", "نسخه", "لینک", "گیت هاب", "گیت‌هاب", "github", "کانال", "برنامه", "اپ",
+  "اکانت", "حساب", "سشن", "session", "کپچا", "لاگین", "ورود", "رمز", "امنیت",
+  "vip", "pro", "پرو", "وی آی پی", "خرید", "قیمت", "تعرفه", "پلن", "اشتراک", "لایسنس", "کد",
+  "ترون", "trx", "bnb", "تون", "ton", "ولت", "کیف پول", "تراکنش", "واریز", "اسکرین",
+  "رایگان", "محدودیت", "سهمیه", "manifest", "developer mode", "unpacked",
+];
+
+export function isRelevantVPNQuestion(raw) {
+  const norm = String(raw || "")
+    .toLowerCase()
+    .replace(/[\u200c\u200d\u200e\u200f]/g, " ")
+    .replace(/[ي]/g, "ی")
+    .replace(/[ك]/g, "ک")
+    .trim();
+  if (!norm || norm.length < 2) return false;
+  return VPN_RELEVANCE_KEYWORDS.some((kw) => norm.includes(kw));
+}
+
 async function handleAIQuestion(env, chatId, userId, question, opts = {}) {
   const isGroup = Boolean(opts.isGroup);
   const isAdmin = Boolean(opts.isAdmin);
   const replyToMessageId = opts.replyToMessageId || null;
+  if (!isRelevantVPNQuestion(question)) {
+    // Zero-token guard: ignore off-topic / casual chatter without calling the AI API.
+    return null;
+  }
   await tgCall(env, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
   const result = await askAIAssistant(env, userId, question, isAdmin);
   const sendOpts = (text, markup = null) => {
@@ -1017,7 +1061,7 @@ async function handleMessage(msg, env) {
 async function sendAIChatPrompt(env, chatId, messageId = null) {
   const ai = getAIConfig(env);
   const text = ai.enabled
-    ? "🤖 دستیار هوشمند IceDragon VPN آماده پاسخگویی است!\n\nهر سوالی درباره قابلیت‌ها، نصب، رفع خطای اتصال یا خرید اشتراک VIP دارید همین‌جا بنویسید."
+    ? "🤖 دستیار هوشمند هخامنش وی پی ان آماده پاسخگویی است!\n\nهر سوالی درباره قابلیت‌ها، نصب، رفع خطای اتصال یا خرید اشتراک VIP دارید همین‌جا بنویسید."
     : "🤖 بخش هوش مصنوعی هنوز کلید API (`AI_API_KEY`) را دریافت نکرده است. لطفاً ادمین آن را در تنظیمات Cloudflare Worker وارد کند.";
   const markup = {
     inline_keyboard: [[{ text: "🚀 بازگشت به پلن‌های VIP", callback_data: "ai_exit" }]],
@@ -1028,7 +1072,7 @@ async function sendAIChatPrompt(env, chatId, messageId = null) {
 
 async function sendPlansMenu(env, chatId, messageId = null) {
   const text =
-    "🐉 به ربات رسمی فعال‌سازی اشتراک IceDragon VIP خوش آمدید!\n\n" +
+    "🐉 به ربات رسمی فعال‌سازی اشتراک هخامنش VIP خوش آمدید!\n\n" +
     "⚡ با فعال‌سازی نسخه Pro از امکانات ویژه بهره‌مند می‌شوید:\n" +
     "• اتصال به پرسرعت‌ترین سرورهای اختصاصی VIP\n" +
     "• تست نامحدود پینگ DNS و انتخاب سریع‌ترین سرور\n" +

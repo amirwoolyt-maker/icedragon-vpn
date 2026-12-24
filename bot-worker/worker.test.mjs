@@ -227,7 +227,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
 
     // Cooldown rejects rapid second call
     await runUpdate(
-      { message: { chat: { id: 777 }, from: { id: 777 }, text: "سوال فوری" } },
+      { message: { chat: { id: 777 }, from: { id: 777 }, text: "چرا وی پی ان وصل نمیشه؟" } },
       env,
       mockFetch
     );
@@ -316,7 +316,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
           message_id: 45,
           chat: { id: -10099, type: "supergroup" },
           from: { id: userId },
-          text: "@Achaemenesh_bot سوال بعدی",
+          text: "@Achaemenesh_bot قیمت اشتراک چنده؟",
         },
       },
       env,
@@ -360,7 +360,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
 
     // User asks -> Bad returns 429 -> automatically fails over to Good and promotes Good!
     await runUpdate(
-      { message: { chat: { id: 321 }, from: { id: 321 }, text: "سلام" } },
+      { message: { chat: { id: 321 }, from: { id: 321 }, text: "پروکسی تلگرام چطور کار میکنه؟" } },
       env,
       mockFetch
     );
@@ -373,7 +373,7 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     // If ALL providers fail, user sees clean 2-second retry message
     await env.BOT_KV.delete("ai_rl:321");
     await runUpdate(
-      { message: { chat: { id: 321 }, from: { id: 321 }, text: "دوباره" } },
+      { message: { chat: { id: 321 }, from: { id: 321 }, text: "پینگ ویندسکرایب کار نمیکنه" } },
       env,
       async (u, o) => {
         if (String(u).includes("/chat/completions")) {
@@ -384,5 +384,62 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
       }
     );
     assert.ok(tgCalls.at(-1).body.text.includes("۲ ثانیه صبر کنید"));
+  });
+
+  it("ignores off-topic chatter with zero AI tokens spent and keeps accurate Hakhamanesh VPN prompt", async () => {
+    const env = {
+      TG_BOT_TOKEN: "123:test-token",
+      BOT_KV: makeMockKV(),
+      AI_API_KEY: "sk-unit-test-secret-key-987654",
+      AI_API_BASE: "https://ai.example/v1",
+      AI_MODEL: "gpt-6.1-sol",
+    };
+    const aiCalls = [];
+    const tgCalls = [];
+    const mockFetch = async (u, o) => {
+      if (String(u).includes("/chat/completions")) {
+        aiCalls.push(JSON.parse(o.body));
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "پوشه کامل افزونه را بکش داخل صفحه افزونه‌ها." } }] }),
+          { status: 200 }
+        );
+      }
+      const method = String(u).split("/").pop();
+      if (method === "getMe") {
+        return new Response(JSON.stringify({ ok: true, result: { id: 9000, is_bot: true, username: "Achaemenesh_bot" } }), { status: 200 });
+      }
+      tgCalls.push({ method, body: o?.body ? JSON.parse(o.body) : null });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 801 } }), { status: 200 });
+    };
+
+    // Off-topic in private chat -> 0 AI calls, 0 replies
+    await runUpdate(
+      { message: { chat: { id: 555, type: "private" }, from: { id: 555 }, text: "سلام من زن میخوام" } },
+      env,
+      mockFetch
+    );
+    assert.equal(aiCalls.length, 0);
+    assert.equal(tgCalls.length, 0);
+
+    // Off-topic in group directed at bot -> 0 AI calls, 0 replies
+    await runUpdate(
+      { message: { message_id: 50, chat: { id: -1001, type: "supergroup" }, from: { id: 555 }, text: "هخامنش سلام من زن میخوام" } },
+      env,
+      mockFetch
+    );
+    assert.equal(aiCalls.length, 0);
+    assert.equal(tgCalls.length, 0);
+
+    // On-topic VPN/extension question -> answered via AI with updated accurate prompt
+    await runUpdate(
+      { message: { message_id: 51, chat: { id: -1001, type: "supergroup" }, from: { id: 555 }, text: "هخامنش اکستنشن اج رو چجوری نصب کنم؟" } },
+      env,
+      mockFetch
+    );
+    assert.equal(aiCalls.length, 1);
+    const sys = aiCalls[0].messages[0].content;
+    assert.ok(sys.includes("هخامنش وی پی ان"));
+    assert.ok(sys.includes("اکانت موزیلا: تا ۳ عدد رایگان"));
+    assert.ok(sys.includes("کل پوشه افزونه را انتخاب کنید"));
   });
 });
