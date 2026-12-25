@@ -9,6 +9,7 @@ import 'core/android_core.dart';
 import 'core/core_api.dart';
 import 'core/core_controller.dart';
 import 'core/license_service.dart';
+import 'core/telemetry_service.dart';
 import 'core/updates.dart';
 import 'core/core_process.dart';
 import 'core/ports.dart';
@@ -54,6 +55,7 @@ Future<void> main(List<String> args) async {
   // Before the desktop's: a version installed at the start goes first.
   Updates.start(core, settings, args: args);
   ConnectionTimerManager.schedule(settings, core);
+  TelemetryService.start(settings, core);
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     DesktopIntegration(
       core: core,
@@ -163,6 +165,7 @@ Future<void> runAndroid() async {
   );
   Updates.start(core, settings);
   ConnectionTimerManager.schedule(settings, core);
+  TelemetryService.start(settings, core);
   final initialImport = await AndroidCore.pendingImportConfig();
   runApp(
     VpnApp(

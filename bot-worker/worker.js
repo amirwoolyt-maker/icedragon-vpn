@@ -136,6 +136,14 @@ export default {
       return handleApiStatus(url, env);
     }
 
+    // Anonymous Telemetry API: POST /api/telemetry/heartbeat
+    if (
+      (path === "/api/telemetry/heartbeat" || path === "/api/heartbeat") &&
+      request.method === "POST"
+    ) {
+      return handleApiHeartbeat(request, env);
+    }
+
     // One-click webhook setup helper
     if (path === "/setup" && request.method === "GET") {
       return handleSetupWebhook(url, env);
@@ -458,6 +466,198 @@ async function handleApiStatus(url, env) {
     days_left: state.daysLeft,
     is_lifetime: Boolean(lic.lifetime),
   });
+}
+
+// ============================================================================
+// Anonymous Usage Telemetry & Admin Stats
+// ============================================================================
+
+const STATS_SUMMARY_KEY = "stats:summary";
+const STATS_MAX_RECENT = 150;
+const STATS_MAX_DAY_IDS = 2000;
+const STATS_MAX_MONTH_IDS = 5000;
+const STATS_KEEP_DAYS = 14;
+const STATS_KEEP_MONTHS = 3;
+
+function normalizePlatform(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s.includes("android")) return "android";
+  if (s.includes("win")) return "windows";
+  if (s.includes("mac") || s.includes("darwin")) return "macos";
+  if (s.includes("linux")) return "linux";
+  return "other";
+}
+
+function cleanShortStr(raw, maxLen = 64) {
+  return String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function safeBytes(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  // Cap single report at 10 TiB to prevent bogus spikes.
+  return Math.min(Math.floor(n), 10 * 1024 * 1024 * 1024 * 1024);
+}
+
+function formatBytesHuman(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return `${(n / (1024 * 1024 * 1024 * 1024)).toFixed(2)} TB`;
+}
+
+function emptyStatsSummary() {
+  return {
+    total_devices: 0,
+    total_bytes_up: 0,
+    total_bytes_down: 0,
+    by_platform: { android: 0, windows: 0, linux: 0, macos: 0, other: 0 },
+    by_version: {},
+    days: {},
+    months: {},
+    recent: [],
+  };
+}
+
+function pruneMapKeys(obj, keepCount) {
+  const keys = Object.keys(obj || {}).sort();
+  if (keys.length <= keepCount) return obj || {};
+  const out = {};
+  for (const k of keys.slice(-keepCount)) {
+    out[k] = obj[k];
+  }
+  return out;
+}
+
+async function handleApiHeartbeat(request, env) {
+  const rawBody = await request.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? rawBody
+      : {};
+  const deviceId = cleanShortStr(body.device_id, 64).replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!deviceId || deviceId.length < 4) {
+    return jsonResponse({ ok: false, error: "invalid_device_id" }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const dayKey = nowIso.slice(0, 10);
+  const monthKey = nowIso.slice(0, 7);
+  const platform = normalizePlatform(body.platform);
+  const os = cleanShortStr(body.os, 60);
+  const appVersion = cleanShortStr(body.app_version, 24) || "unknown";
+  const engine = cleanShortStr(body.engine, 24) || "unknown";
+  const mode = cleanShortStr(body.mode, 24) || "off";
+  const isPro = Boolean(body.is_pro);
+  const sessionUp = safeBytes(body.bytes_up);
+  const sessionDown = safeBytes(body.bytes_down);
+
+  const summaryRaw = await kvGetJson(env, STATS_SUMMARY_KEY, null);
+  const summary = summaryRaw && typeof summaryRaw === "object"
+    ? { ...emptyStatsSummary(), ...summaryRaw }
+    : emptyStatsSummary();
+  summary.by_platform = {
+    android: 0,
+    windows: 0,
+    linux: 0,
+    macos: 0,
+    other: 0,
+    ...(summary.by_platform || {}),
+  };
+  summary.by_version = { ...(summary.by_version || {}) };
+  summary.days = { ...(summary.days || {}) };
+  summary.months = { ...(summary.months || {}) };
+  summary.recent = Array.isArray(summary.recent) ? summary.recent : [];
+
+  const devKey = `stats:dev:${deviceId}`;
+  const prev = await kvGetJson(env, devKey, null);
+  const isNewDevice = !prev;
+
+  const deltaUp = prev
+    ? sessionUp >= Number(prev.session_up || 0)
+      ? sessionUp - Number(prev.session_up || 0)
+      : sessionUp
+    : sessionUp;
+  const deltaDown = prev
+    ? sessionDown >= Number(prev.session_down || 0)
+      ? sessionDown - Number(prev.session_down || 0)
+      : sessionDown
+    : sessionDown;
+
+  const devRecord = {
+    id: deviceId,
+    platform,
+    os,
+    app_version: appVersion,
+    engine,
+    mode,
+    is_pro: isPro,
+    session_up: sessionUp,
+    session_down: sessionDown,
+    bytes_up: Number(prev?.bytes_up || 0) + deltaUp,
+    bytes_down: Number(prev?.bytes_down || 0) + deltaDown,
+    first_seen: prev?.first_seen || nowIso,
+    last_seen: nowIso,
+    seen_count: Number(prev?.seen_count || 0) + 1,
+  };
+  await kvPutJson(env, devKey, devRecord);
+
+  if (isNewDevice) {
+    summary.total_devices = Number(summary.total_devices || 0) + 1;
+    summary.by_platform[platform] = Number(summary.by_platform[platform] || 0) + 1;
+    summary.by_version[appVersion] = Number(summary.by_version[appVersion] || 0) + 1;
+  } else {
+    if (prev.platform && prev.platform !== platform) {
+      summary.by_platform[prev.platform] = Math.max(0, Number(summary.by_platform[prev.platform] || 0) - 1);
+      summary.by_platform[platform] = Number(summary.by_platform[platform] || 0) + 1;
+    }
+    if (prev.app_version && prev.app_version !== appVersion) {
+      summary.by_version[prev.app_version] = Math.max(0, Number(summary.by_version[prev.app_version] || 0) - 1);
+      if (summary.by_version[prev.app_version] === 0) delete summary.by_version[prev.app_version];
+      summary.by_version[appVersion] = Number(summary.by_version[appVersion] || 0) + 1;
+    }
+  }
+
+  summary.total_bytes_up = Number(summary.total_bytes_up || 0) + deltaUp;
+  summary.total_bytes_down = Number(summary.total_bytes_down || 0) + deltaDown;
+
+  const dayList = Array.isArray(summary.days[dayKey]) ? summary.days[dayKey] : [];
+  if (!dayList.includes(deviceId) && dayList.length < STATS_MAX_DAY_IDS) {
+    dayList.push(deviceId);
+  }
+  summary.days[dayKey] = dayList;
+  summary.days = pruneMapKeys(summary.days, STATS_KEEP_DAYS);
+
+  const monthList = Array.isArray(summary.months[monthKey]) ? summary.months[monthKey] : [];
+  if (!monthList.includes(deviceId) && monthList.length < STATS_MAX_MONTH_IDS) {
+    monthList.push(deviceId);
+  }
+  summary.months[monthKey] = monthList;
+  summary.months = pruneMapKeys(summary.months, STATS_KEEP_MONTHS);
+
+  const recentFiltered = summary.recent.filter((d) => d && d.id !== deviceId);
+  recentFiltered.unshift({
+    id: devRecord.id,
+    platform: devRecord.platform,
+    os: devRecord.os,
+    app_version: devRecord.app_version,
+    engine: devRecord.engine,
+    mode: devRecord.mode,
+    is_pro: devRecord.is_pro,
+    bytes_up: devRecord.bytes_up,
+    bytes_down: devRecord.bytes_down,
+    last_seen: devRecord.last_seen,
+    seen_count: devRecord.seen_count,
+  });
+  summary.recent = recentFiltered.slice(0, STATS_MAX_RECENT);
+
+  await kvPutJson(env, STATS_SUMMARY_KEY, summary);
+  return jsonResponse({ ok: true });
 }
 
 // ============================================================================
@@ -949,6 +1149,11 @@ async function handleMessage(msg, env) {
     return sendAdminMenu(env, chatId);
   }
 
+  if (cmd === "/stats" && isAdmin) {
+    await setUserState(env, userId, { step: "idle" });
+    return sendStatsMenu(env, chatId);
+  }
+
   if (cmd === "/wallets" && isAdmin) {
     await setUserState(env, userId, { step: "idle" });
     return sendWalletsMenu(env, chatId);
@@ -1363,6 +1568,10 @@ async function handleCallback(cq, env) {
     await setUserState(env, userId, { step: "idle" });
     return sendAIProvidersMenu(env, chatId, messageId);
   }
+  if (data === "adm_stats") {
+    await setUserState(env, userId, { step: "idle" });
+    return sendStatsMenu(env, chatId, messageId);
+  }
   if (data === "adm_ai_add") {
     await setUserState(env, userId, { step: "admin_add_ai" });
     return editMessage(
@@ -1492,8 +1701,74 @@ async function sendAdminMenu(env, chatId, messageId = null) {
         { text: "🔍 جستجو و مدیریت لایسنس", callback_data: "adm_search" },
         { text: "⚙️ تنظیم / مدیریت ولت‌ها", callback_data: "adm_wallets" },
       ],
+      [{ text: "📊 آمار کاربران و دستگاه‌ها", callback_data: "adm_stats" }],
       [{ text: "🤖 مدیریت کلیدهای AI (Failover)", callback_data: "adm_ai" }],
       [{ text: "❌ بستن پنل", callback_data: "adm_close" }],
+    ],
+  };
+  if (messageId) return editMessage(env, chatId, messageId, text, markup);
+  return sendMessage(env, chatId, text, markup);
+}
+
+async function sendStatsMenu(env, chatId, messageId = null) {
+  const summaryRaw = await kvGetJson(env, STATS_SUMMARY_KEY, null);
+  const summary = summaryRaw && typeof summaryRaw === "object"
+    ? { ...emptyStatsSummary(), ...summaryRaw }
+    : emptyStatsSummary();
+  const nowIso = new Date().toISOString();
+  const dayKey = nowIso.slice(0, 10);
+  const monthKey = nowIso.slice(0, 7);
+  const todayCount = Array.isArray(summary.days?.[dayKey]) ? summary.days[dayKey].length : 0;
+  const monthCount = Array.isArray(summary.months?.[monthKey]) ? summary.months[monthKey].length : 0;
+  const totalBytes = Number(summary.total_bytes_up || 0) + Number(summary.total_bytes_down || 0);
+  const bp = summary.by_platform || {};
+  const platLabels = [
+    bp.android ? `اندروید: ${bp.android}` : "",
+    bp.windows ? `ویندوز: ${bp.windows}` : "",
+    bp.linux ? `لینوکس: ${bp.linux}` : "",
+    bp.macos ? `مک: ${bp.macos}` : "",
+    bp.other ? `سایر: ${bp.other}` : "",
+  ].filter(Boolean);
+
+  const verEntries = Object.entries(summary.by_version || {})
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 6)
+    .map(([v, c]) => `${v}: ${c}`);
+
+  const recentLines = (Array.isArray(summary.recent) ? summary.recent : [])
+    .slice(0, 10)
+    .map((d, idx) => {
+      const icon =
+        d.platform === "android"
+          ? "📱"
+          : d.platform === "windows"
+            ? "💻"
+            : d.platform === "macos"
+              ? "🍎"
+              : d.platform === "linux"
+                ? "🐧"
+                : "🖥";
+      const used = formatBytesHuman(Number(d.bytes_up || 0) + Number(d.bytes_down || 0));
+      const when = String(d.last_seen || "").slice(5, 16).replace("T", " ");
+      const tier = d.is_pro ? "VIP" : "رایگان";
+      const osText = d.os ? ` (${d.os.slice(0, 22)})` : "";
+      return `${idx + 1}. ${icon} ${d.platform}${osText} · v${d.app_version} · ${tier}\n   مصرف: ${used} · ${d.mode || "off"} · ${when}`;
+    });
+
+  const text =
+    "📊 آمار کاربران فعال و دستگاه‌ها (ناشناس)\n\n" +
+    `• فعال امروز (${dayKey}): ${todayCount} دستگاه\n` +
+    `• فعال این ماه (${monthKey}): ${monthCount} دستگاه\n` +
+    `• کل دستگاه‌های ثبت‌شده: ${Number(summary.total_devices || 0)}\n` +
+    `• کل مصرف: ${formatBytesHuman(totalBytes)} (↑ ${formatBytesHuman(summary.total_bytes_up || 0)} | ↓ ${formatBytesHuman(summary.total_bytes_down || 0)})\n\n` +
+    `🖥 تفکیک سیستم‌عامل:\n${platLabels.length ? platLabels.join(" | ") : "هنوز داده‌ای ثبت نشده"}\n\n` +
+    `🏷 نسخه‌های فعال:\n${verEntries.length ? verEntries.join(" | ") : "هنوز داده‌ای ثبت نشده"}\n\n` +
+    `🕒 آخرین دستگاه‌های فعال:\n${recentLines.length ? recentLines.join("\n") : "هنوز دستگاهی ارسال داده نداشته (از نسخه جدید به بعد ثبت می‌شود)."}`;
+
+  const markup = {
+    inline_keyboard: [
+      [{ text: "🔄 به‌روزرسانی آمار", callback_data: "adm_stats" }],
+      [{ text: "🔙 بازگشت به پنل", callback_data: "adm_home" }],
     ],
   };
   if (messageId) return editMessage(env, chatId, messageId, text, markup);

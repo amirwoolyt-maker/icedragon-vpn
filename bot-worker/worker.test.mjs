@@ -447,4 +447,94 @@ describe("IceDragon VIP Telegram Bot & Licensing Worker", () => {
     assert.equal(isRelevantVPNQuestion("Kill Switch ویندوز چطور کار میکنه؟"), true);
     assert.equal(isRelevantVPNQuestion("WStunnel روی چه پورتی وصله؟"), true);
   });
+
+  it("tracks anonymous device heartbeats, session byte deltas, and shows /stats in admin panel", async () => {
+    const tgCalls = [];
+    const env = makeEnv(tgCalls);
+    const mockFetch = async (url, opts) => {
+      if (String(url).includes("api.telegram.org")) {
+        tgCalls.push({ method: String(url).split("/").pop(), body: JSON.parse(opts.body) });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 901 } }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const postHb = async (body) =>
+      worker.fetch(
+        new Request("https://bot.example/api/telemetry/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        env,
+        { waitUntil() {} }
+      );
+
+    // 1. Android device initial heartbeat (10 MB up, 40 MB down)
+    const r1 = await postHb({
+      device_id: "dev_android_1",
+      platform: "android",
+      os: "Android 14",
+      app_version: "2.0.0",
+      engine: "windscribe",
+      mode: "vpn",
+      bytes_up: 10 * 1024 * 1024,
+      bytes_down: 40 * 1024 * 1024,
+      is_pro: false,
+    });
+    assert.equal(r1.status, 200);
+
+    // 2. Same device later in same session (delta +5 MB up, +10 MB down)
+    await postHb({
+      device_id: "dev_android_1",
+      platform: "android",
+      os: "Android 14",
+      app_version: "2.0.0",
+      engine: "windscribe",
+      mode: "vpn",
+      bytes_up: 15 * 1024 * 1024,
+      bytes_down: 50 * 1024 * 1024,
+      is_pro: true,
+    });
+
+    // 3. Same device after restart (session counters reset to 2 MB up, 8 MB down)
+    await postHb({
+      device_id: "dev_android_1",
+      platform: "android",
+      os: "Android 14",
+      app_version: "2.0.0",
+      engine: "tg_proxy",
+      mode: "tg_proxy",
+      bytes_up: 2 * 1024 * 1024,
+      bytes_down: 8 * 1024 * 1024,
+      is_pro: true,
+    });
+
+    // 4. Windows device heartbeat (20 MB up, 80 MB down)
+    await postHb({
+      device_id: "dev_win_1",
+      platform: "windows",
+      os: "Windows 11",
+      app_version: "2.0.0",
+      engine: "mozilla",
+      mode: "vpn",
+      bytes_up: 20 * 1024 * 1024,
+      bytes_down: 80 * 1024 * 1024,
+      is_pro: false,
+    });
+
+    // Admin views /stats
+    await runUpdate(
+      { message: { chat: { id: 6361415796 }, from: { id: 6361415796 }, text: "/stats" } },
+      env,
+      mockFetch
+    );
+    const statsText = tgCalls.at(-1).body.text;
+    assert.ok(statsText.includes("فعال امروز"));
+    assert.ok(statsText.includes("2 دستگاه"));
+    assert.ok(statsText.includes("اندروید: 1"));
+    assert.ok(statsText.includes("ویندوز: 1"));
+    assert.ok(statsText.includes("2.0.0: 2"));
+    assert.ok(statsText.includes("175.0 MB"), `Unexpected stats bytes text: ${statsText}`);
+  });
 });
