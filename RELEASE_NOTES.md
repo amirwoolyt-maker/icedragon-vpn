@@ -1,27 +1,24 @@
-# هخامنش وی پی ان — نسخه 2.0.0 (Hakhamanesh VPN)
+# هخامنش وی پی ان — نسخه 2.0.0
 
-### امکانات نسخه جدید
+یک اپلیکیشن ساده و همه‌کاره برای اندروید، ویندوز، لینوکس و مک.
 
-- **طراحی و ظاهر جدید «هخامنش»:** اسم و آیکون جدید در موبایل و کامپیوتر، تم هخامنشی پیش‌فرض با دکمه اتصال جدید و تم کلاسیک اختیاری.
-- **پشتیبانی کامل از ویندسکرایب:** استفاده از چند اکانت همزمان، جابه‌جایی سریع بین اکانت‌ها، نمایش سرورهای قابل استفاده و پشتیبانی از همه روش‌های اتصال ویندسکرایب (`IKEv2`، `WireGuard`، `OpenVPN`، `Stealth` و `WStunnel`) به‌همراه انتخاب خودکار بهترین حالت اتصال.
-- **موزیلا VPN چنداکانته:** پشتیبانی از چند اکانت و جابه‌جایی خودکار بین آن‌ها هنگام پر شدن حجم ماهانه، با نمایش پینگ سرورها.
-- **سرورها و پروتکل‌های متنوع:** پشتیبانی از لینک و فایل کانفیگ برای `VLESS`، `VMess`، `Trojan`، `Shadowsocks`، `Hysteria2`، `TUIC`، `SSH`، `WireGuard`، `AmneziaWG`، `OpenVPN (.ovpn)` و `Cloudflare WARP / WARP+`.
-- **پروکسی داخلی تلگرام:** اتصال سریع تلگرام بدون نیاز به روشن کردن VPN کل گوشی یا کامپیوتر، با پورت جداگانه برای هر پروکسی.
-- **قطع خودکار اینترنت در ویندوز (Kill Switch):** جلوگیری از نشت آی‌پی و DNS هنگام فعال بودن حالت TUN.
-- **اتصال خودکار هنگام تغییر شبکه:** حفظ اتصال یا انتخاب خودکار بهترین مسیر موقع جابه‌جایی بین Wi-Fi و اینترنت موبایل.
-- **ابزارهای کاربردی:** `SmartDNS` و انتخاب سریع‌ترین DNS، اتوپایلت، دکتر اتصال، انتخاب برنامه‌های بدون VPN، تایمر قطع خودکار، اشتراک‌گذاری و اسکن QR و افزونه مرورگر دسکتاپ.
-- **ربات تلگرام:** پشتیبانی هوشمند و خرید اشتراک VIP از طریق [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
+### بخش‌های برنامه
+- **بخش VPN:** برای تغییر آی‌پی و باز کردن اینترنت روی کل گوشی یا کامپیوتر است؛ چند اکانت موزیلا و ویندسکرایب را نگه می‌دارد و سریع بین آن‌ها جابه‌جا می‌شود.
+- **بخش پروکسی تلگرام:** فقط برای وصل شدن راحت به تلگرام است و نیازی نیست VPN کل دستگاه را روشن کنید.
+- **بخش سرورهای شخصی:** اگر لینک یا فایل کانفیگ آماده دارید، می‌توانید این‌جا اضافه کنید و از سریع‌ترین سرور استفاده کنید.
+- **بخش DNS:** برای سرعت بهتر و باز شدن راحت‌تر سایت‌ها و ابزارهای هوش مصنوعی بدون نیاز به روشن کردن کامل VPN است.
+- **امکانات کمکی:** قطع خودکار اینترنت هنگام قطع شدن VPN در ویندوز، اتصال خودکار موقع تغییر اینترنت (وای‌فای و دیتای موبایل)، انتخاب برنامه‌هایی که بدون VPN کار کنند، تایمر خاموش شدن خودکار و افزونه مرورگر کامپیوتر.
+- **پشتیبانی و VIP:** از طریق ربات تلگرام [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
 
 ---
 
-### What's New in v2.0.0
+### Hakhamanesh VPN v2.0.0
 
-- **New Hakhamanesh Brand & Design:** Updated app name and icons across mobile and desktop, live Achaemenid default theme, optional classic theme, and a redesigned connect button.
-- **Full Windscribe Support:** Multiple accounts with quick switching, available-server filtering, all Windscribe protocols (`IKEv2`, `WireGuard`, `OpenVPN`, `Stealth`, `WStunnel`), and automatic best-connection testing.
-- **Multi-Account Mozilla VPN:** Multiple accounts with automatic switching before quota runs out and live server ping.
-- **Multi-Protocol VPN & Proxy Support:** Import links, files, and subscriptions for `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `Hysteria2`, `TUIC`, `SSH`, `WireGuard`, `AmneziaWG`, `OpenVPN (.ovpn)`, and `Cloudflare WARP / WARP+`.
-- **Built-in Telegram Proxy:** Fast Telegram connection without turning on system-wide VPN, with a separate port for each proxy.
-- **Windows Kill Switch & DNS Protection:** Keeps traffic and DNS inside the VPN when TUN mode is on.
-- **Smart Reconnect on Network Switch:** Automatically reconnects or switches to a working path when moving between Wi-Fi and mobile data.
-- **Everyday Tools:** `SmartDNS`, Auto-Pilot, Connection Doctor, per-app split tunneling, custom disconnect timer, QR share/scan, and desktop browser extensions.
-- **Telegram Bot:** Support and VIP subscriptions via [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
+A simple all-in-one VPN app for Android, Windows, Linux, and macOS.
+
+- **VPN:** Keeps your connection private and lets you add and switch between multiple Mozilla and Windscribe accounts easily.
+- **Telegram Proxy:** Connects Telegram quickly without turning on VPN for the whole device.
+- **Custom Servers:** Import your own server links, files, or QR codes and automatically pick the fastest one.
+- **DNS:** Helps websites and AI tools open faster without needing a full VPN.
+- **Helpful Extras:** Keeps traffic protected if VPN drops on Windows, reconnects automatically when switching between Wi-Fi and mobile data, lets you exclude specific apps, includes a disconnect timer, and comes with desktop browser extensions.
+- **Support & VIP:** [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).

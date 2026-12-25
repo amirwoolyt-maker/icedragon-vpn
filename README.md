@@ -17,20 +17,22 @@
 
 ---
 
-## ✨ Features
+## ✨ What Does It Have?
 
-**Hakhamanesh VPN** brings all your VPN, proxy, and DNS tools together in one clean app for **Android, Windows, Linux, and macOS**:
+**Hakhamanesh VPN** puts everything you need for a smoother internet experience in one easy app for **Android, Windows, Linux, and macOS**:
 
-- **👑 Clean Achaemenid Design:** Modern dark theme with an optional classic theme, simple navigation, live speed chart, and one-tap connect button.
-- **🦊 Multi-Account Mozilla VPN:** Add multiple accounts with automatic switching before monthly data runs out, plus live server ping.
-- **💨 Full Windscribe Support:** Save multiple accounts and switch in one tap, see only the servers available to your account, choose from `IKEv2`, `WireGuard`, `OpenVPN`, `Stealth`, and `WStunnel`, and test for the best connection automatically.
-- **🌐 All-in-One VPN & Proxy Import:** Supports `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `Hysteria2`, `TUIC`, `SSH`, `WireGuard`, `AmneziaWG`, `OpenVPN (.ovpn)`, and free `Cloudflare WARP / WARP+` — by link, file, subscription URL, or QR code.
-- **✈️ Built-in Telegram Proxy:** Connect Telegram directly without turning on a system-wide VPN, with a separate port for each proxy.
-- **🛡️ Windows Kill Switch & DNS Protection:** Keeps your traffic and DNS inside the VPN when TUN mode is active.
-- **🔄 Smart Auto-Reconnect:** Stays connected or picks a working route automatically when you switch between Wi-Fi and mobile data.
-- **⚡ SmartDNS & Auto-Pilot:** Pick the fastest DNS, unlock common tools, and let Auto-Pilot tune your connection in one tap.
-- **🧰 Everyday Extras:** Connection Doctor, per-app split tunneling, custom disconnect timer, QR sharing, desktop browser extensions (Chrome, Edge, Firefox), interactive first-time tour, and automatic update alerts.
-- **🤖 Telegram Bot:** Support and VIP subscriptions at [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
+- **VPN Section:** Protects your internet across the whole phone or computer. You can save multiple Mozilla and Windscribe accounts and switch between them easily.
+- **Telegram Proxy Section:** Built just for Telegram so you can connect fast without turning on VPN for your whole device.
+- **Custom Servers Section:** Add your own server links, files, or QR codes and pick the fastest one automatically.
+- **DNS Section:** Helps sites and AI tools load smoothly without needing to turn on full VPN.
+- **Useful Extras:**
+  - **Windows Protection:** Stops traffic leaks if the VPN drops while connected.
+  - **Auto-Reconnect:** Keeps you connected when switching between Wi-Fi and mobile data.
+  - **App Exceptions:** Choose which apps skip the VPN.
+  - **Auto-Off Timer:** Turn the VPN off automatically after a set time.
+  - **Browser Extension:** Control the proxy straight from Chrome, Edge, or Firefox on desktop.
+  - **Easy Guide & Themes:** Simple built-in tutorial and two clean visual themes.
+- **Support & VIP:** Available anytime via [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
 
 ---
 
