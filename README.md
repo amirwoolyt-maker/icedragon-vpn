@@ -1,65 +1,36 @@
 <div align="center">
 
-<p align="center"><img src="docs/images/logo.png" width="136" alt="IceDragon VPN"></p>
+<p align="center"><img src="docs/images/logo.png" width="136" alt="Hakhamanesh VPN"></p>
 
-<h1 align="center">IceDragon VPN</h1>
+<h1 align="center">هخامنش VPN — Hakhamanesh VPN</h1>
 
-<h3 align="center">Fast, Encrypted &amp; Open-Source Cross-Platform VPN (Android, Windows, Linux &amp; macOS) with Dark-Glass Design</h3>
+<h3 align="center">Fast, Simple &amp; Open-Source VPN for Android, Windows, Linux, and macOS</h3>
 
 [![Last Version](https://img.shields.io/github/v/release/amirwoolyt-maker/icedragon-vpn?style=flat-square&label=Version&color=38BDF8)](https://github.com/amirwoolyt-maker/icedragon-vpn/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/amirwoolyt-maker/icedragon-vpn/total?style=flat-square&logo=github&label=Downloads&color=6366F1)](https://github.com/amirwoolyt-maker/icedragon-vpn/releases)
 [![Telegram](https://img.shields.io/badge/Telegram-@icedragon__lair-26A5E4?style=flat-square&logo=telegram)](https://t.me/icedragon_lair)
 [![License](https://img.shields.io/github/license/amirwoolyt-maker/icedragon-vpn?style=flat-square&label=License)](LICENSE)
 
-[📥 Download Latest APK](#-quick-download) &bull; [✨ Features](#-why-icedragon-vpn) &bull; [📸 Screenshots](#-screenshots) &bull; [💬 Telegram Channel](https://t.me/icedragon_lair) &bull; [🌐 فارسی](docs/readme/README_fa.md) &bull; [Русский](docs/readme/README_ru.md) &bull; [中文](docs/readme/README_zh.md)
+[📥 Download](#-quick-download) &bull; [✨ Features](#-features) &bull; [📸 Screenshots](#-screenshots) &bull; [💬 Telegram Channel](https://t.me/icedragon_lair) &bull; [🌐 فارسی](docs/readme/README_fa.md) &bull; [Русский](docs/readme/README_ru.md) &bull; [中文](docs/readme/README_zh.md)
 
 </div>
 
 ---
 
-## ✨ What Is IceDragon VPN & How Does It Work?
+## ✨ Features
 
-**IceDragon VPN** is a free, open-source cross-platform proxy & VPN suite for **Android, Windows, Linux, and macOS** built on a unified **Go Core** + **Flutter Dark-Glass UI** that unifies three independent engines without requiring accounts when you use standalone modes:
+**Hakhamanesh VPN** brings all your VPN, proxy, and DNS tools together in one clean app for **Android, Windows, Linux, and macOS**:
 
-1. **🦊 Mozilla VPN Engine (HTTP/2 & HTTP/3 + ECH + HelloSplit):** Full-tunnel encrypted VPN with multi-account quota failover (50 GB/month per account), live location ping, relay support, and Connection Doctor.
-2. **✈️ Standalone Telegram Proxy Engine (MTProto `ee`/`dd` + SOCKS5 Worker — Zero VPN Permission):**
-   - On filtered or restrictive networks, instead of enabling a full system `VpnService`, IceDragon binds a local Telegram gateway (`127.0.0.1:1443` for MTProto, `127.0.0.1:10808` for SOCKS5 calls/relay).
-   - Traffic from Telegram is wrapped in **FakeTLS (`ee` HMAC-SHA256 ServerRandom)** or **padded obfuscated (`dd`)** framing, optionally split via **TLS HelloSplit**, and bridged over **Telegram Anycast WebSocket CDNs (`kws1..5.web.telegram.org`)** with **Media Rescue** (dedicated media DC pool slots + `256 KiB` buffers + `kws-1` shard fallback) and **Port 80 HTTP fallback** — or bridged through a user's **Cloudflare Worker `/apiws`** endpoint.
-3. **🌐 Multi-Protocol V2Ray & VPN Engine (`sing-box`):** Import URIs, text configs, files, or subscription URLs across **VLESS** (Reality, Vision, WebSocket, gRPC, HTTPUpgrade, HTTP, TLS/uTLS, Fragment), **VMess**, **Trojan**, **Shadowsocks**, **Hysteria2**, **TUIC**, **SSH Tunnel**, **WireGuard**, **OpenVPN (`.ovpn`)**, and **1-Tap Free Cloudflare WARP / WARP+** registration — plus **Batch Ping & Fastest Auto-Select**, **Network Auto-Pilot**, and **SmartDNS** presets (Cloudflare, Quad9, AdGuard, Comss AI Unlock, Shecan, 403, Google, Custom).
-
----
-
-### Feature Status Matrix (PC & Android)
-
-| Capability | Status (Desktop & Android) | Notes |
-| --- | --- | --- |
-| **Telegram Proxy (`ee`/`dd`) + Proxy-Only Mode** | ✅ **Ready & Stable** | Runs without `VpnService` on Android and without Mozilla accounts on PC & Android (`127.0.0.1:1443` / `10808`) |
-| **Media Rescue + Port 80 + TLS HelloSplit** | ✅ **Ready & Stable** | Separate media DC slots, `kws-1` fallback, HTTP Port 80 fallback, `sni`/`firstbyte`/`record` TLS splitting |
-| **V2Ray Suite (`VLESS`, `VMess`, `Trojan`, `SS`, `Hysteria2`, `TUIC`, `SSH`)** | ✅ **Ready & Stable** | URI/subscription/file import, concurrent `BatchPing`, fastest auto-select & Settings panel |
-| **WireGuard & 1-Tap Cloudflare WARP / WARP+** | ✅ **Ready & Stable** | Automatic X25519 keypair + Cloudflare WARP registration (`api.cloudflareclient.com`) + WARP+ license support |
-| **OpenVPN (`.ovpn`)** | ✅ **Ready in Go Core** | Parses inline `<ca>`, `<cert>`, `<key>`, `<tls-auth>`, `<tls-crypt>` & remotes via `sing-box` |
-| **Network Auto-Pilot & SmartDNS Presets** | ✅ **Ready & Stable** | Multi-probe calibration (`HelloSplit`, ports 80/443, Telegram CDN, DoH latency) & Comss AI / Shecan / 403 presets |
-| **NPV Tunnel (`.npvt`)** | ❌ **Not Supported** | `.npvt` uses closed proprietary encryption that cannot be decoded safely; standard V2Ray/SSH links work directly |
-| **AmneziaWG (`Jc/S1/S2/H1..H4`)** | ⚠️ **Partial (Standard WG)** | Extra AWG parameters are parsed and surfaced with a capability note; `sing-box` dials standard WireGuard framing |
-| **Cloudflare WARP MASQUE (HTTP/3)** | ⚠️ **Not Included** | Core uses WireGuard-based WARP rather than a separate native C++ BoringSSL MASQUE engine |
-| **Live Camera QR Scanner** | ℹ️ **Omitted by Design** | Clipboard paste, text URI, file picker (`.conf`/`.ovpn`/`.json`/`.txt`) & subscription URL import keep builds dependency-light |
-
----
-
-## ✨ Why IceDragon VPN?
-
-**IceDragon VPN** is a fast, free, and open-source Android VPN built for speed, stability, and everyday privacy. Powered by high-throughput **HTTP/2 & HTTP/3** encrypted tunnels, smart multi-account failover, and a sleek **Dark-Glass** interface, it delivers reliable, low-latency connectivity in a single tap.
-
-### Key Highlights
-
-- 🧊 **Dark-Glass Experience:** Clean, fluid, battery-friendly dark UI with instant splash launch (`#070A18`), adaptive dragon crest icon, and real-time connection metrics.
-- 🚀 **HTTP/2 & HTTP/3 Encrypted Tunnels:** High-speed encrypted transport built to stay fast and resilient across demanding networks.
-- 🔄 **50 GB/month per Account + Smart Failover:** Seamlessly switch between saved accounts at your configured threshold without dropping active connections.
-- ⚡ **Quick Server Chips with Live Latency:** One-tap access to recent locations on the home screen with color-coded ping badges (`ms`), plus automatic fastest-server selection.
-- 🩺 **1-Tap Auto-Fix & Connect:** Built-in Connection Doctor diagnoses core, DNS, TLS, and relay issues and gets you connected automatically.
-- 📲 **Home Screen Widget & Quick Settings Tile:** Connect, disconnect, or reconnect straight from your Android home screen widget or status-bar notification.
-- 🛡️ **App Split Tunneling & Built-in Bypass Tools:** Per-app VPN bypass, TLS fragmentation, custom DoH/DoT DNS, and relay support for restrictive networks.
-- 🔔 **Automatic Update Notifications:** Stay effortlessly up to date with non-intrusive in-app notifications and direct APK downloads from GitHub Releases.
+- **👑 Clean Achaemenid Design:** Modern dark theme with an optional classic theme, simple navigation, live speed chart, and one-tap connect button.
+- **🦊 Multi-Account Mozilla VPN:** Add multiple accounts with automatic switching before monthly data runs out, plus live server ping.
+- **💨 Full Windscribe Support:** Save multiple accounts and switch in one tap, see only the servers available to your account, choose from `IKEv2`, `WireGuard`, `OpenVPN`, `Stealth`, and `WStunnel`, and test for the best connection automatically.
+- **🌐 All-in-One VPN & Proxy Import:** Supports `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `Hysteria2`, `TUIC`, `SSH`, `WireGuard`, `AmneziaWG`, `OpenVPN (.ovpn)`, and free `Cloudflare WARP / WARP+` — by link, file, subscription URL, or QR code.
+- **✈️ Built-in Telegram Proxy:** Connect Telegram directly without turning on a system-wide VPN, with a separate port for each proxy.
+- **🛡️ Windows Kill Switch & DNS Protection:** Keeps your traffic and DNS inside the VPN when TUN mode is active.
+- **🔄 Smart Auto-Reconnect:** Stays connected or picks a working route automatically when you switch between Wi-Fi and mobile data.
+- **⚡ SmartDNS & Auto-Pilot:** Pick the fastest DNS, unlock common tools, and let Auto-Pilot tune your connection in one tap.
+- **🧰 Everyday Extras:** Connection Doctor, per-app split tunneling, custom disconnect timer, QR sharing, desktop browser extensions (Chrome, Edge, Firefox), interactive first-time tour, and automatic update alerts.
+- **🤖 Telegram Bot:** Support and VIP subscriptions at [`@Achaemenesh_bot`](https://t.me/Achaemenesh_bot).
 
 ---
 
