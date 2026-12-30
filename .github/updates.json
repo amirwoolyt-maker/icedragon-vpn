@@ -1,9 +1,15 @@
 {
-  "android": "2.0.0",
-  "linux": "2.0.0",
-  "macos": "2.0.0",
-  "windows": "2.0.0",
+  "android": "2.0.1",
+  "linux": "2.0.1",
+  "macos": "2.0.1",
+  "windows": "2.0.1",
   "releases": {
+    "2.0.1": {
+      "release_url": "https://github.com/amirwoolyt-maker/icedragon-vpn/releases/tag/v2.0.1",
+      "base_url": "https://github.com/amirwoolyt-maker/icedragon-vpn/releases/download/v2.0.1/",
+      "checksums_file": "SHA256SUMS.txt",
+      "signature_file": "SHA256SUMS.txt"
+    },
     "2.0.0": {
       "release_url": "https://github.com/amirwoolyt-maker/icedragon-vpn/releases/tag/v2.0.0",
       "base_url": "https://github.com/amirwoolyt-maker/icedragon-vpn/releases/download/v2.0.0/",
@@ -20,48 +26,48 @@
   "platforms": {
     "android": {
       "stable": {
-        "version": "2.0.0",
+        "version": "2.0.1",
         "mandatory": true,
         "downloads": {
-          "universal": { "file": "IceDragon-VPN-2.0.0-Android-universal.apk" },
-          "arm64-v8a": { "file": "IceDragon-VPN-2.0.0-Android-arm64-v8a.apk" },
-          "armeabi-v7a": { "file": "IceDragon-VPN-2.0.0-Android-armeabi-v7a.apk" },
-          "x86_64": { "file": "IceDragon-VPN-2.0.0-Android-x86_64.apk" }
+          "universal": { "file": "IceDragon-VPN-2.0.1-Android-universal.apk" },
+          "arm64-v8a": { "file": "IceDragon-VPN-2.0.1-Android-arm64-v8a.apk" },
+          "armeabi-v7a": { "file": "IceDragon-VPN-2.0.1-Android-armeabi-v7a.apk" },
+          "x86_64": { "file": "IceDragon-VPN-2.0.1-Android-x86_64.apk" }
         }
       },
       "latest": {
-        "version": "2.0.0",
+        "version": "2.0.1",
         "mandatory": true,
         "downloads": {
-          "universal": { "file": "IceDragon-VPN-2.0.0-Android-universal.apk" },
-          "arm64-v8a": { "file": "IceDragon-VPN-2.0.0-Android-arm64-v8a.apk" },
-          "armeabi-v7a": { "file": "IceDragon-VPN-2.0.0-Android-armeabi-v7a.apk" },
-          "x86_64": { "file": "IceDragon-VPN-2.0.0-Android-x86_64.apk" }
+          "universal": { "file": "IceDragon-VPN-2.0.1-Android-universal.apk" },
+          "arm64-v8a": { "file": "IceDragon-VPN-2.0.1-Android-arm64-v8a.apk" },
+          "armeabi-v7a": { "file": "IceDragon-VPN-2.0.1-Android-armeabi-v7a.apk" },
+          "x86_64": { "file": "IceDragon-VPN-2.0.1-Android-x86_64.apk" }
         }
       }
     },
     "windows": {
-      "version": "2.0.0",
+      "version": "2.0.1",
       "mandatory": true,
       "downloads": {
-        "installer-x64": { "file": "IceDragon-VPN-2.0.0-Windows-Setup-x64.exe" },
-        "archive-x64": { "file": "IceDragon-VPN-2.0.0-Windows-x64.zip" }
+        "installer-x64": { "file": "IceDragon-VPN-2.0.1-Windows-Setup-x64.exe" },
+        "archive-x64": { "file": "IceDragon-VPN-2.0.1-Windows-x64.zip" }
       }
     },
     "linux": {
-      "version": "2.0.0",
+      "version": "2.0.1",
       "mandatory": true,
       "downloads": {
-        "amd64": { "file": "IceDragon-VPN-2.0.0-Linux-amd64.tar.gz" },
-        "arm64": { "file": "IceDragon-VPN-2.0.0-Linux-arm64.tar.gz" }
+        "amd64": { "file": "IceDragon-VPN-2.0.1-Linux-amd64.tar.gz" },
+        "arm64": { "file": "IceDragon-VPN-2.0.1-Linux-arm64.tar.gz" }
       }
     },
     "macos": {
-      "version": "2.0.0",
+      "version": "2.0.1",
       "mandatory": true,
       "downloads": {
-        "installer": { "file": "IceDragon-VPN-2.0.0-macOS.dmg" },
-        "archive": { "file": "IceDragon-VPN-2.0.0-macOS.tar.gz" }
+        "installer": { "file": "IceDragon-VPN-2.0.1-macOS.dmg" },
+        "archive": { "file": "IceDragon-VPN-2.0.1-macOS.tar.gz" }
       }
     }
   },
@@ -78,22 +84,22 @@
         "mode": "per_launch"
       },
       "title": {
-        "fa": "🚀 نسخه جدید هخامنش VPN 2.0.0 منتشر شد",
-        "en": "🚀 Hakhamanesh VPN 2.0.0 Is Live",
-        "ru": "🚀 Вышла новая версия Hakhamanesh VPN 2.0.0"
+        "fa": "🚀 نسخه جدید هخامنش VPN 2.0.1 منتشر شد",
+        "en": "🚀 Hakhamanesh VPN 2.0.1 Is Live",
+        "ru": "🚀 Вышла новая версия Hakhamanesh VPN 2.0.1"
       },
       "message": {
-        "fa": "نسخه 2.0.0 با هویت بصری هخامنشی، پشتیبانی کامل Stealth و WStunnel ویندسکرایب، رفع باگ پینگ OpenVPN، Kill Switch واقعی ویندوز (WFP) و بازیابی هوشمند تغییر شبکه منتشر شد. برای دریافت امکانات و پایداری بیشتر حتماً به‌روزرسانی کنید.",
-        "en": "Version 2.0.0 introduces the Hakhamanesh rebrand, full Windscribe Stealth & WStunnel support, OpenVPN ping/readiness fixes, Windows WFP Kill Switch & DNS/DoT leak guard, and smart network-transition auto-reconnect. Update now.",
-        "ru": "Версия 2.0.0 включает полный редизайн Hakhamanesh, поддержку Windscribe Stealth и WStunnel, исправление OpenVPN, Kill Switch для Windows (WFP) и умное переподключение. Обновитесь сейчас."
+        "fa": "نسخه 2.0.1 با اصلاح نام و عنوان برنامه در ویندوز، لینوکس و مک (Hakhamanesh VPN)، اصلاح میانبر دسکتاپ و گزارش آمار ناشناس دستگاه‌ها منتشر شد.",
+        "en": "Version 2.0.1 fixes the desktop window title and shortcut name to Hakhamanesh VPN across Windows, Linux, and macOS, and adds anonymous device/usage stats.",
+        "ru": "Версия 2.0.1 исправляет название окна и ярлыка на Hakhamanesh VPN для Windows, Linux и macOS, а также добавляет анонимную статистику устройств."
       },
       "action": {
         "type": "open_url",
         "url": "https://github.com/amirwoolyt-maker/icedragon-vpn/releases/latest",
         "label": {
-          "fa": "⬇️ دانلود نسخه جدید (v2.0.0)",
-          "en": "⬇️ Update to v2.0.0 Now",
-          "ru": "⬇️ Обновить до v2.0.0"
+          "fa": "⬇️ دانلود نسخه جدید (v2.0.1)",
+          "en": "⬇️ Update to v2.0.1 Now",
+          "ru": "⬇️ Обновить до v2.0.1"
         }
       }
     }

@@ -14,7 +14,7 @@ class MainFlutterWindow: NSWindow {
     project.dartEntrypointArguments = Array(CommandLine.arguments.dropFirst())
     let flutterViewController = FlutterViewController(project: project)
     self.contentViewController = flutterViewController
-    self.title = "IceDragon VPN"
+    self.title = "Hakhamanesh VPN"
     self.setContentSize(NSSize(width: 820, height: 680))
     // The smallest window the pages are laid out for.
     self.contentMinSize = NSSize(width: 720, height: 560)

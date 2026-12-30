@@ -2,7 +2,7 @@ name: icedragon_vpn
 description: "Cross-platform shell for the Go VPN core"
 publish_to: 'none'
 
-version: 2.0.0+6000
+version: 2.0.1+6001
 
 environment:
   sdk: ^3.13.5

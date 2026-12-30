@@ -20,7 +20,7 @@
 ; itself and installs the service in Program Files; the uninstall removes it
 ; again.
 
-#define AppName "IceDragon VPN"
+#define AppName "Hakhamanesh VPN"
 #define AppExe "icedragon-vpn.exe"
 #define AppDir "IceDragon VPN"
 #ifndef AppVersion
@@ -43,7 +43,7 @@ AppId={{6F3A2C1E-9B4D-4E7A-8C21-5D0F7B9E4A63}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=IceDragon
+AppPublisher=Hakhamanesh
 AppPublisherURL=https://github.com/amirwoolyt-maker/icedragon-vpn
 AppSupportURL=https://github.com/amirwoolyt-maker/icedragon-vpn/issues
 AppUpdatesURL=https://github.com/amirwoolyt-maker/icedragon-vpn/releases
@@ -170,6 +170,8 @@ Type: files; Name: "{app}\core\firefox-vpn-tun.exe"
 Type: files; Name: "{app}\core\firefox-vpn-tun.exe.sig"
 Type: files; Name: "{autoprograms}\Firefox VPN.lnk"
 Type: files; Name: "{autodesktop}\Firefox VPN.lnk"
+Type: files; Name: "{autoprograms}\IceDragon VPN.lnk"
+Type: files; Name: "{autodesktop}\IceDragon VPN.lnk"
 
 [Files]
 ; Never an existing data folder, if one was in the source.
